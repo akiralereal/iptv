@@ -83,3 +83,13 @@ https://miku-live-hls-gemwkl-tv.geermurmt.cn/gemwkl-tv/xwzh.m3u8?sign=bd290c67d5
 #EXTINF:-1 group-title="青海" catchup="none",海东综合频道
 https://hls-hdapp.hdhhy.cn/ashh-tv/zhds.m3u8?sign=26c873e6e3d94ba02aa78c0fbf326dfd&t=1886228277
 # === END 青海市台官方直连源 ===
+
+# === BEGIN 洛阳广电直连源 ===
+# 来源：洛阳广播电视台官网直播页 https://www.lytv.com.cn/channel/tv-live
+#EXTINF:-1 group-title="河南",洛阳新闻综合
+https://live.lytv.com.cn/live/LYTV1.m3u8
+#EXTINF:-1 group-title="河南",洛阳科教
+https://live.lytv.com.cn/live/LYTV2.m3u8
+#EXTINF:-1 group-title="河南",洛阳文旅
+https://live.lytv.com.cn/live/LYTV3.m3u8
+# === END 洛阳广电直连源 ===

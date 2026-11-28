@@ -209,6 +209,21 @@ try {
     return Response.json(submitted.filter(item => item.countrycode === url.pathname.split('/').pop()))
   } })
   assert.deepEqual(mirrored, catalog)
+  // 目录下不完被中止：报中文和提示，不报 This operation was aborted
+  const stalled = (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(Object.assign(Error('This operation was aborted'), { name: 'AbortError' })))
+  })
+  await assert.rejects(loadDirectory({ hosts: ['slow.example'], fetchImpl: stalled, timeoutMs: 50, hint: '，提示' }),
+    error => /^电台目录 \d+ 秒内没有下载完（目录服务器在境外），提示$/.test(error.message))
+  // 第一个镜像卡满期限后不再给第二个另起一轮：整轮共用一个期限
+  const tried = []
+  const started = Date.now()
+  await assert.rejects(loadDirectory({ hosts: ['slow.example', 'next.example'], timeoutMs: 80,
+    fetchImpl: (url, options) => { tried.push(new URL(url).hostname); return stalled(url, options) } }))
+  assert.ok(Date.now() - started < 1000)
+  assert.ok(!tried.includes('next.example'))
+  // 非超时的错误照原样报
+  await assert.rejects(loadDirectory({ hosts: ['down.example'], fetchImpl: async () => { throw Error('offline') } }), /^Error: offline$/)
   const { ExtractorManager } = await import('../utils/extractorManager.js')
   const directoryModules = listModules().filter(module => module.directoryCode)
   assert.equal(directoryModules.filter(m => m.directoryCode === 'CN').length, 33)

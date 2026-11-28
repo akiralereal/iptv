@@ -36,16 +36,29 @@ async function fetchRegion(host, code, fetchImpl, signal) {
   }
 }
 
-export async function loadDirectory({ hosts, fetchImpl = proxyAwareFetch, timeoutMs = 15000 } = {}) {
+// 目前只剩德国 de1 一台服务器（/json/servers 只列它），四个地区目录合计约 2.5MB 且不压缩。
+// 原先限 15 秒，用户网络慢时下不完就整轮失败（2026-11-28 河南广播报 This operation was aborted）。
+// 目录每天只刷一次，放宽到 60 秒；几个镜像共用这一个期限，整轮不超出模块的 90 秒上限。
+const DIRECTORY_TIMEOUT_MS = 60000
+// 下载结束后（成功或失败）各地区模块共用同一份结果的时长，免得一轮刷新里每个地区各下一遍、各等一次超时
+const SNAPSHOT_REUSE_MS = 60000
+
+export async function loadDirectory({ hosts, fetchImpl = proxyAwareFetch, timeoutMs = DIRECTORY_TIMEOUT_MS, hint = '' } = {}) {
+  const deadline = Date.now() + timeoutMs
   let lastError
   for (const host of hosts || await mirrors()) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) break
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const timer = setTimeout(() => controller.abort(), remaining)
     try {
       const pages = await Promise.all(codes.map(code => fetchRegion(host, code, fetchImpl, controller.signal)))
       return directoryCatalog(pages.flat())
     } catch (err) {
-      lastError = err
+      // 中止时的原生文案是英文的 This operation was aborted，直接进日志没人看得懂
+      lastError = controller.signal.aborted
+        ? Error(`电台目录 ${Math.round(timeoutMs / 1000)} 秒内没有下载完（目录服务器在境外）${hint}`)
+        : err
     } finally {
       clearTimeout(timer)
       controller.abort()
@@ -59,9 +72,11 @@ function snapshot(useProxy) {
   const key = useProxy ? 'proxy:' + outboundProxyKey() : 'default'
   const existing = snapshots.get(key)
   if (existing && Date.now() < existing.until) return existing.promise
-  const entry = { until: Date.now() + 60000 }
-  entry.promise = loadDirectory({ fetchImpl: useProxy ? requiredProxyFetch : proxyAwareFetch })
-    .catch(error => { if (snapshots.get(key) === entry) snapshots.delete(key); throw error })
+  const entry = { until: Infinity }
+  entry.promise = loadDirectory({
+    fetchImpl: useProxy ? requiredProxyFetch : proxyAwareFetch,
+    hint: useProxy ? '' : '，可在本模块开启「经网络代理转发」（需先在「设置 → 网络代理」配置出口）',
+  }).finally(() => { entry.until = Date.now() + SNAPSHOT_REUSE_MS })
   snapshots.set(key, entry)
   return entry.promise
 }

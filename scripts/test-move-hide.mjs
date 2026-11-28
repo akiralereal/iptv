@@ -337,4 +337,47 @@ check('单个隐藏：只由移入频道凑成的分组不写任何配置，频�
   assert.deepEqual(shown5(cfg)['新组'], ['片'])
 })
 
-console.log(`\n全部通过：${passed}/25 ✅`)
+// ---- 左栏多选「置顶 / 上移 / 下移 / 置底」勾选的分组（planGroupBatchMove）----
+// 以前多选时点中间栏的移动按钮，挪的是进多选前打开的那个分组，勾选的分组反而不动
+const { planGroupBatchMove } = new Function(`${extract('planGroupBatchMove')}\nreturn { planGroupBatchMove }`)()
+const order = names => names.split(' ').map(name => ({ name }))
+const moved = (names, picked, where, floor = 1) => {
+  const set = new Set(picked.split(' '))
+  const next = planGroupBatchMove(order(names), g => set.has(g.name), floor, where)
+  return next && next.map(g => g.name).join(' ')
+}
+
+check('多选置顶：勾选的整批排到公告后面，彼此先后不变', () => {
+  assert.equal(moved('公告 a b c d e', 'd b', 'top'), '公告 b d a c e')
+})
+
+check('多选置底：勾选的整批排到最后，彼此先后不变', () => {
+  assert.equal(moved('公告 a b c d e', 'd b', 'bottom'), '公告 a c e b d')
+})
+
+check('多选上移：每段连着的勾选整体前移一位，已顶到公告后的不动', () => {
+  assert.equal(moved('公告 a b c d e', 'b c e', 'up'), '公告 b c a e d')
+  assert.equal(moved('公告 a b c d', 'a c', 'up'), '公告 a c b d')
+})
+
+check('多选下移：每段连着的勾选整体后移一位，已在最后的不动', () => {
+  assert.equal(moved('公告 a b c d e', 'a b d', 'down'), '公告 c a b e d')
+  assert.equal(moved('公告 a b c d', 'b d', 'down'), '公告 a c b d')
+})
+
+check('多选移动：已经在边上 / 没勾选时返回 null（按钮置灰）', () => {
+  assert.equal(moved('公告 a b c', 'a b', 'top'), null)
+  assert.equal(moved('公告 a b c', 'a b', 'up'), null)
+  assert.equal(moved('公告 a b c', 'b c', 'bottom'), null)
+  assert.equal(moved('公告 a b c', 'b c', 'down'), null)
+  assert.equal(moved('公告 a b c', 'x', 'top'), null)
+})
+
+check('多选移动写出的 groupOrder 交给服务端 applyConfig，分组按新顺序出', () => {
+  const next = moved('A B C', 'C B', 'top', 0)
+  assert.equal(next, 'B C A')
+  const cfg = base(); cfg.groupOrder = next.split(' ')
+  assert.deepEqual(applyConfig(groups(), cfg).map(g => g.name), ['B', 'C', 'A'])
+})
+
+console.log(`\n全部通过：${passed}/31 ✅`)

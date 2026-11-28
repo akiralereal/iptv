@@ -2942,10 +2942,15 @@
         .group-list-title-actions button { white-space: nowrap; }
         .group-list-title-actions button[hidden] { display: none; }
         .group-list-title-actions button[aria-pressed="true"] { color: var(--ui-text); border-color: var(--ui-line-strong); }
-        /* 多选时搜索框下的一条：全选 + 隐藏选中，两颗按钮平分整行 */
-        .group-select-bar { display: flex; flex: 0 0 auto; gap: 6px; padding: 0 10px 6px; }
+        /* 多选时搜索框下的两行：全选 + 隐藏选中；置顶 / 上移 / 下移 / 置底勾选的分组。每行按钮平分整行 */
+        .group-select-bar { display: flex; flex-direction: column; flex: 0 0 auto; gap: 6px; padding: 0 10px 6px; }
         .group-select-bar[hidden] { display: none; }
+        .group-select-row { display: flex; gap: 6px; }
         .group-select-bar .btn { flex: 1 1 0; min-width: 0; min-height: 30px; padding: 5px 6px; white-space: nowrap; }
+        /* 四颗两字按钮在最窄的 176px 左栏里也要并排放下 */
+        .group-select-bar .group-select-move .btn { padding-inline: 2px; }
+        /* 多选中左栏不标当前分组，中间栏「分组」那排按钮作用到哪个组看不出来：看着是灰的，点了说明原因 */
+        .group-action-btns.is-locked .btn { opacity: .48; cursor: help; }
         .my-playlist-group-item.selecting { cursor: pointer; }
         .my-playlist-group-item.selecting .group-select-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
         .my-playlist-group-item.selecting .group-select-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4753,10 +4758,10 @@
                         <div class="my-playlist-section">
                             <div class="my-playlist-section-title">
                                 <span>频道分组</span>
-                                <!-- 多选（批量隐藏分组）：进入后左栏每个分组前出现勾选框，点分组是勾选、不是打开；
-                                     「全选 / 隐藏选中」在搜索框下面那一条，由 renderGroupSelectControls 填 -->
+                                <!-- 多选（批量移动 / 隐藏分组）：进入后左栏每个分组前出现勾选框，点分组是勾选、不是打开；
+                                     「全选 / 隐藏选中」「置顶 / 上移 / 下移 / 置底」在搜索框下面，由 renderGroupSelectControls 填 -->
                                 <div class="group-list-title-actions">
-                                    <button type="button" id="groupSelectToggle" onclick="toggleGroupSelectMode()" title="勾选多个分组，一次隐藏" aria-pressed="false">多选</button>
+                                    <button type="button" id="groupSelectToggle" onclick="toggleGroupSelectMode()" title="勾选多个分组，一起移动或隐藏" aria-pressed="false">多选</button>
                                     <button type="button" id="addGroupBtn" onclick="addGroup()">+ 添加分组</button>
                                 </div>
                             </div>
@@ -4765,7 +4770,7 @@
                                        oninput="onChannelSearchInput(event)" onkeydown="onChannelSearchKey(event)">
                                 <button type="button" id="channelSearchClear" onclick="clearChannelSearch(true)" title="清空搜索" aria-label="清空搜索" hidden>×</button>
                             </div>
-                            <div class="group-select-bar" id="groupSelectBar" role="group" aria-label="批量隐藏分组" hidden></div>
+                            <div class="group-select-bar" id="groupSelectBar" role="group" aria-label="批量操作勾选的分组" hidden></div>
                             <div class="my-playlist-group-list" id="activeGroupList"></div>
                         </div>
                     </div>
@@ -11260,7 +11265,7 @@ if(success){
         let searchBatchMode = false;           // 搜索结果的批量模式（issue #176）：与分组批量互不相干
         let searchSelectedKeys = new Set();    // 搜索结果里勾选的频道，按 searchResultKey 记（同一 ID 可能出现在两个原始分组）
         let lastSearchMoveTarget = '';         // 上次从搜索结果移到的分组，连搜几个关键字时不用每次重选
-        let groupSelectMode = false;           // 左栏分组多选：勾几个分组一次隐藏，与组内频道的批量管理互不相干
+        let groupSelectMode = false;           // 左栏分组多选：勾几个分组一起移动或隐藏，与组内频道的批量管理互不相干
         const selectedGroupNames = new Set();  // 勾选的分组按显示名记：保存后重新加载，下标会变
         const SYSTEM_ANNOUNCEMENT_ID = 'iptv-announcement';
         // 系统频道：公告 + 央视频登录教程 + 「网络分享」添加教程，都在「公告」分组、可逐条隐藏、不能删/移/改名/改序。
@@ -11872,11 +11877,13 @@ if(success){
             }
         }
 
-        // ========== 左栏分组多选：一次隐藏多个分组 ==========
+        // ========== 左栏分组多选：一次移动或隐藏多个分组 ==========
         // 分组多了以后逐个「隐藏分组 + 确认」太慢（#159 起陆续有人提）。多选模式下点分组是勾选，
         // 勾好点「隐藏选中」，与「只保留此分组」走同一套写法（groupHidePlanItem + applyGroupHidePlan）：
         // 只写当前档，按原始分组名写 deletedGroups、改名和 groupOrder 都留着，恢复后原样回来。
         // 不能整组隐藏的分组也照样列出、勾选框置灰，点一下说明原因。
+        // 勾选的分组也能一起「置顶 / 上移 / 下移 / 置底」（moveSelectedGroups）。多选时左栏不标当前打开的分组，
+        // 中间栏的单组按钮作用到哪个组看不出来——以前点「下移」挪的是进多选前打开的那个组，勾选的反而不动——所以多选时先锁住。
 
         const GROUP_HIDE_SKIP_REASONS = {
             ungrouped: '「未分组」不能整组隐藏，可在组内批量隐藏频道',
@@ -11894,6 +11901,20 @@ if(success){
             groupSelectMode = !groupSelectMode;
             selectedGroupNames.clear();
             renderGroupLists();
+            refreshGroupDetailActions();
+        }
+
+        // 进出多选只换中间栏的操作按钮，不重画频道列表（滚动位置留着）。只有可见分组的普通视图用 groupDetailActionsMarkup
+        function refreshGroupDetailActions() {
+            if (channelSearchQuery || isViewingDeleted || isBatchMode) return;
+            const group = myPlaylistData[selectedGroupIndex];
+            const actions = document.getElementById('detailActions');
+            if (!group || !actions || isSystemAnnouncementGroup(group)) return;
+            actions.innerHTML = groupDetailActionsMarkup(group, selectedGroupIndex);
+        }
+
+        function explainGroupSelectLock() {
+            showStatus('多选中：勾选的分组用左栏的按钮移动或隐藏；要调整这一个分组，先点左栏「取消」退出多选', 'error', 4000);
         }
 
         function groupSelectItemMarkup(group, index) {
@@ -11927,7 +11948,10 @@ if(success){
 
         function explainGroupLocked(index) {
             const item = groupHidePlanItem(myPlaylistData[index]);
-            if (item.skip) showStatus(GROUP_HIDE_SKIP_REASONS[item.skip], 'error', 4000);
+            if (!item.skip) return;
+            // 规则凑出来的分组能调位置，只是不能跟着多选走：说清楚别处还能挪
+            const movable = item.skip === 'synthetic' || item.skip === 'covered';
+            showStatus(GROUP_HIDE_SKIP_REASONS[item.skip] + (movable ? '；位置可退出多选后单独调整' : ''), 'error', 4000);
         }
 
         /** 当前列表里能整组隐藏的分组名。勾选集合可能留着已经不在列表里的名字，计数和保存都以这份为准。 */
@@ -11947,7 +11971,7 @@ if(success){
             const toggle = document.getElementById('groupSelectToggle');
             if (toggle) {
                 toggle.textContent = groupSelectMode ? '取消' : '多选';
-                toggle.title = groupSelectMode ? '退出多选' : '勾选多个分组，一次隐藏';
+                toggle.title = groupSelectMode ? '退出多选' : '勾选多个分组，一起移动或隐藏';
                 toggle.setAttribute('aria-pressed', groupSelectMode ? 'true' : 'false');
             }
             const addBtn = document.getElementById('addGroupBtn');
@@ -11959,10 +11983,81 @@ if(success){
             const selectable = selectableGroupNames();
             const count = selectable.filter(name => selectedGroupNames.has(name)).length;
             const allOn = selectable.length > 0 && count === selectable.length;
+            const isPicked = pickedGroupTest();
+            const floor = groupOrderFloor();
+            // 已经顶到边、挪不动的方向置灰，免得点了没反应
+            const moveBtn = (where, label, title) => {
+                const can = count > 0 && !!planGroupBatchMove(myPlaylistData, isPicked, floor, where);
+                return `<button type="button" class="btn btn-sm" data-move="${where}" onclick="moveSelectedGroups('${where}')" ${can ? '' : 'disabled'} title="${title}">${label}</button>`;
+            };
             bar.innerHTML = `
-                <button type="button" class="btn btn-sm" onclick="toggleSelectAllGroups()" ${selectable.length ? '' : 'disabled'}>${allOn ? '全不选' : '全选'}</button>
-                <button type="button" class="btn btn-danger btn-sm" onclick="hideSelectedGroups()" ${count ? '' : 'disabled'}
-                        title="把勾选的分组移到「已隐藏」，可以逐个恢复或一键恢复全部">隐藏${count ? ` ${count} 个` : '选中'}</button>`;
+                <div class="group-select-row">
+                    <button type="button" class="btn btn-sm" onclick="toggleSelectAllGroups()" ${selectable.length ? '' : 'disabled'}>${allOn ? '全不选' : '全选'}</button>
+                    <button type="button" class="btn btn-danger btn-sm" onclick="hideSelectedGroups()" ${count ? '' : 'disabled'}
+                            title="把勾选的分组移到「已隐藏」，可以逐个恢复或一键恢复全部">隐藏${count ? ` ${count} 个` : '选中'}</button>
+                </div>
+                <div class="group-select-row group-select-move" role="group" aria-label="移动勾选的分组">
+                    ${moveBtn('top', '置顶', '把勾选的分组移到所有分组最前，彼此先后不变')}
+                    ${moveBtn('up', '上移', '把勾选的分组各往前挪一位')}
+                    ${moveBtn('down', '下移', '把勾选的分组各往后挪一位')}
+                    ${moveBtn('bottom', '置底', '把勾选的分组移到所有分组最后，彼此先后不变')}
+                </div>`;
+        }
+
+        /** 当前勾选、且能跟着多选走的分组（公告、未分组、规则凑出来的组勾不上）。按名字认：保存后重新加载，对象会换 */
+        function pickedGroupTest() {
+            const selectable = new Set(selectableGroupNames());
+            return group => selectable.has(group.name) && selectedGroupNames.has(group.name);
+        }
+
+        /**
+         * 多选「置顶 / 上移 / 下移 / 置底」挪完的新顺序；一个都挪不动（已在边上、没勾选）返回 null。
+         * 勾选的分组之间保持原来的先后；上移 / 下移是每段连着的勾选整体挪一位，已经顶到边的那段不动。
+         * floor 之前（置顶的公告）不参与。纯函数，scripts/test-move-hide.mjs 抽出来测。
+         */
+        function planGroupBatchMove(groups, isPicked, floor, where) {
+            const head = groups.slice(0, floor);
+            const body = groups.slice(floor);
+            let next;
+            if (where === 'top' || where === 'bottom') {
+                const picked = body.filter(isPicked);
+                const rest = body.filter(group => !isPicked(group));
+                next = where === 'top' ? [...picked, ...rest] : [...rest, ...picked];
+            } else if (where === 'up') {
+                next = body.slice();
+                for (let i = 1; i < next.length; i++) {
+                    if (isPicked(next[i]) && !isPicked(next[i - 1])) [next[i - 1], next[i]] = [next[i], next[i - 1]];
+                }
+            } else if (where === 'down') {
+                next = body.slice();
+                for (let i = next.length - 2; i >= 0; i--) {
+                    if (isPicked(next[i]) && !isPicked(next[i + 1])) [next[i], next[i + 1]] = [next[i + 1], next[i]];
+                }
+            } else {
+                return null;
+            }
+            return next.every((group, i) => group === body[i]) ? null : [...head, ...next];
+        }
+
+        async function moveSelectedGroups(where) {
+            if (!groupSelectMode) return;
+            const isPicked = pickedGroupTest();
+            const count = myPlaylistData.filter(isPicked).length;
+            if (count === 0) {
+                showStatus('先勾选要移动的分组', 'error');
+                return;
+            }
+            const next = planGroupBatchMove(myPlaylistData, isPicked, groupOrderFloor(), where);
+            if (!next) return;
+            const label = { top: '置顶', up: '上移', down: '下移', bottom: '置底' }[where];
+            await commitGroupOrder(next, null, `已${label} ${count} 个分组`, () => {
+                // 挪完把勾选的那批滚进视野（往前挪看最前一个，往后挪看最后一个），焦点留在刚点的按钮上方便连点
+                const list = document.getElementById('activeGroupList');
+                const checked = list ? [...list.querySelectorAll('.my-playlist-group-item.checked')] : [];
+                revealGroupListItem(list, where === 'top' || where === 'up' ? checked[0] : checked[checked.length - 1]);
+                const again = document.querySelector(`#groupSelectBar [data-move="${where}"]`);
+                if (again && !again.disabled) again.focus();
+            });
         }
 
         async function hideSelectedGroups() {
@@ -12020,8 +12115,11 @@ if(success){
         // 手机上三栏是上下叠的，scrollIntoView 会把整页也带着滚走。
         function revealActiveGroupItem() {
             const list = document.getElementById(isViewingDeleted ? 'deletedGroupList' : 'activeGroupList');
-            const item = list && list.querySelector('.my-playlist-group-item.active');
-            if (!item) return;
+            revealGroupListItem(list, list && list.querySelector('.my-playlist-group-item.active'));
+        }
+
+        function revealGroupListItem(list, item) {
+            if (!list || !item) return;
             const listRect = list.getBoundingClientRect();
             const itemRect = item.getBoundingClientRect();
             if (itemRect.top < listRect.top) list.scrollTop -= listRect.top - itemRect.top + 10;
@@ -12339,18 +12437,21 @@ if(success){
             const isNameSorted = !!(myPlaylistConfig.groupSortMode && myPlaylistConfig.groupSortMode[group.name] === 'name');
             const atTop = isUngrouped || groupIndex <= groupOrderFloor();
             const atBottom = isUngrouped || groupIndex === myPlaylistData.length - 1;
+            // 左栏多选中：这排按钮不响应原操作，点了说明原因（不用 disabled，触屏上看不到悬停说明）
+            const locked = groupSelectMode;
+            const act = handler => locked ? 'onclick="explainGroupSelectLock()" aria-disabled="true"' : `onclick="${handler}"`;
             return `
                 <div class="group-action-grid">
                     <span class="group-action-label">分组</span>
-                    <div class="group-action-btns">
-                        ${isCustomGroup ? `<button class="btn btn-danger btn-sm" onclick="removeGroup(${groupIndex})">删除分组</button>` : ''}
-                        <button class="btn btn-sm" onclick="renameGroup(${groupIndex})" ${isUngrouped ? 'disabled' : ''}>重命名</button>
-                        <button class="btn btn-sm" onclick="moveGroup(${groupIndex}, 'top')" ${atTop ? 'disabled' : ''} title="把这个分组移到所有分组最前"><svg class="group-action-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2 2h8M6 10V4M3 7l3-3 3 3"/></svg>置顶</button>
-                        <button class="btn btn-sm" onclick="moveGroup(${groupIndex}, 'up')" ${atTop ? 'disabled' : ''} title="把这个分组往前挪一位"><svg class="group-action-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 10V2M3 5l3-3 3 3"/></svg>上移</button>
-                        <button class="btn btn-sm" onclick="moveGroup(${groupIndex}, 'down')" ${atBottom ? 'disabled' : ''} title="把这个分组往后挪一位"><svg class="group-action-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 2v8M3 7l3 3 3-3"/></svg>下移</button>
-                        <button class="btn btn-sm" onclick="moveGroup(${groupIndex}, 'bottom')" ${atBottom ? 'disabled' : ''} title="把这个分组移到所有分组最后"><svg class="group-action-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2 10h8M6 2v6M3 5l3 3 3-3"/></svg>置底</button>
-                        <button class="btn btn-danger btn-sm" onclick="deleteGroup(${groupIndex})" ${isUngrouped ? 'disabled' : ''} title="${isUngrouped ? '「未分组」不可隐藏' : isCustomGroup ? '隐藏整个分组（连同移进来的频道），可在右侧「已隐藏」里原样恢复' : hideSkip ? GROUP_HIDE_SKIP_REASONS[hideSkip] : '隐藏整个分组，可在右侧「已隐藏」里恢复'}">隐藏分组</button>
-                        <button class="btn btn-danger btn-sm" onclick="keepOnlyGroup(${groupIndex})" title="隐藏当前配置档的其他分组，只留下这一个；隐藏的分组可在「已隐藏」里恢复">只保留此分组</button>
+                    <div class="group-action-btns${locked ? ' is-locked' : ''}">
+                        ${isCustomGroup ? `<button class="btn btn-danger btn-sm" ${act(`removeGroup(${groupIndex})`)}>删除分组</button>` : ''}
+                        <button class="btn btn-sm" ${act(`renameGroup(${groupIndex})`)} ${isUngrouped ? 'disabled' : ''}>重命名</button>
+                        <button class="btn btn-sm" ${act(`moveGroup(${groupIndex}, 'top')`)} ${atTop ? 'disabled' : ''} title="把这个分组移到所有分组最前"><svg class="group-action-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2 2h8M6 10V4M3 7l3-3 3 3"/></svg>置顶</button>
+                        <button class="btn btn-sm" ${act(`moveGroup(${groupIndex}, 'up')`)} ${atTop ? 'disabled' : ''} title="把这个分组往前挪一位"><svg class="group-action-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 10V2M3 5l3-3 3 3"/></svg>上移</button>
+                        <button class="btn btn-sm" ${act(`moveGroup(${groupIndex}, 'down')`)} ${atBottom ? 'disabled' : ''} title="把这个分组往后挪一位"><svg class="group-action-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 2v8M3 7l3 3 3-3"/></svg>下移</button>
+                        <button class="btn btn-sm" ${act(`moveGroup(${groupIndex}, 'bottom')`)} ${atBottom ? 'disabled' : ''} title="把这个分组移到所有分组最后"><svg class="group-action-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2 10h8M6 2v6M3 5l3 3 3-3"/></svg>置底</button>
+                        <button class="btn btn-danger btn-sm" ${act(`deleteGroup(${groupIndex})`)} ${isUngrouped ? 'disabled' : ''} title="${isUngrouped ? '「未分组」不可隐藏' : isCustomGroup ? '隐藏整个分组（连同移进来的频道），可在右侧「已隐藏」里原样恢复' : hideSkip ? GROUP_HIDE_SKIP_REASONS[hideSkip] : '隐藏整个分组，可在右侧「已隐藏」里恢复'}">隐藏分组</button>
+                        <button class="btn btn-danger btn-sm" ${act(`keepOnlyGroup(${groupIndex})`)} title="隐藏当前配置档的其他分组，只留下这一个；隐藏的分组可在「已隐藏」里恢复">只保留此分组</button>
                     </div>
                     <span class="group-action-label">组内频道</span>
                     <div class="group-action-btns">
@@ -12647,16 +12748,31 @@ if(success){
             const target = { top: floor, up: index - 1, down: index + 1, bottom: last }[where];
             if (target === undefined || target === index || target < floor || target > last) return;
 
+            const next = data.slice();
+            next.splice(index, 1);
+            next.splice(target, 0, group);
+            // 选中跟随被移动的分组，便于连续移动
+            await commitGroupOrder(next, group,
+                { top: '已置顶分组', up: '已上移分组', down: '已下移分组', bottom: '已置底分组' }[where], revealActiveGroupItem);
+        }
+
+        /**
+         * 换成新的分组顺序并保存（单个分组的 moveGroup 和左栏多选的 moveSelectedGroups 共用）。
+         * follow：之后中间栏要停在哪个分组（null = 留在正在看的那个）；reveal：重画后把相关分组滚进视野。
+         */
+        async function commitGroupOrder(next, follow, successText, reveal) {
+            const data = myPlaylistData;
+            const config = myPlaylistConfig;
+            const keep = follow || (isViewingDeleted ? null : data[selectedGroupIndex]);
             const previousGroups = data.slice();
             const previousOrder = config.groupOrder;
             const seq = ++groupMoveSeq;
-            data.splice(index, 1);
-            data.splice(target, 0, group);
-            selectedGroupIndex = target; // 选中跟随被移动的分组，便于连续移动
+            data.splice(0, data.length, ...next);
+            if (keep && !isViewingDeleted) selectedGroupIndex = Math.max(0, data.indexOf(keep));
             updateGroupOrder();
             // 先重画再保存：按钮上的下标是渲染时写死的，等保存返回才重画的话，这期间再点一下会挪到别的分组
             renderMyPlaylist();
-            revealActiveGroupItem();
+            reveal();
 
             let failure = null;
             try {
@@ -12671,7 +12787,7 @@ if(success){
                 failure = '保存失败: ' + error.message;
             }
             if (!failure) {
-                showStatus({ top: '已置顶分组', up: '已上移分组', down: '已下移分组', bottom: '已置底分组' }[where], 'success');
+                showStatus(successText, 'success');
                 return;
             }
             // 没存上：把顺序退回去，免得界面显示的和实际存的不一样。
@@ -12682,7 +12798,7 @@ if(success){
                 data.splice(0, data.length, ...previousGroups);
                 if (selected) selectedGroupIndex = Math.max(0, data.indexOf(selected));
                 renderMyPlaylist();
-                revealActiveGroupItem();
+                reveal();
             }
             showStatus(failure, 'error');
         }

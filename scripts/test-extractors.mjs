@@ -2537,7 +2537,7 @@ function huyaUpstream(html, rules = {}) {
   return upstream
 }
 
-await checkAsync('虎牙：模块抓取赛事卡片，播放时才刷新签名、取回清单并要求清单中继', async () => {
+await checkAsync('虎牙：模块抓取赛事卡片，播放时才刷新签名、取回清单，清单与分片都由服务器转发', async () => {
   clearHuyaResolveCache()
   const response = text => ({ ok: true, status: 200, text: async () => text })
   const config = resolveConfig(huya, { topAreas: '赛事' })
@@ -2547,15 +2547,19 @@ await checkAsync('虎牙：模块抓取赛事卡片，播放时才刷新签名�
   } })
   assert.equal(fetched.groups[0].name, '虎牙')
   assert.equal(fetched.groups[0].dataList[0].deferredRef, 'huya-660101')
-  assert.equal(fetched.groups[0].dataList[0].relayHls, true)
+  assert.equal(fetched.groups[0].dataList[0].proxyHls, true)
+  assert.equal(fetched.groups[0].dataList[0].relayHls, undefined)
+  // 播放器直连分片（Lavf UA、不带 Referer）约 2 分钟后整条线路被拒，整个模块由服务器转发
+  assert.equal(huya.channelHlsMode, 'proxy')
   assert.equal(fetched.groups[0].dataList[0].opts, undefined, 'LunaTV 导入时 EXTINF 后必须紧跟地址')
 
   const upstream = huyaUpstream(huyaPlayerHtml)
   const resolved = await resolveHuyaRoom('huya-660101', { now: 1700000000000, config, fetchImpl: upstream.fetchImpl })
   assert.match(resolved.url, /^https:\/\/al\.hls\.huya\.com\/src\/abc\.m3u8\?/)
-  assert.equal(resolved.relayHls, true)
-  assert.equal(resolved.upstreamHeaders.Referer, 'https://www.huya.com/')
-  assert.equal(resolved.manifestText, huyaManifest, '清单随结果交回，中继不必再取一次')
+  assert.equal(resolved.proxyHls, true, '旧 /relay/ 与无后缀入口也改走全代理')
+  assert.equal(resolved.relayHls, undefined)
+  assert.equal(resolved.upstreamHeaders.Referer, 'https://www.huya.com/', '分片回源带虎牙 Referer')
+  assert.equal(resolved.manifestText, huyaManifest, '清单随结果交回，代理不必再取一次')
   assert.equal(resolved.manifestUrl, resolved.url)
   assert.equal(upstream.hits.segment.AL, 1, '新选中的线路先探一片分片')
 

@@ -50,9 +50,9 @@ function toChannel(room) {
     // 未开播的手动房间照样列出，播放时现查
     name: room.offline ? `${room.nick || `虎牙 ${room.roomId}`} · 未开播` : room.name || `虎牙 ${room.roomId}`,
     deferredRef: `huya-${room.roomId}`,
-    // 防盗链请求头由本机清单中继发送；不下发给播放器，TXT/TVBox 订阅也能保留。
-    // 清单由模块每次播放请求取回并随结果交给中继，线路被拒时才能当场换线。
-    relayHls: true,
+    // 清单和分片都由服务器转发（原因见下方 channelHlsMode）；防盗链请求头不下发给播放器，TXT/TVBox 订阅也能保留。
+    // 清单由模块每次播放请求取回并随结果交给代理，线路被拒时才能当场换线。
+    proxyHls: true,
     logo: room.logo || '',
     groupTitle: HUYA_GROUP,
   }
@@ -61,8 +61,18 @@ function toChannel(room) {
 export default {
   id: 'huya-live',
   name: '虎牙直播',
-  description: '按分类加入虎牙热门直播间，也可手动指定房间；播放时即时生成短期有效地址，线路被 CDN 拒绝时自动换线。',
+  description: '按分类加入虎牙热门直播间，也可手动指定房间；播放时即时生成短期有效地址，线路被 CDN 拒绝时自动换线，清单与视频分片由服务器转发。',
   category: 'live',
+  // 整个模块全代理（2026-11-28）：播放器自己去取分片时（Ceau 等用 FFmpeg 默认 UA「Lavf」、不带 Referer），
+  // 虎牙 CDN 起初照回 200，约 2 分钟后把整条线路对这个出口拒掉（清单、分片一起 403），签名还没到期，
+  // 几条线路轮流被拒，最后全线不可用。分片改由服务器用浏览器 UA + Referer 回源后，TX 线一直撑到
+  // wsTime 到期（取页后 300 秒，CDN 约每 2 分钟复查一次，实测 350 秒被拒），到期重签照旧由 resolveFresh 处理。
+  // AL 线例外：不管谁取分片都约 2 分钟被拒（11-28 本机四轮 126～130 秒，全代理、直连、标识统一与否都一样），原因未明，
+  // 靠 resolveFresh 换线兜底，换线时序号跳变（各线路分片序号各自编号）。
+  // hlsProxy 用统一的 Chrome UA，Referer 取自 resolve 返回的 upstreamHeaders。
+  // 代价：视频经服务器转发，超清 2M 档每路约 0.4～2 Mbps，4K 约 20 Mbps。
+  // 输出时覆盖旧频道缓存（/relay/ → /proxy/）；订阅里已下发的 /relay/ 与无后缀地址靠 resolve 的 proxyHls 改走全代理。
+  channelHlsMode: 'proxy',
   // 纯直播：地址上的查询参数（?quality= 等）不当回看参数拼进签名地址
   capabilities: { cache: 'disk', resolve: true, epg: false, catchup: false },
   defaultRefreshMinutes: 30,
@@ -122,7 +132,8 @@ export default {
       default: DEFAULT_QUALITY,
       hint: '房间没有目标档时自动选择不高于目标的最接近档位。电视端默认 2M，在清晰度和稳定性之间更均衡。'
         + '「原画 / 最高画质」在赛事等有 4K、2K 的房间会取最高档（4K 约 20M 码率，需要带宽和设备跟得上）；房间没有 4K、2K 时就是原画。'
-        + '单个频道可在播放地址末尾加 ?quality= 覆盖：0 最高、20000 4K、14000 2K、4000 蓝光、2000 超清、500 流畅。',
+        + '单个频道可在播放地址末尾加 ?quality= 覆盖：0 最高、20000 4K、14000 2K、4000 蓝光、2000 超清、500 流畅。'
+        + '视频经服务器转发，在外面看会占服务器所在网络的上行：超清每路约 0.4～2 Mbps，4K 约 20 Mbps。',
     },
   ],
 

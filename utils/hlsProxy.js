@@ -481,4 +481,5 @@ async function fetchNested(url, upstreamHeaders = {}, upstreamFamily, fetchMedia
   }
 }
 
-export { toProxyManifest, register, lookup, registrySize, pipeUpstream, probeUpstream, fetchNested, fetchUpstreamResponse, manifestCooling, markManifestResult, MANIFEST_FAIL_COOLDOWN_MS }
+// PROXY_UA：模块自己取清单时要和代理回源分片用同一个标识的（虎牙），直接引用这一份
+export { toProxyManifest, register, lookup, registrySize, pipeUpstream, probeUpstream, fetchNested, fetchUpstreamResponse, manifestCooling, markManifestResult, MANIFEST_FAIL_COOLDOWN_MS, UA as PROXY_UA }

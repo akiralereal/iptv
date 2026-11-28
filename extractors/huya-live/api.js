@@ -2,13 +2,15 @@
 import { createHash } from 'node:crypto'
 import fetch from 'node-fetch'
 import { printYellow } from '../../utils/colorOut.js'
+import { PROXY_UA } from '../../utils/hlsProxy.js'
 import { qualityFrom } from '../../utils/qualityOverride.js'
 import { isWatchTogetherFilm } from '../watchTogether.js'
 
 export const HUYA_GROUP = '虎牙'
 export const REFERER = 'https://www.huya.com/'
-export const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
-  + '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+// 房间页、清单、探测分片都用全代理回源分片的那个 UA，同一个播放会话里只出现一种浏览器标识。
+// 只是保持一致：2026-11-28 实测 AL 线路约 2 分钟被拒和标识是否一致无关（见 index.js 的 channelHlsMode）
+export const UA = PROXY_UA
 export const DEFAULT_MIN_HEAT = 3000
 export const DEFAULT_QUALITY = 2000
 // 后台下拉框与播放地址 ?quality= 共用这一份档位表
@@ -541,7 +543,9 @@ export function orderLines(lines, preferred, rejected, now) {
  * 2026-10-24 查明被拒的根因是每分钟重签（见 lineSession），签名地址改为播放期间复用。
  * 每次播放请求都由这里取回清单：到期（wsTime）的签名被拒先在同一线路重签一次，
  * 再被拒、或没到期的签名被拒都算线路被拒——立刻换下一条线路并把被拒线路冷却 5 分钟；刚签出来的地址先探一片分片
- * 再交给播放器；清单直接随结果交回，本机中继不必再取一次。
+ * 再交给播放器；清单直接随结果交回，本机代理不必再取一次。
+ * 2026-11-28 查明：没到期就整条被拒，除 AL 线外主要是播放器自己取分片（Lavf UA、不带 Referer）引起的，
+ * 分片从此由服务器转发（见 index.js 的 channelHlsMode）；换线、到期重签、全线退避照旧在这里。
  */
 async function tryLine(url, probe, options) {
   const manifest = await fetchManifest(url, options)
@@ -594,9 +598,13 @@ async function resolveFresh(room, ctx) {
         return {
           url: session.url,
           desc: `虎牙「${entry.name}」${bitrateLabel(entry.bitrate)}地址获取成功（${line.cdn} 线路）`,
-          relayHls: true,
+          // 清单和分片都由服务器转发（原因见 index.js 的 channelHlsMode）。订阅里已经下发的
+          // /relay/huya-N.m3u8 和无后缀旧地址也靠这一条改走全代理，否则播放器仍拿自己的 UA 直连分片。
+          proxyHls: true,
+          // 本轮刚取到的清单交给代理直接改写，不再向上游多取一次
           manifestText: outcome.manifest.text,
           manifestUrl: outcome.manifest.finalUrl,
+          // 分片回源时 Referer 照发；固定对象里的 User-Agent 会被 hlsProxy 的统一 Chrome UA 覆盖
           upstreamHeaders: { Referer: REFERER, 'User-Agent': UA },
         }
       }

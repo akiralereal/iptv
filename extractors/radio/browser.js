@@ -120,7 +120,8 @@ export function regionDirectory(id, code, region, getGroups, loadCatalog = snaps
     id, name: region + '广播', category: 'radio', region, defaultEnabled: false,
     description: region + '网络广播。目录每日刷新，同台合并线路，已启用的官方频率排在前面。',
     capabilities: { resolve: true, cache: 'disk', epg: false, catchup: false }, playbackRequiresEnabled: true,
-    catalogVersion: 4, defaultRefreshMinutes: 1440,
+    // 有官方线路的地区沿用这个版本号（index.js radioRegion）；5：香港 11 台台标 .svg 改 .png，旧缓存里的台标地址要重建
+    catalogVersion: 5, defaultRefreshMinutes: 1440,
     configSchema: [{ key: 'useProxy', type: 'boolean', default: false, label: '经网络代理转发',
       hint: '目录、线路检测和播放使用「设置 → 网络代理」配置的出口。' }],
     async fetch(config = {}) {

@@ -28,7 +28,7 @@ STATIONS = {**{k: v[0] for k, v in BCC_GUIDES.items()}, "bcc-531": "中廣 i go 
             "ufo-fm": "飛碟電台 FM92.1", "kiss-fm": "KISS Radio 大眾廣播 FM99.9",
             **{k: v[0] for k, v in METRO_GUIDES.items()}}
 REGIONS = {key: "香港" if key in METRO_GUIDES else "台湾" for key in STATIONS}
-LOGOS = {key: key + ".svg" if key in METRO_GUIDES else key.split("-")[0] + ".png" for key in STATIONS}
+LOGOS = {key: key + ".png" if key in METRO_GUIDES else key.split("-")[0] + ".png" for key in STATIONS}
 
 
 def guide_url(key):

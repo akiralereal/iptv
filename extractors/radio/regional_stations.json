@@ -2,42 +2,42 @@
   "radio1": {
     "name": "香港電台第一台",
     "region": "香港",
-    "icon": "radio1.svg"
+    "icon": "radio1.png"
   },
   "radio2": {
     "name": "香港電台第二台",
     "region": "香港",
-    "icon": "radio2.svg"
+    "icon": "radio2.png"
   },
   "radio3": {
     "name": "香港電台第三台",
     "region": "香港",
-    "icon": "radio3.svg"
+    "icon": "radio3.png"
   },
   "radio4": {
     "name": "香港電台第四台",
     "region": "香港",
-    "icon": "radio4.svg"
+    "icon": "radio4.png"
   },
   "radio5": {
     "name": "香港電台第五台",
     "region": "香港",
-    "icon": "radio5.svg"
+    "icon": "radio5.png"
   },
   "pth": {
     "name": "香港電台普通話台",
     "region": "香港",
-    "icon": "pth.svg"
+    "icon": "pth.png"
   },
   "radiocnrhk": {
     "name": "中央人民廣播電台香港之聲",
     "region": "香港",
-    "icon": "radiocnrhk.svg"
+    "icon": "radiocnrhk.png"
   },
   "radiocmgrgb": {
     "name": "中央廣播電視總台粵港澳大灣區之聲",
     "region": "香港",
-    "icon": "radiocmgrgb.svg"
+    "icon": "radiocmgrgb.png"
   },
   "gdtv-85": {
     "name": "广东新闻广播",
@@ -267,16 +267,16 @@
   "metro-info": {
     "name": "新城知訊台 FM99.7",
     "region": "香港",
-    "icon": "metro-info.svg"
+    "icon": "metro-info.png"
   },
   "metro-finance": {
     "name": "新城財經台 FM104",
     "region": "香港",
-    "icon": "metro-finance.svg"
+    "icon": "metro-finance.png"
   },
   "metro-plus": {
     "name": "新城采訊台 AM1044",
     "region": "香港",
-    "icon": "metro-plus.svg"
+    "icon": "metro-plus.png"
   }
 }

@@ -37,6 +37,7 @@ import { getAlertsAPI, getAlertTracker, postAlertsAPI } from "./utils/alerts.js"
 import { getNotifyAPI, postNotifyAPI, getNotifier } from "./utils/notify.js";
 import { getAliasesAPI, setAliasRuleAPI, removeAliasRuleAPI } from "./utils/aliasesAPI.js";
 import { getGroupRulesAPI, setGroupRuleAPI, removeGroupRuleAPI, moveGroupRuleAPI } from "./utils/groupRulesAPI.js";
+import { getNameSuffixAPI, setNameSuffixAPI, previewNameSuffixes } from "./utils/nameSuffixAPI.js";
 import { getSystemConfigAPI, saveSystemConfigAPI, testProxyAPI } from "./utils/systemConfigAPI.js";
 import { exportConfigAPI, importConfigAPI } from "./utils/configBackupAPI.js";
 import { readConfig, saveConfig, parseInterfaceTxt, collectGroupConflicts, applyConfig,
@@ -735,6 +736,28 @@ async function handleRequest(req, res) {
           default: result = { success: false, message: '未知操作' }
         }
         res.writeHead(result.success ? 200 : 500, { 'Content-Type': 'application/json;charset=UTF-8' });
+        res.end(JSON.stringify(result));
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json;charset=UTF-8' });
+        res.end(JSON.stringify({ success: false, message: error.message }));
+      }
+      return
+    }
+
+    // 去掉名称后缀（频道别名页）：GET/POST 都带上按当前频道算的预览，后台显示「哪些名字会变、变成什么」
+    if (routePath === '/api/name-suffix-rules' && (method === 'GET' || method === 'POST')) {
+      try {
+        const data = method === 'POST' ? JSON.parse(await readBody(req)) : null
+        let result
+        if (!data) result = getNameSuffixAPI()
+        else if (data.action === 'set') result = setNameSuffixAPI(data.suffixes)
+        else if (data.action === 'preview') result = { success: true, data: data.suffixes }
+        else result = { success: false, message: '未知操作' }
+        if (result.success) {
+          const names = parseInterfaceTxt().flatMap(group => group.channels.map(channel => channel.name))
+          result.preview = previewNameSuffixes(names, result.data)
+        }
+        res.writeHead(result.success ? 200 : 400, { 'Content-Type': 'application/json;charset=UTF-8' });
         res.end(JSON.stringify(result));
       } catch (error) {
         res.writeHead(400, { 'Content-Type': 'application/json;charset=UTF-8' });

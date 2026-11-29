@@ -33,6 +33,7 @@ const FIXED_FILES = [
   'epg-sources.json',
   'channel-aliases.json',
   'group-keyword-rules.json',
+  'name-suffix-rules.json',
   'users.json',
   'extractors.json',          // 抓取模块的开关与配置（抓取结果在 extractor-cache.json，不进备份）
   'notify-channels.json',     // 消息推送渠道（含机器人地址 / Token，敏感；推送记录在 notify-state.json，不进备份）

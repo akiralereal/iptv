@@ -6,6 +6,7 @@ import { host, pass, enableTvgNormalize, enableDisplayNameUnify } from "../confi
 import { printDebug, printGreen, printGrey, printRed, printYellow } from "./colorOut.js";
 import { readConfig, parseInterfaceTxt, extinfName, applyConfig, generateM3u8, generateTxt } from "./playlistConfig.js";
 import { getKeywordGroupRules } from "./groupRulesAPI.js";
+import { getNameSuffixRules } from "./nameSuffixAPI.js";
 import { hasSourceFallbackGroups } from "./sourceGroupFallback.js";
 import { resolverFor, listModules, hasModule } from "../extractors/registry.js";
 import { getExtractorManager, getModuleConfig } from "./extractorManager.js";
@@ -282,6 +283,7 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
         config.hiddenRules?.length > 0 ||        // 按名字长期屏蔽（issue #123）：只配了规则、没有任何其它自定义的档也必须走 applyConfig
         (config.keepRules?.length > 0 && config.keepRuleSources?.length > 0) ||   // 只保留匹配项：同上
         getKeywordGroupRules().length > 0 ||
+        getNameSuffixRules().length > 0 ||       // 去掉名称后缀：同为全局规则
         hasSourceFallbackGroups())) {
         printGrey("应用播放列表自定义配置")
         const groups = parseInterfaceTxt({ forTxt: url === "/txt", content: radioMode ? result.content : undefined })

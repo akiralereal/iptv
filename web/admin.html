@@ -2687,6 +2687,14 @@
         .user-modal-content h3 { margin: 0 32px 16px 0; }
         /* 设置页通用的添加 / 编辑弹窗 */
         .form-modal-content { width: 480px; max-width: 92%; max-height: 88vh; overflow-y: auto; }
+        /* 别名 / 关键字这类一长串的规则：弹窗放宽，输入框多行、随内容长高（fitRuleListInput），超出再内部滚动 */
+        .form-modal-content.form-modal-wide { width: 640px; }
+        textarea.rule-list-input { display: block; width: 100%; min-height: 112px; max-height: 50vh; resize: vertical; line-height: 1.6; }
+        .name-suffix-preview { margin-top: 8px; font-size: 12px; color: var(--ui-text-secondary); }
+        .name-suffix-preview:empty { display: none; }
+        .name-suffix-samples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+        .name-suffix-samples span { padding: 2px 8px; border: 1px solid var(--ui-line); border-radius: 999px; background: var(--ui-surface-soft); word-break: break-all; }
+        .name-suffix-samples s { color: var(--ui-subtle); }
         .form-modal-content h3 { margin: 0 32px 16px 0; }
         .form-modal-body { display: grid; gap: 12px; }
         .form-modal-body input { margin-bottom: 0; }
@@ -4526,7 +4534,7 @@
 
     <!-- 设置页的添加 / 编辑弹窗（频道别名、自动分组、EPG 源）；开关见 openFormModal / closeFormModal -->
     <div class="modal form-modal" id="aliasModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="aliasModalTitle">
-        <div class="modal-content form-modal-content">
+        <div class="modal-content form-modal-content form-modal-wide">
             <button type="button" class="extractor-modal-close" onclick="closeFormModal('aliasModal')" aria-label="关闭">×</button>
             <h3 id="aliasModalTitle">添加别名规则</h3>
             <div class="form-modal-body">
@@ -4535,9 +4543,10 @@
                     <input type="text" id="aliasNewCanonical" placeholder="例如 CCTV5体育" style="width:100%;">
                 </div>
                 <div>
-                    <label style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">别名（多个用逗号分隔）</label>
-                    <input type="text" id="aliasNewList" placeholder="例如 央视5套, 体育频道" style="width:100%;" onkeydown="submitOnEnter(event, addAliasRule)">
-                    <div class="system-config-hint" style="margin:6px 0 0;">名字是这些别名之一的频道，显示名统一成上面的规范名。</div>
+                    <label for="aliasNewList" style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">别名（逗号或换行分隔）</label>
+                    <textarea id="aliasNewList" class="rule-list-input" rows="5" placeholder="例如 央视5套, 体育频道" spellcheck="false"
+                              oninput="fitRuleListInput(this)" onkeydown="submitOnModEnter(event, addAliasRule)"></textarea>
+                    <div class="system-config-hint" style="margin:6px 0 0;">名字是这些别名之一的频道，显示名统一成上面的规范名。Ctrl+Enter（Mac 上 ⌘+Enter）保存。</div>
                 </div>
             </div>
             <div class="modal-actions form-modal-actions">
@@ -4548,7 +4557,7 @@
     </div>
 
     <div class="modal form-modal" id="groupRuleModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="groupRuleModalTitle">
-        <div class="modal-content form-modal-content">
+        <div class="modal-content form-modal-content form-modal-wide">
             <button type="button" class="extractor-modal-close" onclick="closeFormModal('groupRuleModal')" aria-label="关闭">×</button>
             <h3 id="groupRuleModalTitle">添加分组规则</h3>
             <div class="form-modal-body">
@@ -4557,9 +4566,10 @@
                     <input type="text" id="groupRuleName" placeholder="例如 央视" style="width:100%;">
                 </div>
                 <div>
-                    <label style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">关键字（多个用逗号分隔）</label>
-                    <input type="text" id="groupRuleKeywords" placeholder="例如 CCTV, 央视" style="width:100%;" onkeydown="submitOnEnter(event, addGroupRule)">
-                    <div class="system-config-hint" style="margin:6px 0 0;">「未分组」里名字含其中任一关键字的频道，自动归到这个分组。</div>
+                    <label for="groupRuleKeywords" style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">关键字（逗号或换行分隔）</label>
+                    <textarea id="groupRuleKeywords" class="rule-list-input" rows="5" placeholder="例如 CCTV, 央视" spellcheck="false"
+                              oninput="fitRuleListInput(this)" onkeydown="submitOnModEnter(event, addGroupRule)"></textarea>
+                    <div class="system-config-hint" style="margin:6px 0 0;">「未分组」里名字含其中任一关键字的频道，自动归到这个分组。Ctrl+Enter（Mac 上 ⌘+Enter）保存。</div>
                 </div>
             </div>
             <div class="modal-actions form-modal-actions">
@@ -5010,6 +5020,24 @@
                     </div>
                     <div id="aliasList" style="margin-top:14px; max-height:320px; overflow-y:auto;"></div>
                 </div>
+                <!-- 去掉名称后缀：同一个台带不同后缀（民視 HD / 民視(備用)）时一次去掉，名字一样就能合成一个台 -->
+                <div class="settings-editor-card" style="margin-top: 14px;">
+                    <div>
+                        <div style="font-size:16px; font-weight:600; color:var(--ui-text);">去掉名称后缀</div>
+                        <div class="system-config-hint">订阅源里同一个台常带不同后缀，如 <code>民視 HD</code>、<code>民視-1080P</code>、<code>民視(備用)</code>，名字不一样就成了几个台。在这里列出要去掉的后缀，名字末尾是这些后缀的频道，显示名去掉后缀；名字一样后，按名字合并线路的播放器会把它们合成一个台。<ol class="hint-list">
+                        <li>逗号或换行分隔，不分大小写；括号里的也认，写 <code>備用</code> 就能去掉 <code>(備用)</code>、<code>【備用】</code>。</li>
+                        <li>英文、数字后缀前面紧挨着英文或数字时不去，<code>4K</code> 不会把 <code>CCTV4K</code> 削成 <code>CCTV</code>。</li>
+                        <li>只改显示名，节目单照旧匹配；手动重命名优先。不用开「统一频道显示名」。</li>
+                        <li>保存后下次刷新播放列表即生效；清空后保存即停用。</li>
+                    </ol></div>
+                    </div>
+                    <textarea id="nameSuffixInput" class="rule-list-input" rows="4" placeholder="例如 HD, 1080P, 備用" spellcheck="false" style="margin-top:12px;"
+                              oninput="fitRuleListInput(this); onNameSuffixInput()" onkeydown="submitOnModEnter(event, saveNameSuffixes)"></textarea>
+                    <div id="nameSuffixPreview" class="name-suffix-preview" aria-live="polite"></div>
+                    <div style="margin-top:12px;">
+                        <button type="button" class="btn btn-success" data-save-scope="nameSuffix" onclick="saveNameSuffixes()">保存</button>
+                    </div>
+                </div>
                 </div>
                 <div class="settings-subpanel" id="settingsSub2">
                 <!-- 关键字自动分组（issue #69）：按频道名关键字把「未分组」频道自动归类 -->
@@ -5371,6 +5399,7 @@
                 loadUsers();
                 loadNotify();
                 loadAliases();
+                loadNameSuffixes();
                 loadGroupRules();
             }
         }
@@ -5380,6 +5409,8 @@
             fitSubtabPanelHeight(document.querySelector('.settings-panel'));
             document.querySelectorAll('.settings-subtabs .mode-switch-btn').forEach((b, i) => b.classList.toggle('active', i === index));
             document.querySelectorAll('.settings-subpanel').forEach((p, i) => p.classList.toggle('active', i === index));
+            // 多行规则框在隐藏时量不出内容高度，显示出来再按内容撑开
+            document.querySelectorAll('.settings-subpanel.active textarea.rule-list-input').forEach(fitRuleListInput);
         }
 
         // 至少填满当前可视区域，长内容切到短内容时不会因页面变矮而截断 scrollY。
@@ -7983,6 +8014,21 @@
             if (event.key === 'Enter' && !event.isComposing) fn();
         }
 
+        /** 多行输入框里回车是换行，Ctrl+Enter / ⌘+Enter 才提交 */
+        function submitOnModEnter(event, fn) {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+                event.preventDefault();
+                fn();
+            }
+        }
+
+        /** 规则清单输入框随内容长高：几十个关键字一眼能看全，再多就到 CSS 的 max-height 后内部滚动 */
+        function fitRuleListInput(el) {
+            if (!el) return;
+            el.style.height = 'auto';
+            el.style.height = el.scrollHeight + (el.offsetHeight - el.clientHeight) + 'px';   // 加上边框，免得多出滚动条
+        }
+
         // 点遮罩或按 Esc 关闭
         document.addEventListener('click', event => {
             if (event.target.classList && event.target.classList.contains('form-modal')) closeFormModal(event.target.id);
@@ -8084,6 +8130,7 @@
             document.getElementById('aliasModalTitle').textContent = '添加别名规则';
             document.getElementById('aliasSaveBtn').textContent = '添加规则';
             openFormModal('aliasModal', 'aliasNewCanonical');
+            fitRuleListInput(document.getElementById('aliasNewList'));
         }
 
         async function addAliasRule() {
@@ -8107,6 +8154,7 @@
             document.getElementById('aliasModalTitle').textContent = `编辑「${canonical}」`;
             document.getElementById('aliasSaveBtn').textContent = '保存修改';
             openFormModal('aliasModal', 'aliasNewList');
+            fitRuleListInput(document.getElementById('aliasNewList'));
         }
 
         async function removeAliasRule(canonical) {
@@ -8115,6 +8163,77 @@
             const r = await aliasesPost({ action: 'removeRule', canonical });
             if (r.success) { aliasesData = r.data; renderAliases(); showStatus('已删除', 'success'); }
             else showStatus(r.message || '删除失败', 'error');
+        }
+
+        // ===== 去掉名称后缀（频道别名页）=====
+        // 预览按服务端当前的频道列表算：边输边看哪些名字会变，保存前心里有数
+        let nameSuffixPreviewTimer = null;
+        let nameSuffixPreviewSeq = 0;
+
+        async function nameSuffixRequest(body) {
+            const res = await fetch(API_PREFIX + '/api/name-suffix-rules', body ? {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+            } : undefined);
+            return res.json();
+        }
+
+        async function loadNameSuffixes() {
+            try {
+                const p = await nameSuffixRequest();
+                if (!p || !p.success) return;
+                const input = document.getElementById('nameSuffixInput');
+                if (!input || dirtySaveScopes.has('nameSuffix')) return;   // 正在改的不覆盖
+                input.value = (p.data || []).join(', ');
+                fitRuleListInput(input);
+                renderNameSuffixPreview(p.preview, (p.data || []).length > 0);
+            } catch (e) { console.error('加载名称后缀规则失败', e); }
+        }
+
+        function renderNameSuffixPreview(preview, hasRules) {
+            const box = document.getElementById('nameSuffixPreview');
+            if (!box) return;
+            if (!hasRules || !preview) { box.innerHTML = ''; return; }
+            if (!preview.changed) {
+                box.textContent = '按当前频道，没有名字以这些后缀结尾。';
+                return;
+            }
+            const merged = preview.merged ? `，去掉后 ${preview.merged} 个台有多条同名线路` : '';
+            const more = preview.changed > preview.samples.length ? `<span>…等 ${preview.changed} 个</span>` : '';
+            box.innerHTML = `按当前频道：${preview.changed} 个名字会去掉后缀${merged}。`
+                + '<div class="name-suffix-samples">'
+                + preview.samples.map(([from, to]) => `<span><s>${escapeHtml(from)}</s> → ${escapeHtml(to)}</span>`).join('')
+                + more + '</div>';
+        }
+
+        function onNameSuffixInput() {
+            setSaveDirty('nameSuffix');
+            clearTimeout(nameSuffixPreviewTimer);
+            nameSuffixPreviewTimer = setTimeout(async () => {
+                const seq = ++nameSuffixPreviewSeq;
+                const value = document.getElementById('nameSuffixInput').value;
+                try {
+                    const p = await nameSuffixRequest({ action: 'preview', suffixes: value });
+                    if (seq !== nameSuffixPreviewSeq || !p || !p.success) return;   // 只认最后一次输入的结果
+                    renderNameSuffixPreview(p.preview, (p.data || '').trim().length > 0);
+                } catch (e) { /* 预览失败不影响保存 */ }
+            }, 400);
+        }
+
+        async function saveNameSuffixes() {
+            const input = document.getElementById('nameSuffixInput');
+            clearTimeout(nameSuffixPreviewTimer);
+            nameSuffixPreviewSeq++;
+            try {
+                const r = await nameSuffixRequest({ action: 'set', suffixes: input.value });
+                if (!r.success) { showStatus(r.message || '保存失败', 'error'); return; }
+                setSaveDirty('nameSuffix', false);
+                input.value = (r.data || []).join(', ');
+                fitRuleListInput(input);
+                renderNameSuffixPreview(r.preview, (r.data || []).length > 0);
+                showStatus((r.data || []).length ? '已保存，下次刷新播放列表生效' : '已清空，不再去掉名称后缀', 'success');
+            } catch (e) {
+                showStatus('保存失败：' + e.message, 'error');
+            }
         }
 
         // ===== 关键字自动分组（issue #69）=====
@@ -8168,6 +8287,7 @@
             document.getElementById('groupRuleModalTitle').textContent = '添加分组规则';
             document.getElementById('groupRuleSaveBtn').textContent = '添加规则';
             openFormModal('groupRuleModal', 'groupRuleName');
+            fitRuleListInput(document.getElementById('groupRuleKeywords'));
         }
 
         async function addGroupRule() {
@@ -8192,6 +8312,7 @@
             document.getElementById('groupRuleModalTitle').textContent = `编辑「${rule.group}」`;
             document.getElementById('groupRuleSaveBtn').textContent = '保存修改';
             openFormModal('groupRuleModal', 'groupRuleKeywords');
+            fitRuleListInput(document.getElementById('groupRuleKeywords'));
         }
 
         async function moveGroupRule(group, direction) {
@@ -8883,6 +9004,7 @@
 
                 // 加载频道别名规则（issue #56）；失败不影响其余加载
                 loadAliases();
+                loadNameSuffixes();
                 loadGroupRules();
                 
                 // 加载配置档列表（多套 m3u），再加载当前档的我的频道配置

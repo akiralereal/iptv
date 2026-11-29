@@ -6,6 +6,7 @@ import { printBlue, printGreen, printYellow, printRed } from "./colorOut.js"
 import { enableTvgNormalize, enableDisplayNameUnify, externalLogoBase } from "../config.js"
 import { getCanonicalMap, normalizeKey, normalizeTvgName, getPlaybackChannelIds } from "./channelNormalize.js"
 import { matchKeywordGroup } from "./groupRulesAPI.js"
+import { getNameSuffixRules, stripNameSuffixes } from "./nameSuffixAPI.js"
 import { normalizeHiddenRules, matchHiddenRule, createKeepFilter } from "./hiddenRules.js"
 import { matchSourceFallbackGroup } from "./sourceGroupFallback.js"
 import { collectOptsUntilUrl, renderOpts, needsOpts } from "./channelOpts.js"
@@ -476,6 +477,7 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
     const channelGroupMap = config.channelGroupMap || {}
     const hiddenRules = normalizeHiddenRules(config.hiddenRules)   // 规整一次，循环内复用；无规则时零成本
     const keepFilter = createKeepFilter(config.keepRules, config.keepRuleSources)   // 不生效时为 null
+    const nameSuffixes = getNameSuffixRules()   // 去掉名称后缀（全局，频道别名页）；没配时为空数组
 
     // EPG 名称规整（#39）/ 统一显示名（#56）共用「归一 key → 规范名」映射；构建一次循环内复用，getCanonicalMap 内部按文件 mtime 缓存
     const canonicalMap = (enableTvgNormalize || enableDisplayNameUnify) ? getCanonicalMap() : null
@@ -491,6 +493,11 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
       const renamedName = protectedAnnouncement ? '' : config.channelRenameMap?.[channelKey]
       if (renamedName) {
         channel.name = renamedName
+      } else if (!protectedAnnouncement && nameSuffixes.length > 0) {
+        // 去掉名称后缀：「民視 HD」「民視(備用)」都显示成「民視」，按名字合并线路的播放器就合成一个台。
+        // 放在屏蔽规则、关键字分组之前，后面按名字判的都看去掉后缀的名字（屏蔽规则另外还认原名）。
+        // 只改显示名，tvg-name 不动；下面「统一显示名」命中规范名时仍以规范名为准。
+        channel.name = stripNameSuffixes(channel.name, nameSuffixes)
       }
 
       // 跳过隐藏的频道（按分组独立隐藏）。公告频道同样可隐藏：它只是不能删、不能挪、不能改名。

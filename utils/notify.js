@@ -200,6 +200,7 @@ function validateChannel(channel) {
   if (channel.agentId && !/^\d+$/.test(channel.agentId)) return 'AgentId 是一串数字，如 1000002'
   // Bot Token 是「机器人ID:密钥」，把冒号前那串当 Chat ID 发会被拒：机器人不能给机器人发消息
   if (channel.type === 'telegram' && channel.chatId === channel.botToken.split(':')[0]) return TELEGRAM_BOT_CHAT_ID_HINT
+  if (channel.type === 'telegram') return telegramTokenError(channel.botToken) || telegramApiBaseError(channel.apiBase)
   if (channel.type === 'custom') return validateCustom(channel)
   return ''
 }
@@ -485,19 +486,45 @@ const TELEGRAM_HINTS = [
   [/chat not found/i, '找不到这个 Chat ID：核对一下数字，群的 ID 是 -100 开头，而且机器人要已经在群里'],
 ]
 
-function telegramError(status, { error_code: code, description, parameters }) {
-  const detail = description || '发送失败'
-  const raw = status >= 200 && status < 300 ? detail : `HTTP ${status}：${detail}`
+// 按状态码给的提示：格式对但作废的 Token 回 401；Token 格式不对或 API 地址带了多余路径，地址拼不对，回 404
+const TELEGRAM_STATUS_HINTS = {
+  401: 'Bot Token 不对，去 @BotFather 重新复制完整的 Token',
+  404: '请求地址不对：Bot Token 格式有误（缺冒号后半段、前面多了 bot、有空格或全角冒号），或「API 地址」带了多余路径，留空或只填到域名',
+}
+
+function telegramError(status, { error_code: code, description, parameters } = {}) {
+  const ok2xx = status >= 200 && status < 300
+  const detail = description || (ok2xx ? '发送失败' : '')
+  const raw = ok2xx ? detail : `HTTP ${status}${detail ? `：${detail}` : ''}`
   if (parameters?.migrate_to_chat_id) return `群升级成了超级群，Chat ID 要改成 ${parameters.migrate_to_chat_id}（${raw}）`
-  const hint = (code ?? status) === 401
-    ? 'Bot Token 不对，去 @BotFather 重新复制完整的 Token'
-    : TELEGRAM_HINTS.find(([pattern]) => pattern.test(detail))?.[1]
+  const hint = TELEGRAM_STATUS_HINTS[code ?? status] || TELEGRAM_HINTS.find(([pattern]) => pattern.test(detail))?.[1]
   return hint ? `${hint}（${raw}）` : raw
+}
+
+/** Bot Token 应为「数字:一串字母数字」。格式不对时 Telegram 只回 404 Not Found，保存时就说清楚哪里不对。 */
+function telegramTokenError(token) {
+  if (/^\d+:[\w-]{20,}$/.test(token)) return ''
+  if (/^bot/i.test(token)) return 'Bot Token 前面不要写 bot，直接粘贴 @BotFather 给的整串（数字:一串字母数字）'
+  if (token.includes('：')) return 'Bot Token 里的冒号要用英文半角「:」'
+  if (/\s/.test(token)) return 'Bot Token 中间有空格或换行，到 @BotFather 重新整串复制'
+  if (!token.includes(':')) return 'Bot Token 不完整：要连冒号后面那一段一起复制'
+  return 'Bot Token 格式不对，应为「数字:一串字母数字」，到 @BotFather 整串复制'
+}
+
+/** API 地址只填到域名（反代有路径前缀就到前缀为止），带上 /bot、Token 或方法名都会拼出错的地址。 */
+function telegramApiBaseError(apiBase) {
+  if (!apiBase) return ''
+  return /\/bot(\d|\/|$)/i.test(new URL(apiBase).pathname)
+    ? '「API 地址」只填到域名（反代有路径前缀就填到前缀为止），后面不要带 /bot 和 Token；用官方地址就留空'
+    : ''
 }
 
 /** 各家「HTTP 200 但其实失败」的判断，返回错误信息或 ''。 */
 function responseError(type, status, payload) {
-  if (type === 'telegram' && payload?.ok === false) return telegramError(status, payload)
+  // 反代回的 404 / 401 可能不是 JSON，照样按 Telegram 的状态码给提示
+  if (type === 'telegram' && (payload?.ok === false || status === 401 || status === 404)) {
+    return telegramError(status, payload && typeof payload === 'object' ? payload : {})
+  }
   if (status < 200 || status >= 300) {
     const detail = payload?.description || payload?.errmsg || payload?.msg || payload?.message || ''
     return `HTTP ${status}${detail ? `：${detail}` : ''}`

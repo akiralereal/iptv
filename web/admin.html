@@ -3831,7 +3831,8 @@
         .about-panel #checkUpdateBtn:hover:not(:disabled) { background: var(--ui-surface-soft); }
         .about-update-info { grid-column: 1 / -1; padding-left: 46px; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
         .about-community-card { grid-column: 1 / -1; }
-        .about-community-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; padding-left: 46px; }
+        /* 交流群、公告频道按内容宽度并排，挨着放；窄屏改上下排 */
+        .about-community-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 22px 56px; padding-left: 46px; }
         .about-community-entry { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; min-width: 0; }
         .about-community-copy { min-width: 0; }
         .about-community-name { display: block; font-size: 14px; }
@@ -3922,7 +3923,7 @@
             .about-info-card { grid-template-columns: 1fr; }
             .about-version-card { grid-template-columns: 1fr; }
             .about-version-body { padding-left: 46px; }
-            .about-community-grid { grid-template-columns: 1fr; gap: 22px; }
+            .about-community-grid { flex-direction: column; align-items: stretch; gap: 22px; }
         }
         @media (max-width: 560px) {
             .about-community-grid { padding-left: 0; }
@@ -5228,6 +5229,16 @@
                                     </div>
                                     <a class="btn btn-sm btn-primary about-community-link" href="https://t.me/iFansClubChat" target="_blank" rel="noopener noreferrer" aria-label="加入 iFansClub Telegram 交流群（新标签页）">
                                         加入群聊
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7M7 7h10v10" /></svg>
+                                    </a>
+                                </div>
+                                <div class="about-community-entry">
+                                    <div class="about-community-copy">
+                                        <strong class="about-community-name">公告频道</strong>
+                                        <span class="about-community-handle">@iFansClub</span>
+                                    </div>
+                                    <a class="btn btn-sm btn-primary about-community-link" href="https://t.me/iFansClub" target="_blank" rel="noopener noreferrer" aria-label="订阅 iFansClub Telegram 公告频道（新标签页）">
+                                        订阅频道
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7M7 7h10v10" /></svg>
                                     </a>
                                 </div>

@@ -4272,7 +4272,7 @@
                     <input type="checkbox" id="resetRename" checked>
                     <div class="reset-option-info">
                         <strong>重命名</strong>
-                        <span>恢复所有分组的原始名称</span>
+                        <span>恢复分组和频道的原始名称</span>
                     </div>
                 </label>
                 <label class="reset-option">
@@ -4294,6 +4294,13 @@
                     <div class="reset-option-info">
                         <strong>分组排序</strong>
                         <span>恢复默认的分组顺序</span>
+                    </div>
+                </label>
+                <label class="reset-option">
+                    <input type="checkbox" id="resetMoves" checked>
+                    <div class="reset-option-info">
+                        <strong>频道移动和组内顺序</strong>
+                        <span>移到别的分组的频道回到原分组，组内频道顺序恢复默认（含「按名称排序」）；自己建的分组保留</span>
                     </div>
                 </label>
             </div>
@@ -11552,7 +11559,7 @@ if(success){
                     </div>` : '';
                 // 右侧竖排：当前档=重置，其它档=切换；非默认档另有删除
                 const left = isActive
-                    ? '<button class="btn btn-sm btn-warning" onclick="closeProfileModal(); resetMyPlaylist();" title="重置本档：重命名 / 隐藏 / 排序">重置</button>'
+                    ? '<button class="btn btn-sm btn-warning" onclick="closeProfileModal(); resetMyPlaylist();" title="重置本档：重命名 / 隐藏 / 排序 / 频道移动">重置</button>'
                     : `<button class="btn btn-sm btn-primary" onclick="switchProfile('${p.id}')">切换</button>`;
                 const del = isDefault ? '' :
                     `<button class="btn btn-sm btn-danger" onclick="deleteProfilePrompt('${p.id}')">删除</button>`;
@@ -13728,6 +13735,7 @@ if(success){
             document.getElementById('resetHidden').checked = true;
             document.getElementById('resetRules').checked = true;
             document.getElementById('resetOrder').checked = true;
+            document.getElementById('resetMoves').checked = true;
             document.getElementById('resetModal').style.display = 'block';
         }
 
@@ -13740,8 +13748,9 @@ if(success){
             const resetHidden = document.getElementById('resetHidden').checked;
             const resetRules = document.getElementById('resetRules').checked;
             const resetOrder = document.getElementById('resetOrder').checked;
+            const resetMoves = document.getElementById('resetMoves').checked;
 
-            if (!resetRename && !resetHidden && !resetRules && !resetOrder) {
+            if (!resetRename && !resetHidden && !resetRules && !resetOrder && !resetMoves) {
                 showStatus('请至少选择一项', 'error');
                 return;
             }
@@ -13769,6 +13778,13 @@ if(success){
             if (resetOrder) {
                 myPlaylistConfig.groupOrder = [];
                 parts.push('排序');
+            }
+            // 频道跨组移动与组内顺序：自建分组本身不删（用户特意建的），只是里面移进去的频道回原组
+            if (resetMoves) {
+                myPlaylistConfig.channelGroupMap = {};
+                myPlaylistConfig.channelOrder = {};
+                myPlaylistConfig.groupSortMode = {};
+                parts.push('频道移动和组内顺序');
             }
 
             closeResetModal();

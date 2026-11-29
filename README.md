@@ -755,6 +755,13 @@ git push && git push --tags
 #    发布说明由脚本从 CHANGELOG.md 最新条目生成（正文 + 升级提示），不要手写第二份
 node bump-version.js release-notes > /tmp/release-notes.md
 gh release create vX.Y.Z --verify-tag --latest --title "vX.Y.Z · 一句话主题" --notes-file /tmp/release-notes.md
+
+# 7. Release 建好后用机器人往公告频道 @iFansClub 发公告（会自动转进交流群）
+#    第一行写「iPTV vX.Y.Z 已发布」，脚本据此查重：机器人或作者已发过同版本就拦下
+#    Token 存在 ~/.config/iptv/telegram-bot-token，不进仓库；首次用先跑 check
+node scripts/tg-announce.mjs check
+node scripts/tg-announce.mjs send /tmp/tg-announcement.txt --dry-run
+node scripts/tg-announce.mjs send /tmp/tg-announcement.txt
 ```
 
 **注意事项**

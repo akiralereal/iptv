@@ -2993,6 +2993,37 @@
         .my-playlist-group-item.deleted:hover { color: var(--ui-text); border-color: transparent; background: var(--ui-surface-strong); }
         .my-playlist-group-item > span:last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; }
         .my-playlist-group-item.active > span:last-child { color: var(--ui-selected-muted) !important; }
+        /* 「已隐藏」栏底：被规则挡掉的频道去哪恢复（renderRuleEscape） */
+        .rule-escape { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--ui-line); }
+        .rule-escape[hidden] { display: none; }
+        .rule-escape button {
+            display: block;
+            width: 100%;
+            padding: 7px 9px;
+            border: 1px dashed var(--ui-line-strong);
+            border-radius: 9px;
+            background: transparent;
+            color: var(--ui-text-secondary);
+            font: inherit;
+            font-size: 12px;
+            line-height: 1.5;
+            text-align: left;
+            cursor: pointer;
+        }
+        .rule-escape button:hover { color: var(--ui-text); background: var(--ui-surface-strong); }
+        .rule-escape strong { color: var(--ui-text); font-variant-numeric: tabular-nums; }
+        .rule-escape-link { display: block; margin-top: 2px; color: var(--ui-accent); }
+        /* 搜索结果里被规则挡掉的频道：不在播放列表里，点了打开规则弹窗，不给隐藏 / 屏蔽之类的操作 */
+        .channel-search-section { grid-column: 1 / -1; margin-top: 8px; padding: 4px 2px; color: var(--ui-text-secondary); font-size: 13px; }
+        .my-playlist-channel.search-result.rule-removed { border: 1px dashed var(--ui-line-strong); background: transparent; }
+        .rule-removed-main { flex: 1 1 auto; min-width: 0; }
+        .rule-removed-group { color: var(--ui-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .channel-group-tag.rule-tag { max-width: 50%; background: var(--ui-warning-soft); color: var(--ui-warning); }
+        .channel-search-rule-link { grid-column: 1 / -1; padding: 8px 12px; border: 1px dashed var(--ui-line-strong); border-radius: 12px; background: transparent; color: var(--ui-text-secondary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+        .channel-search-rule-link:hover { color: var(--ui-text); background: var(--ui-surface-strong); }
+        .channel-search-rule-link span { color: var(--ui-accent); }
+        /* 从「已隐藏」栏或搜索结果点进规则弹窗时，标出是哪一条 */
+        .rule-card-focus { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
         .my-playlist-detail-header {
             min-height: 0;
             flex-shrink: 0;
@@ -4756,7 +4787,7 @@
                             <div class="my-playlist-actions" style="flex-wrap: wrap; align-items: center;">
                                 <span style="font-size: 14px; color: var(--ui-text);">当前档：<strong id="currentProfileLabel">默认</strong></span>
                                 <button class="btn btn-primary" onclick="openProfileModal()" title="管理多套配置档：切换 / 新建 / 改名 / 删除 / 重置">编辑</button>
-                                <button class="btn" onclick="openHiddenRuleModal()" title="按名字长期屏蔽频道，或让某个来源只保留命中的频道：源换地址、频道每天重建都照样生效">🚫 屏蔽规则</button>
+                                <button class="btn" onclick="openHiddenRuleModal()" title="按名字长期屏蔽频道，或让某个来源只保留命中的频道：源换地址、频道每天重建都照样生效。被规则挡掉的频道在这里删掉规则即可恢复">🚫 屏蔽规则</button>
                                 <button class="btn" onclick="openMissingLogoModal()" title="列出当前档里没有台标的频道，点进去就能上传">缺台标</button>
                             </div>
                         </div>
@@ -4801,6 +4832,9 @@
                         <div class="my-playlist-section">
                             <div class="my-playlist-section-title"><span>🚫 已隐藏</span></div>
                             <div class="my-playlist-group-list" id="deletedGroupList"></div>
+                            <!-- 被屏蔽规则 / 只保留规则挡掉的频道不在上面的列表里，用户会以为「屏蔽的还不了」：
+                                 栏底固定一行，点了打开规则弹窗（renderRuleEscape）。放在列表外，滚动时也看得见 -->
+                            <div class="rule-escape" id="ruleEscape" hidden></div>
                         </div>
                     </div>
                 </div>
@@ -8182,6 +8216,8 @@
         // 这一整块只新增、不改动任何既有的 hiddenChannels 读写路径——那些路径漏改一处
         // 就会变成「隐藏了取消不掉」，比功能缺失更糟。逃生舱也因此没有塞进「已隐藏」列表，
         // 而是让每条规则自己显示命中了哪些频道，用户在加规则前就能看到误伤面。
+        // 后来有用户以为「屏蔽的还不了」：「已隐藏」栏底和频道搜索里加了只读的入口（channelsRemovedByRules），
+        // 点了打开本弹窗，恢复仍是删规则，hiddenChannels 的读写路径照旧没动。
 
         // 下面两个函数必须与服务端 utils/hiddenRules.js 的语义逐字一致，否则界面预览的命中数
         // 和实际生效的结果对不上。空 value 永不命中是硬底线：'' 会让 includes('') 恒为真，
@@ -8282,15 +8318,75 @@
         const channelListText = (items, max, sep) =>
             items.slice(0, max).map(h => `${h.group} · ${h.name}`).join(sep) + (items.length > max ? `${sep === '\n' ? '\n' : ' '}…另 ${items.length - max} 个` : '');
 
-        function openHiddenRuleModal() {
+        // ===== 被规则挡掉的频道去哪恢复（「已隐藏」栏底 + 频道搜索）=====
+        // 被规则挡掉的频道不在「已隐藏」列表里（见本节开头：那里只列 hiddenChannels），用户就以为「屏蔽的还不了」。
+        // 这里只读：不改 hiddenChannels，只把数字和入口摆出来，恢复仍是去规则弹窗删规则。
+        // 判法与 channelsMatchedByHiddenRule / keepStats 逐字一致，数字和弹窗里的对得上：
+        // 屏蔽 = 任一屏蔽规则命中原始名或改名后的名字（ruleIndex 是第一条命中的，对应弹窗里的序号）；
+        // 只保留 = 规则和来源都配了才算，勾选来源里一条只保留规则都没命中的（同 keepStats.excluded，同时被屏蔽的两边都算）。
+        function channelsRemovedByRules() {
+            const blockRules = hiddenRulesOf();
+            const keepRules = keepRulesOf();
+            const scope = keepSourcesOf();
+            const keepActive = keepRules.length > 0 && scope.length > 0;
+            const blocked = [], keepExcluded = [];
+            if (blockRules.length || keepActive) {
+                for (const group of (myPlaylistOriginalData || [])) {
+                    for (const ch of (group.channels || [])) {
+                        const renamed = myPlaylistConfig.channelRenameMap?.[`${group.name}::${ch.id}`];
+                        const names = [ch.name, renamed];
+                        const ruleIndex = blockRules.findIndex(r => hiddenRuleHits(r, names));
+                        const item = { group: group.name, name: renamed || ch.name, channel: ch, ruleIndex };
+                        if (ruleIndex >= 0) blocked.push(item);
+                        if (keepActive && channelInKeepScope(ch, scope) && !keepRules.some(r => hiddenRuleHits(r, names))) keepExcluded.push(item);
+                    }
+                }
+            }
+            return { blockRules, keepActive, blocked, keepExcluded };
+        }
+
+        // 「已隐藏」栏底的入口：有屏蔽规则就显示（命中 0 个也显示，规则还在）；只保留规则生效时另起一行
+        function renderRuleEscape() {
+            const box = document.getElementById('ruleEscape');
+            if (!box) return;
+            const { blockRules, keepActive, blocked, keepExcluded } = channelsRemovedByRules();
+            const rows = [];
+            if (blockRules.length) {
+                rows.push(`<button type="button" onclick="openHiddenRuleModal('block')" title="被屏蔽规则挡掉的频道不在上面的列表里；在规则弹窗里删掉对应规则即可恢复">`
+                    + (blocked.length ? `另有 <strong>${blocked.length}</strong> 个频道被屏蔽规则挡掉` : `有 ${blockRules.length} 条屏蔽规则，当前没有挡掉频道`)
+                    + `<span class="rule-escape-link">管理屏蔽规则 ›</span></button>`);
+            }
+            if (keepActive) {
+                rows.push(`<button type="button" onclick="openHiddenRuleModal('keep')" title="勾选的来源里没命中只保留规则的频道不在上面的列表里；删掉规则或取消勾选来源即可恢复">`
+                    + (keepExcluded.length ? `另有 <strong>${keepExcluded.length}</strong> 个频道没命中只保留规则` : '只保留规则生效中，当前没有排除频道')
+                    + `<span class="rule-escape-link">管理只保留规则 ›</span></button>`);
+            }
+            box.innerHTML = rows.join('');
+            box.hidden = rows.length === 0;
+        }
+
+        // tab：'block' / 'keep'，不传就停在上次的标签；focusRuleIndex：打开后标出第几条屏蔽规则（搜索结果点进来时）
+        function openHiddenRuleModal(tab, focusRuleIndex) {
+            if (tab === 'block' || tab === 'keep') ruleTab = tab;
             document.getElementById('hiddenRuleProfileLabel').textContent =
                 (profileList.find(p => p.id === activeProfile) || {}).name || '默认';
             document.getElementById('hiddenRuleValue').value = '';
             document.getElementById('hiddenRulePreview').textContent = '';
             switchRuleTab(ruleTab);
             document.getElementById('hiddenRuleModal').style.display = 'block';
+            if (ruleTab === 'block' && Number.isInteger(focusRuleIndex)) focusHiddenRuleCard(focusRuleIndex);
             // 来源名映射惰性加载（与配置档弹窗共用）：到手后补上来源名
             if (!sourceProfileData) loadSourceProfiles().then(() => { if (ruleTab === 'keep') renderKeepRuleSources(); }).catch(() => {});
+        }
+
+        // 只描边一会儿、不写进渲染状态：删掉一条后序号会变，留着会标错
+        function focusHiddenRuleCard(index) {
+            const list = document.getElementById('hiddenRuleList');
+            const card = list && list.children[index];
+            if (!card) return;
+            revealGroupListItem(list, card);
+            card.classList.add('rule-card-focus');
+            setTimeout(() => card.classList.remove('rule-card-focus'), 2400);
         }
 
         function closeHiddenRuleModal() {
@@ -8432,7 +8528,7 @@
         }
 
         // 整份 POST 前必须确认配置已从服务端加载成功，否则会把默认空骨架存上去、清掉该档全部自定义
-        async function saveRuleConfig(patch, okMessage) {
+        async function saveRuleConfig(patch, okMessage, okMs) {
             if (!myPlaylistConfigLoaded) {
                 await loadMyPlaylistConfig();
                 if (!myPlaylistConfigLoaded) {
@@ -8459,7 +8555,7 @@
                 }
                 await loadMyPlaylist(false);
                 renderHiddenRules();
-                showStatus(okMessage, 'success');
+                showStatus(okMessage, 'success', okMs);
                 return true;
             } catch (error) {
                 rollback();
@@ -8469,8 +8565,8 @@
             }
         }
 
-        function saveHiddenRules(rules, okMessage) {
-            return saveRuleConfig({ hiddenRules: rules }, okMessage);
+        function saveHiddenRules(rules, okMessage, okMs) {
+            return saveRuleConfig({ hiddenRules: rules }, okMessage, okMs);
         }
 
         async function toggleKeepRuleSource(id, checked) {
@@ -8572,10 +8668,10 @@
             const preview = hits.length
                 ? `将屏蔽 ${hits.length} 个频道：\n${hits.slice(0, 15).map(h => `${h.group} · ${h.name}`).join('\n')}${hits.length > 15 ? `\n…另 ${hits.length - 15} 个` : ''}`
                 : '当前没有频道命中这条规则（源里暂时没有这个名字）。规则仍会保存，以后出现同名频道会被挡掉。';
-            const confirmed = await showConfirm(`${preview}\n\n确定添加吗？`, '添加屏蔽规则');
+            const confirmed = await showConfirm(`${preview}\n\n被屏蔽的频道不会出现在「已隐藏」里，要恢复时回到这里删掉规则。\n\n确定添加吗？`, '添加屏蔽规则');
             if (!confirmed) return;
 
-            if (await saveHiddenRules([...rules, { value, mode }], `已添加规则，屏蔽 ${hits.length} 个频道`)) {
+            if (await saveHiddenRules([...rules, { value, mode }], `已添加规则，屏蔽 ${hits.length} 个频道。要恢复，在右上角「🚫 屏蔽规则」里删掉这条规则`, 6000)) {
                 input.value = '';
                 document.getElementById('hiddenRulePreview').textContent = '';
             }
@@ -8635,11 +8731,12 @@
                 ? `\n\n同名的还有 ${hits.length - 1} 个，会一起屏蔽：\n${hits.map(h => `${h.group} · ${h.name}`).join('\n')}`
                 : '';
             const confirmed = await showConfirm(
-                `以后叫「${value}」的频道都不再出现，源换地址、频道重建也一样。${renamedNote}${others}\n\n确定屏蔽吗？`,
+                `以后叫「${value}」的频道都不再出现，源换地址、频道重建也一样。${renamedNote}${others}\n\n`
+                + '屏蔽的频道不会出现在「已隐藏」里。要恢复，到右上角「🚫 屏蔽规则」里删掉这条规则。\n\n确定屏蔽吗？',
                 '永久屏蔽此频道名'
             );
             if (!confirmed) return;
-            await saveHiddenRules([...rules, { value, mode: 'exact' }], `已屏蔽「${value}」`);
+            await saveHiddenRules([...rules, { value, mode: 'exact' }], `已屏蔽「${value}」。要恢复，到右上角「🚫 屏蔽规则」里删掉这条规则`, 6000);
         }
 
         // ========== 缺台标的频道（issue #124） ==========
@@ -11280,6 +11377,7 @@ if(success){
         let editHighlightTimer = null;  // 临时高亮自动消退的定时器句柄
         let channelSearchQuery = '';    // 频道搜索关键字；非空时中间栏换成跨分组的搜索结果（issue #159）
         let channelSearchResults = [];  // 当前渲染出来的搜索结果，点击时按下标取（不把名字/ID 拼进 onclick）
+        let channelSearchBlocked = [];  // 搜到的、被屏蔽规则挡掉的频道（不在播放列表里），点了打开规则弹窗，同样按下标取
         let searchBatchMode = false;           // 搜索结果的批量模式（issue #176）：与分组批量互不相干
         let searchSelectedKeys = new Set();    // 搜索结果里勾选的频道，按 searchResultKey 记（同一 ID 可能出现在两个原始分组）
         let lastSearchMoveTarget = '';         // 上次从搜索结果移到的分组，连搜几个关键字时不用每次重选
@@ -11862,6 +11960,9 @@ if(success){
                 }).join('');
             }
 
+            // 栏底「被规则挡掉的频道」入口：和下面的列表互不影响，先画
+            renderRuleEscape();
+
             // 渲染被删除分组列表
             const deletedList = document.getElementById('deletedGroupList');
             if (!deletedList) return;
@@ -11876,7 +11977,9 @@ if(success){
             }
 
             if (allDeletedGroups.length === 0) {
-                deletedList.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--ui-subtle); font-size: 12px;">无隐藏内容</div>';
+                // 栏底还挂着规则入口时别说「无隐藏内容」，免得和下面「另有 N 个被挡掉」打架
+                const ruleNote = !document.getElementById('ruleEscape')?.hidden;
+                deletedList.innerHTML = `<div style="text-align: center; padding: 20px; color: var(--ui-subtle); font-size: 12px;">${ruleNote ? '没有隐藏的分组和频道' : '无隐藏内容'}</div>`;
             } else {
                 deletedList.innerHTML = allDeletedGroups.map((group, index) => {
                     // 被通配规则盖住的分组标出来源，否则用户看到一个自己没手动隐藏过的分组
@@ -12149,6 +12252,7 @@ if(success){
         // 输入后中间栏换成跨分组的命中列表，点一条就跳到它所在的分组并高亮那一行。
         // 隐藏、屏蔽、拖拽这些操作都按「当前选中的分组」定位频道，放进跨分组列表会改错分组，所以结果行上不提供；
         // 唯一的批量操作是「移动到分组」（issue #176），它按每条结果自己的原始分组写 channelGroupMap，不依赖当前分组。
+        // 被屏蔽规则挡掉的频道另列在最后（ruleRemovedSearchMarkup），行上只有「打开规则弹窗」，也不进全选。
 
         // 搜索用的名字规整：不分大小写，忽略空格和连字符——「cctv 5」「CCTV-5」都能搜到「CCTV5体育」
         function channelSearchKey(text) {
@@ -12159,6 +12263,7 @@ if(success){
         function resetChannelSearch() {
             channelSearchQuery = '';
             channelSearchResults = [];
+            channelSearchBlocked = [];
             searchBatchMode = false;
             searchSelectedKeys.clear();
             const input = document.getElementById('channelSearchInput');
@@ -12240,12 +12345,65 @@ if(success){
         }
 
         const CHANNEL_SEARCH_LIMIT = 300;   // 只打一个字时可能命中上千条，全渲染出来也没法看
+        const CHANNEL_SEARCH_BLOCKED_LIMIT = 100;
+
+        // 被规则挡掉的频道不在 myPlaylistData 和「已隐藏」里，按原始全集另找（channelsRemovedByRules）：
+        // 屏蔽的逐条列出、标明哪条规则；没命中只保留规则的只给一行合计——勾选的来源常是几千个台的第三方订阅，逐条列会把结果淹掉。
+        function findRuleRemovedByName(query) {
+            const key = channelSearchKey(query);
+            const { blockRules, blocked, keepExcluded } = channelsRemovedByRules();
+            const hit = item => channelSearchKey(item.name).includes(key) || channelSearchKey(item.channel.name).includes(key);
+            return {
+                blockRules,
+                blocked: blocked.filter(hit),
+                keepExcluded: keepExcluded.filter(item => item.ruleIndex < 0 && hit(item)),   // 同时被屏蔽的已经逐条列在上面
+            };
+        }
+
+        function openRuleFromSearch(i) {
+            const item = channelSearchBlocked[i];
+            if (item) openHiddenRuleModal('block', item.ruleIndex);
+        }
+
+        // 被规则挡掉的那部分结果：行上只有「点了打开规则弹窗」，不给播放 / 隐藏 / 屏蔽（见本节开头）
+        function ruleRemovedSearchMarkup(removed) {
+            const shown = removed.blocked.slice(0, CHANNEL_SEARCH_BLOCKED_LIMIT);
+            const groupLabel = name => (myPlaylistConfig.groupRenameMap && myPlaylistConfig.groupRenameMap[name]) || name;
+            let html = '';
+            if (shown.length) {
+                html += '<div class="channel-search-section">被屏蔽规则挡掉的（不在播放列表里，点一下打开屏蔽规则，删掉对应规则即可恢复）</div>';
+                html += shown.map((item, i) => {
+                    const rule = removed.blockRules[item.ruleIndex] || { value: '', mode: 'contains' };
+                    const ruleText = `「${rule.value}」（${rule.mode === 'exact' ? '整名相同' : '名字包含'}）`;
+                    return `
+                        <div class="my-playlist-channel search-result rule-removed" onclick="openRuleFromSearch(${i})" title="${escapeHtml(item.name)} —— 被屏蔽规则${escapeHtml(ruleText)}挡掉，点击打开屏蔽规则">
+                            <div class="rule-removed-main">
+                                <div class="my-playlist-channel-name">${escapeHtml(item.name)}</div>
+                                <div class="rule-removed-group">${escapeHtml(groupLabel(item.group))}</div>
+                            </div>
+                            <span class="channel-group-tag rule-tag">屏蔽规则「${escapeHtml(rule.value)}」</span>
+                        </div>
+                    `;
+                }).join('');
+                if (removed.blocked.length > shown.length) html += `<div class="channel-search-note">被屏蔽的只列出前 ${shown.length} 个，多输几个字可以缩小范围</div>`;
+            }
+            if (removed.keepExcluded.length) {
+                html += `<button type="button" class="channel-search-rule-link" onclick="openHiddenRuleModal('keep')">另有 ${removed.keepExcluded.length} 个搜到的频道没命中只保留规则，不在播放列表里 · <span>管理只保留规则 ›</span></button>`;
+            }
+            return html;
+        }
 
         function renderChannelSearchResults(container, header, title, actions) {
             channelSearchResults = findChannelsByName(channelSearchQuery);
+            const removed = findRuleRemovedByName(channelSearchQuery);
+            channelSearchBlocked = removed.blocked;
             const total = channelSearchResults.length;
             header.style.display = 'flex';
-            title.textContent = `搜索「${channelSearchQuery}」：${total} 个频道`;
+            const removedNote = [
+                removed.blocked.length ? `${removed.blocked.length} 个被屏蔽规则挡掉` : '',
+                removed.keepExcluded.length ? `${removed.keepExcluded.length} 个没命中只保留规则` : '',
+            ].filter(Boolean).join('、');
+            title.textContent = `搜索「${channelSearchQuery}」：${total} 个频道` + (removedNote ? `，另有 ${removedNote}` : '');
             const shown = channelSearchResults.slice(0, CHANNEL_SEARCH_LIMIT);
             // 整个替换掉分组的操作按钮：它们的下标是按「当前选中的分组」写死的，留着会改到别的分组
             if (searchBatchMode && total > 0) {
@@ -12271,7 +12429,8 @@ if(success){
                 `;
             }
 
-            if (total === 0) {
+            const removedMarkup = ruleRemovedSearchMarkup(removed);
+            if (total === 0 && !removedMarkup) {
                 container.innerHTML = `<div style="text-align: center; padding: 40px; color: var(--ui-subtle);">没有名字里带「${escapeHtml(channelSearchQuery)}」的频道</div>`;
                 return;
             }
@@ -12306,6 +12465,7 @@ if(success){
                         `;
                     }).join('')}
                     ${total > shown.length ? `<div class="channel-search-note">只列出前 ${shown.length} 个${searchBatchMode ? '（全选也只选这些）' : ''}，多输几个字可以缩小范围</div>` : ''}
+                    ${removedMarkup}
                 </div>
             `;
         }
@@ -12704,7 +12864,7 @@ if(success){
                                         <div class="my-playlist-channel-actions">
                                             ${channel.url ? `<button class="channel-play-btn" title="在页面里播放" onclick="event.stopPropagation(); playInlineById('${channel.id}')">▶ 播放</button>` : ''}
                                             <button onclick="event.stopPropagation(); hideChannel('${channel.id}')">隐藏</button>
-                                            <button title="以后叫这个名字的频道都不再出现（源换地址也一样）" onclick="event.stopPropagation(); blockChannelByName('${channel.id}')">屏蔽</button>
+                                            <button title="以后叫这个名字的频道都不再出现（源换地址也一样）；要恢复，到右上角「🚫 屏蔽规则」里删掉规则" onclick="event.stopPropagation(); blockChannelByName('${channel.id}')">屏蔽</button>
                                         </div>
                                     ` : ''}
                                 </div>

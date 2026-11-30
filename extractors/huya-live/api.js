@@ -33,6 +33,8 @@ export const AREA_PAGES = Object.freeze({
 })
 
 const RESOLVE_TTL_MS = 60 * 1000          // 房间页与签名地址复用时长
+// 未开播 / 房间不存在也记一会儿：播放器失败后每秒来要清单，不能每次都去取房间页。开播后最多晚这么久能播
+const OFFLINE_TTL_MS = 30 * 1000
 const LINE_REJECT_MS = 5 * 60 * 1000      // 被 CDN 拒绝的线路冷却时长
 const ROOM_RETRY_MS = 10 * 1000           // 所有线路都被拒后，多久再去试一轮；连续失败逐次翻倍
 const ROOM_RETRY_MAX_MS = 2 * 60 * 1000
@@ -40,7 +42,7 @@ const MANIFEST_TIMEOUT_MS = 8000
 // 房间页给的 wsTime 是签名到期时刻（约取页后 5 分钟）。复用的签名到期前后被拒才重签；
 // 没到期就被拒是线路在拒这个出口（AL 线路有过「新签名首取放行、再取就拒」），重签只会越签越被拒，直接换线
 const SESSION_EXPIRY_MARGIN_MS = 30 * 1000
-const roomCache = new Map()      // room:quality -> { expiresAt, name, presenterUid, bitrate, lines }
+const roomCache = new Map()      // room:quality -> { expiresAt, name, presenterUid, bitrate, lines } 或 { expiresAt, error }（未开播）
 const roomPending = new Map()
 const lineSessions = new Map()   // room:quality -> Map<cdn, { url, streamName, base, bitrate, signedAt, expiresAt }>：播放期间一直复用的签名地址
 const rejectedLines = new Map()  // room -> Map<cdn, until>
@@ -460,12 +462,23 @@ async function loadRoom(room, quality, ctx) {
   const now = Number(ctx.now ?? Date.now())
   const key = `${room}:${quality}`
   const cached = roomCache.get(key)
-  if (cached && cached.expiresAt > now) return cached
+  if (cached && cached.expiresAt > now) {
+    if (cached.error) throw cached.error
+    return cached
+  }
 
   let pending = roomPending.get(key)
   if (!pending) {
     pending = (async () => {
-      const data = await fetchRoom(room, { timeoutMs: ctx.timeoutMs, fetchImpl: ctx.fetchImpl })
+      let data
+      try {
+        data = await fetchRoom(room, { timeoutMs: ctx.timeoutMs, fetchImpl: ctx.fetchImpl })
+      } catch (error) {
+        if (error instanceof HuyaOfflineError || error instanceof HuyaRoomMissingError) {
+          roomCache.set(key, { expiresAt: now + OFFLINE_TTL_MS, error })
+        }
+        throw error
+      }
       const bitrate = selectBitrate(data.bitrates, quality)
       const lines = data.streams
         .filter(item => item?.sHlsUrl && item?.sHlsAntiCode)

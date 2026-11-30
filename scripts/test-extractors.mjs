@@ -2600,6 +2600,25 @@ await checkAsync('虎牙：手填房间没开播也列出「主播 · 未开播�
     /虎牙分类「赛事」抓取失败/, '分类抓失败时不能拿「未开播」占位冲掉上一轮缓存')
 })
 
+await checkAsync('虎牙：未开播的房间记 30 秒，播放器每秒重试不会每次都去取房间页', async () => {
+  clearHuyaResolveCache()
+  const config = resolveConfig(huya, {})
+  const offline = `<script>var TT_PROFILE_INFO = ${JSON.stringify({ nick: '离线主播', avatar: '', profileRoom: 660101 })};</script>
+<script>var hyPlayerConfig = { stream: ${JSON.stringify({ data: [], vMultiStreamInfo: [] })} };</script>`
+  const upstream = huyaUpstream(offline)
+  const t0 = 1700000000000
+  for (const second of [0, 1, 2, 29]) {
+    const result = await resolveHuyaRoom('huya-660101', { now: t0 + second * 1000, config, fetchImpl: upstream.fetchImpl })
+    assert.equal(result.url, '')
+    assert.match(result.desc, /当前未开播/)
+  }
+  assert.equal(upstream.hits.page, 1, '30 秒内只取一次房间页')
+  upstream.html = huyaPlayerHtml
+  const live = await resolveHuyaRoom('huya-660101', { now: t0 + 31 * 1000, config, fetchImpl: upstream.fetchImpl })
+  assert.match(live.url, /^https:\/\/al\.hls\.huya\.com\//, '过了 30 秒再查，主播已开播就能播')
+  assert.equal(upstream.hits.page, 2)
+})
+
 await checkAsync('虎牙：首选线路清单被拒即换下一条线路，分片被拒的线路同样跳过，被拒线路 5 分钟内不再碰', async () => {
   clearHuyaResolveCache()
   const config = resolveConfig(huya, {})

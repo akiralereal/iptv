@@ -3938,33 +3938,56 @@ await checkAsync('河南：模块用签名频道接口取流，缓存后播放�
 
 // ---- 山东齐鲁网 ----
 
-const iqiluPage = (id, name) => `
+const IQILU_SIGN = 'QZMVKTRHPLXADJNE'
+const IQILU_AES = 'BWRFYSNCOGIXUTPA'
+// 2026-12-01 起官网页面里 mxpx / aly 是空串（密钥改由 pulse 接口下发）；withKeys 是之前写死密钥的旧页面
+const iqiluPage = (id, name, { withKeys = false } = {}) => `
   <script>var _pdCid = "${id}"; var _pdName = "${name}";</script>
   <script>
     var dF = 'https://feiying.litenews.cn/api/';
     var aF = 'v1/auth/exchange';
-    var mxpx = 'QZMVKTRHPLXADJNE';
-    var aly = 'BWRFYSNCOGIXUTPA';
+    var mxpx = '${withKeys ? IQILU_SIGN : ''}';
+    var aly  = '${withKeys ? IQILU_AES : ''}';
   </script>`
+const iqiluPulse = (aes = IQILU_AES, sign = IQILU_SIGN) =>
+  ({ ok: true, status: 200, text: async () => JSON.stringify({ code: 1, data: { a: aes, b: sign } }) })
+const iqiluEncrypt = (payload, aes = IQILU_AES) => {
+  const cipher = createCipheriv('aes-128-cbc', Buffer.from(aes), Buffer.alloc(16, 0x30))
+  return Buffer.concat([cipher.update(JSON.stringify(payload)), cipher.final()]).toString('base64')
+}
+const IQILU_PAGES = {
+  sdtv: ['24581', '山东卫视'], qlpd: ['24584', '齐鲁频道'], ggpd: ['24602', '新闻频道'],
+  typd: ['24587', '体育休闲频道'], shpd: ['24596', '生活频道'], zypd: ['24593', '综艺频道'],
+  nkpd: ['24599', '农科频道'], yspd: ['24590', '文旅频道'], sepd: ['24605', '少儿频道'],
+}
+const iqiluPageReply = url => {
+  const slug = url.pathname.split('/').filter(Boolean).pop()
+  const row = IQILU_PAGES[slug]
+  assert.ok(row, `未预期频道页 ${slug}`)
+  return { ok: true, status: 200, text: async () => iqiluPage(row[0], row[1]) }
+}
 
-check('山东：从官方频道页提取频道 ID 与鉴权参数，并拒绝伪造接口', () => {
+check('山东：从官方频道页提取频道 ID 与鉴权接口，并拒绝伪造接口', () => {
   const definition = { slug: 'qlpd', name: '齐鲁频道', pageName: '齐鲁频道', logo: '' }
   const row = parseIqiluChannelPage(iqiluPage('24584', '齐鲁频道'), definition)
   assert.equal(row.id, '24584')
   assert.equal(row.auth.endpoint, 'https://feiying.litenews.cn/api/v1/auth/exchange')
+  assert.equal(row.auth.signSecret, '', '现行页面不带密钥，留给 pulse 补')
+  const legacy = parseIqiluChannelPage(iqiluPage('24584', '齐鲁频道', { withKeys: true }), definition)
+  assert.deepEqual([legacy.auth.signSecret, legacy.auth.aesKey], [IQILU_SIGN, IQILU_AES], '页面仍写着密钥就直接用')
   assert.throws(
     () => parseIqiluChannelPage(iqiluPage('24584', '错误频道'), definition),
     /频道名不符合预期/,
   )
   assert.throws(
     () => parseIqiluChannelPage(iqiluPage('24584', '齐鲁频道').replace('feiying.litenews.cn', 'example.com'), definition),
-    /鉴权参数不符合预期/,
+    /鉴权接口不符合预期/,
   )
 })
 
 check('山东：exchange 请求与官网 MD5 + AES-128-CBC 算法一致', () => {
   const row = parseIqiluChannelPage(
-    iqiluPage('24584', '齐鲁频道'),
+    iqiluPage('24584', '齐鲁频道', { withKeys: true }),
     { slug: 'qlpd', name: '齐鲁频道', pageName: '齐鲁频道', logo: '' },
   )
   const now = 1720000000123
@@ -3982,43 +4005,29 @@ check('山东：exchange 请求与官网 MD5 + AES-128-CBC 算法一致', () => 
   assert.equal(plain, JSON.stringify({ channelMark: '24584' }))
 })
 
-await checkAsync('山东：九个官方频道全部加入，播放鉴权结果按频道复用且不声明全代理', async () => {
+await checkAsync('山东：九个官方频道全部加入，密钥一轮只取一次，播放鉴权结果按频道复用且不声明全代理', async () => {
   clearIqiluCache()
-  const pages = {
-    sdtv: ['24581', '山东卫视'], qlpd: ['24584', '齐鲁频道'], ggpd: ['24602', '新闻频道'],
-    typd: ['24587', '体育休闲频道'], shpd: ['24596', '生活频道'], zypd: ['24593', '综艺频道'],
-    nkpd: ['24599', '农科频道'], yspd: ['24590', '文旅频道'], sepd: ['24605', '少儿频道'],
-  }
   let exchangeCalls = 0
+  let pulseCalls = 0
   const streamUrl = 'https://tstreamlive302.iqilu.com/21/test/playlist.m3u8?k=x&t=1'
-  const encryptedResponse = () => {
-    const cipher = createCipheriv(
-      'aes-128-cbc',
-      Buffer.from('BWRFYSNCOGIXUTPA'),
-      Buffer.alloc(16, 0x30),
-    )
-    return Buffer.concat([
-      cipher.update(JSON.stringify({ code: 1, data: streamUrl })),
-      cipher.final(),
-    ]).toString('base64')
-  }
   const fetchImpl = async (requestUrl, options = {}) => {
     const url = new URL(String(requestUrl))
-    if (url.hostname === 'v.iqilu.com') {
-      const slug = url.pathname.split('/').filter(Boolean).pop()
-      const row = pages[slug]
-      assert.ok(row, `未预期频道页 ${slug}`)
-      return { ok: true, status: 200, text: async () => iqiluPage(row[0], row[1]) }
+    if (url.hostname === 'v.iqilu.com') return iqiluPageReply(url)
+    if (url.pathname === '/api/v1/auth/pulse') {
+      pulseCalls++
+      assert.equal(options.headers.Origin, 'https://v.iqilu.com')
+      return iqiluPulse()
     }
     exchangeCalls++
     assert.equal(options.method, 'POST')
     assert.equal(options.headers['Content-Type'], 'text/plain')
     assert.equal(options.headers.Origin, 'https://v.iqilu.com')
-    return { ok: true, status: 200, text: async () => encryptedResponse() }
+    return { ok: true, status: 200, text: async () => iqiluEncrypt({ code: 1, data: streamUrl }) }
   }
 
   const module = getModule('iqilu')
   const result = await module.fetch({}, { fetchImpl })
+  assert.equal(pulseCalls, 1, '九个频道页共用一次 pulse')
   assert.deepEqual(
     result.groups[0].dataList.map(channel => channel.name),
     ['山东卫视', '齐鲁频道', '山东新闻', '山东体育休闲', '山东生活', '山东综艺', '山东农科', '山东文旅', '山东少儿'],
@@ -4031,8 +4040,72 @@ await checkAsync('山东：九个官方频道全部加入，播放鉴权结果�
   assert.equal(first.url, streamUrl)
   assert.equal(cached.url, streamUrl)
   assert.equal(exchangeCalls, 1)
+  assert.equal(pulseCalls, 1)
   assert.equal(first.upstreamHeaders, undefined)
-  assert.deepEqual(decryptIqiluExchangeResponse(encryptedResponse(), 'BWRFYSNCOGIXUTPA'), { code: 1, data: streamUrl })
+  assert.deepEqual(decryptIqiluExchangeResponse(iqiluEncrypt({ code: 1, data: streamUrl }), IQILU_AES), { code: 1, data: streamUrl })
+})
+
+await checkAsync('山东：pulse 取不到密钥时整轮报错，原因写明是密钥接口', async () => {
+  clearIqiluCache()
+  const fetchImpl = async requestUrl => {
+    const url = new URL(String(requestUrl))
+    if (url.hostname === 'v.iqilu.com') return iqiluPageReply(url)
+    return { ok: false, status: 567, text: async () => '<html>' }
+  }
+  await assert.rejects(getModule('iqilu').fetch({}, { fetchImpl }), /播放密钥获取失败：HTTP 567/)
+})
+
+await checkAsync('山东：换地址失败时重取密钥，变了才重试；60 秒内不重复查', async () => {
+  clearIqiluCache()
+  const NEW_SIGN = 'ABCDEFGHIJKLMNOP'
+  const NEW_AES = 'PONMLKJIHGFEDCBA'
+  const streamUrl = 'https://tstreamlive302.iqilu.com/21/test/playlist.m3u8?k=y&t=2'
+  let serverKeys = [IQILU_AES, IQILU_SIGN]
+  let pulseCalls = 0
+  let exchangeCalls = 0
+  const fetchImpl = async (requestUrl, options = {}) => {
+    const url = new URL(String(requestUrl))
+    if (url.hostname === 'v.iqilu.com') return iqiluPageReply(url)
+    if (url.pathname === '/api/v1/auth/pulse') {
+      pulseCalls++
+      return iqiluPulse(...serverKeys)
+    }
+    exchangeCalls++
+    // 官网按当前密钥校验签名，旧签名一律当失败
+    const t = url.searchParams.get('t')
+    const expected = createHash('md5').update(`24584${t}${serverKeys[1]}`).digest('hex')
+    if (url.searchParams.get('s') !== expected) return { ok: false, status: 403, text: async () => '' }
+    return { ok: true, status: 200, text: async () => iqiluEncrypt({ code: 1, data: streamUrl }, serverKeys[0]) }
+  }
+  await getModule('iqilu').fetch({}, { fetchImpl })
+  assert.equal(pulseCalls, 1)
+
+  serverKeys = [NEW_AES, NEW_SIGN]
+  const rotated = await resolveIqiluChannel('iqilu-qlpd', { fetchImpl, now: 1720000000000 })
+  assert.equal(rotated.url, streamUrl, '换了密钥后重试成功')
+  assert.deepEqual([pulseCalls, exchangeCalls], [2, 2])
+
+  // 密钥没变、失败另有原因：查一次 pulse 后不再重试 exchange
+  clearIqiluCache()
+  serverKeys = [IQILU_AES, IQILU_SIGN]
+  pulseCalls = 0
+  exchangeCalls = 0
+  const failing = async (requestUrl, options) => {
+    const url = new URL(String(requestUrl))
+    if (url.pathname === '/api/v1/auth/exchange') {
+      exchangeCalls++
+      return { ok: false, status: 500, text: async () => '' }
+    }
+    return fetchImpl(requestUrl, options)
+  }
+  await getModule('iqilu').fetch({}, { fetchImpl: failing })
+  const failed = await resolveIqiluChannel('iqilu-sdtv', { fetchImpl: failing, now: 1720000000000 })
+  assert.equal(failed.url, '')
+  assert.match(failed.desc, /HTTP 500/)
+  assert.deepEqual([pulseCalls, exchangeCalls], [2, 1])
+  // 60 秒内另一个频道再失败，不再查 pulse
+  await resolveIqiluChannel('iqilu-ggpd', { fetchImpl: failing, now: 1720000030000 })
+  assert.deepEqual([pulseCalls, exchangeCalls], [2, 2])
 })
 
 // ---- 江苏网络台 ----

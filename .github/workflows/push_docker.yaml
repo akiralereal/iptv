@@ -100,7 +100,7 @@ jobs:
         env:
           TAGS: |
             akiralereal/iptv:latest
-            akiralereal/iptv:5.4.0
+            akiralereal/iptv:5.4.1
             akiralereal/iptv:5.4
             akiralereal/iptv:5
         run: |

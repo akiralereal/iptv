@@ -13,6 +13,7 @@ const CHANNEL_RETRY_MS = 60 * 1000
 const STREAM_REFRESH_MS = 30 * 60 * 1000
 const STREAM_HARD_TTL_MS = 110 * 60 * 1000
 const STREAM_RETRY_MS = 60 * 1000
+const SHORT_STREAM_TTL_MS = 15 * 1000
 const ZERO_IV = Buffer.alloc(16, 0x30)
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
@@ -288,10 +289,15 @@ async function cachedLiveStream(row, options = {}) {
         return fetchLiveStream(refreshed, options)
       })
       .then(url => {
+        const { hostname } = new URL(url)
+        // streamlive302 的新闻台入口签名很短，过期后旧地址会回 403。
+        const shortLived = hostname === 'streamlive302.iqilu.com'
         const entry = {
           url,
-          refreshAt: now + STREAM_REFRESH_MS,
-          hardExpiresAt: now + STREAM_HARD_TTL_MS,
+          // tstreamlive302 的清单和分片经主项目转发可播，部分播放器直连会收到 403。
+          proxyHls: hostname === 'tstreamlive302.iqilu.com',
+          refreshAt: now + (shortLived ? SHORT_STREAM_TTL_MS : STREAM_REFRESH_MS),
+          hardExpiresAt: now + (shortLived ? SHORT_STREAM_TTL_MS : STREAM_HARD_TTL_MS),
           retryAt: 0,
         }
         streamCache.set(key, entry)
@@ -326,6 +332,7 @@ export async function resolveChannel(ref, ctx = {}) {
     })
     return {
       url: stream.url,
+      proxyHls: stream.proxyHls,
       desc: stream.staleFallback
         ? `${definition.name}播放鉴权暂时失败，沿用上一份可用地址`
         : `${definition.name}播放地址获取成功`,

@@ -17,7 +17,7 @@ export default {
   outputGroupName: '山东',
   defaultRefreshMinutes: 240,
   refreshConfigurable: false,
-  refreshDescription: '自动管理：频道页每 240 分钟刷新；播放地址按频道缓存 30 分钟，失败后短暂重试。',
+  refreshDescription: '频道页每 240 分钟刷新。短效直播入口缓存 15 秒，其余播放地址每 30 分钟刷新。',
 
   configSchema: [],
   // 官网直播页用的闪电新闻节目单，按频道表里的 epgId 取今明两天；与取流链路互不依赖（见 epg.js）

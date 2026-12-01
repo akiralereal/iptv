@@ -3620,7 +3620,7 @@ check('山东：exchange 请求与官网 MD5 + AES-128-CBC 算法一致', () => 
   assert.equal(plain, JSON.stringify({ channelMark: '24584' }))
 })
 
-await checkAsync('山东：九个官方频道全部加入，密钥一轮只取一次，播放鉴权结果按频道复用且不声明全代理', async () => {
+await checkAsync('山东：九个官方频道全部加入，按频道复用地址，tstreamlive302 走全代理', async () => {
   clearIqiluCache()
   let exchangeCalls = 0
   let pulseCalls = 0
@@ -3654,10 +3654,35 @@ await checkAsync('山东：九个官方频道全部加入，密钥一轮只取�
   const cached = await resolveIqiluChannel('iqilu-qlpd', { fetchImpl, now: 1720000001123 })
   assert.equal(first.url, streamUrl)
   assert.equal(cached.url, streamUrl)
+  assert.equal(first.proxyHls, true)
+  assert.equal(cached.proxyHls, true)
   assert.equal(exchangeCalls, 1)
   assert.equal(pulseCalls, 1)
   assert.equal(first.upstreamHeaders, undefined)
   assert.deepEqual(decryptIqiluExchangeResponse(iqiluEncrypt({ code: 1, data: streamUrl }), IQILU_AES), { code: 1, data: streamUrl })
+})
+
+await checkAsync('山东：streamlive302 可直连，短缓存过期后重取，失败时不再下发旧地址', async () => {
+  clearIqiluCache()
+  let exchanges = 0
+  const fetchImpl = async requestUrl => {
+    const url = new URL(requestUrl)
+    if (url.hostname === 'v.iqilu.com') return iqiluPageReply(url)
+    if (url.pathname === '/api/v1/auth/pulse') return iqiluPulse()
+    if (++exchanges === 3) return { ok: false, status: 503 }
+    const data = 'https://streamlive302.iqilu.com/21/test/playlist.m3u8?m=' + exchanges
+    return { ok: true, text: async () => iqiluEncrypt({ code: 1, data }) }
+  }
+  const resolve = offset => resolveIqiluChannel('iqilu-ggpd', { fetchImpl, now: 1720000000000 + offset })
+  const first = await resolve(0)
+  assert.ok(first.url)
+  assert.equal(first.proxyHls, false)
+  assert.equal((await resolve(14000)).url, first.url)
+  const fresh = await resolve(15000)
+  assert.ok(fresh.url)
+  assert.notEqual(fresh.url, first.url)
+  assert.equal((await resolve(30000)).url, '')
+  assert.equal(exchanges, 3)
 })
 
 await checkAsync('山东：pulse 取不到密钥时整轮报错，原因写明是密钥接口', async () => {

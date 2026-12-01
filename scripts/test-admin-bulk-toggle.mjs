@@ -34,7 +34,7 @@ const SHARED_FUNCTIONS = ['escapeHtml', 'extractorCategories', 'radioRegionSecti
 const MODULES = [
   ['migu', '咪咕视频', 'account', true], ['fengshows', '凤凰卫视', 'account', true],
   ['yangshipin', '央视频', 'account', true], ['sichuan', '四川', 'account', true],
-  ['bilibili-live', 'B站直播', 'live', true], ['huya-live', '虎牙直播', 'live', true],
+  ['bilibili-live', 'B站直播', 'live', true], ['douyu-live', '斗鱼直播', 'live', true],
   ['ipanda', '熊猫频道', 'standard', true], ['gdtv', '广东', undefined, true], ['hbtv', '湖北', 'standard', true],
   ['overseas', '海外频道', 'overseas', false], ['tdm', '澳门', 'overseas', false],
 ]
@@ -264,7 +264,7 @@ await check('市县台（county）从免账号拆出、紧跟其后单独一节�
 })
 
 await check('issue #189：全不选后只勾回央视频 / 凤凰 / 咪咕，一次请求只带真正要改的', async () => {
-  const after = stateOf({ sichuan: false, 'bilibili-live': false, 'huya-live': false, ipanda: false, gdtv: false, hbtv: false },
+  const after = stateOf({ sichuan: false, 'bilibili-live': false, 'douyu-live': false, ipanda: false, gdtv: false, hbtv: false },
     { enableBuiltInSources: false, enableBuiltInSubscriptions: false })
   const h = bulkHarness(stateOf(), { post: () => ({ success: true, data: after }) })
   h.context.openExtractorBulk()
@@ -294,7 +294,7 @@ await check('issue #189：全不选后只勾回央视频 / 凤凰 / 咪咕，一
   await h.apply()
   assert.deepEqual(h.posts, [{
     action: 'bulkToggle',
-    modules: { sichuan: false, 'bilibili-live': false, 'huya-live': false, ipanda: false, gdtv: false, hbtv: false },
+    modules: { sichuan: false, 'bilibili-live': false, 'douyu-live': false, ipanda: false, gdtv: false, hbtv: false },
     contentFlags: { enableBuiltInSources: false, enableBuiltInSubscriptions: false },
   }])
   for (const value of [...Object.values(h.posts[0].modules), ...Object.values(h.posts[0].contentFlags)]) assert.equal(typeof value, 'boolean')
@@ -320,11 +320,11 @@ await check('只改内置源时 modules 是空对象；只改模块时不带 con
   const modulesOnly = bulkHarness(stateOf())
   modulesOnly.context.openExtractorBulk()
   modulesOnly.click('overseas', true)
-  modulesOnly.click('huya-live', false)
+  modulesOnly.click('douyu-live', false)
   assert.equal(modulesOnly.summary(), '将启用 1 个、关闭 1 个')
   assert.equal(modulesOnly.input('overseas').item.dataset.change, 'on')
   await modulesOnly.apply()
-  assert.deepEqual(modulesOnly.posts, [{ action: 'bulkToggle', modules: { overseas: true, 'huya-live': false } }])
+  assert.deepEqual(modulesOnly.posts, [{ action: 'bulkToggle', modules: { overseas: true, 'douyu-live': false } }])
   assert.equal('contentFlags' in modulesOnly.posts[0], false)
   assert.deepEqual(modulesOnly.statuses, [['已启用 1 个、关闭 1 个', 'success']])
   assert.equal(modulesOnly.externalRenders.length, 0)
@@ -343,7 +343,7 @@ await check('节内全选 / 全不选只动本节，「还原」回到打开时�
   assert.equal(h.summary(), '没有改动')
   assert.equal(h.elements.extractorBulkApply.disabled, true)
   assert.equal(h.input('overseas').checked, false)
-  assert.equal(h.input('huya-live').checked, true)
+  assert.equal(h.input('douyu-live').checked, true)
   // 还原出来的是拷贝：再勾不会改坏基准
   h.click('migu', false)
   assert.equal(h.context.extractorBulkBase.modules.migu, true)
@@ -429,11 +429,11 @@ await check('模块已存好、只有内置源没存上：重拉后换基准，�
 
 await check('请求没回来就关掉重开：旧请求成功不关新弹窗，新弹窗没动过的项跟着新状态走', async () => {
   let resolve
-  const after = stateOf({ sichuan: false, 'huya-live': false })
+  const after = stateOf({ sichuan: false, 'douyu-live': false })
   const h = bulkHarness(stateOf(), { post: () => new Promise(r => { resolve = r }) })
   h.context.openExtractorBulk()
   h.click('sichuan', false)
-  h.click('huya-live', false)
+  h.click('douyu-live', false)
   const pending = h.apply()
   h.context.closeExtractorBulk()
   h.context.openExtractorBulk()      // 基于旧状态打开：sichuan 仍显示为开

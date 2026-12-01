@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** 移除北斗、江门及「高校与场馆」（inst-*）：升级、备份导入不复活旧频道，其他来源仍保留。 */
+/** 移除北斗、江门、「高校与场馆」（inst-*）及虎牙直播：升级、备份导入不复活旧频道，其他来源仍保留。 */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +16,7 @@ const read = path => JSON.parse(readFileSync(path, 'utf8'))
 let passed = 0
 const check = async (name, fn) => { await fn(); passed++; console.log(`  ✅ ${name}`) }
 
-const retiredIds = ['beidou', 'jiangmen', 'inst-christies', 'inst-phillips']
+const retiredIds = ['beidou', 'jiangmen', 'inst-christies', 'inst-phillips', 'huya-live']
 const beidouRefs = [
   'beidou-liaoning-c077b260424404846285cba1e1759280',
   'beidou-shenyang-d447fcc472f14c7f14872d4e26b12d8f',
@@ -25,7 +25,8 @@ const beidouRefs = [
 ]
 const christiesRefs = ['a', 'b', 'c'].map(char => `inst-christies-${char.repeat(24)}.mp4`)
 const phillipsRefs = [`inst-phillips-${'d'.repeat(24)}.m3u8`]
-const oldRefs = [...beidouRefs, 'jiangmen-1', ...christiesRefs, ...phillipsRefs]
+const huyaRefs = ['huya-11342412', 'huya-lpl']
+const oldRefs = [...beidouRefs, 'jiangmen-1', ...christiesRefs, ...phillipsRefs, ...huyaRefs]
 const dalianRows = ['大连新闻综合', '大连生活', '大连文体'].map((name, i) => ({
   name, deferredRef: `dalian-${i + 7}`, proxyHls: true,
 }))
@@ -37,6 +38,7 @@ const oldConfig = () => ({ enabled: true, customFlag: 'preserve', modules: {
   jiangmen: { enabled: true, config: {}, refreshMinutes: 1440 },
   'inst-christies': { enabled: true, config: {}, refreshMinutes: 60 },
   'inst-phillips': { enabled: true, config: {}, refreshMinutes: 60 },
+  'huya-live': { enabled: true, config: { topAreas: '一起看', rooms: 'lpl' }, refreshMinutes: 30 },
   dalian: { enabled: true, config: {}, refreshMinutes: 5 },
   gdtv: { enabled: true, config: {}, refreshMinutes: 1440 },
   'future-module': { enabled: false, config: { keep: 'unknown modules are not retired' } },
@@ -51,6 +53,8 @@ const oldCache = () => ({ modules: {
   'inst-phillips': { catalogVersion: 1,
     groups: [{ name: '富艺斯', dataList: phillipsRefs.map(deferredRef => ({ name: '[回放] 旧富艺斯视频', deferredRef })) }],
     health: { status: 'ok', channelCount: 1 } },
+  'huya-live': { groups: [{ name: '虎牙', dataList: huyaRefs.map(deferredRef => ({ name: '旧虎牙房间', deferredRef, proxyHls: true })) }],
+    health: { status: 'failed', channelCount: 2, lastError: '虎牙全部线路被拒', warnings: [] } },
   dalian: { groups: [{ name: '辽宁', dataList: dalianRows }], health: { status: 'ok', channelCount: 3 } },
   gdtv: { catalogVersion: getModule('gdtv').catalogVersion,
     groups: [{ name: '广东', dataList: gdtvRows }], health: { status: 'ok', channelCount: 1 } },
@@ -71,7 +75,7 @@ const assertRetiredStateRemoved = manager => {
   }
 }
 
-console.log('移除北斗、江门、高校与场馆模块迁移测试')
+console.log('移除北斗、江门、高校与场馆、虎牙模块迁移测试')
 try {
   await check('注册表和旧播放路由移除退役来源，独立大连、广东台保留', () => {
     for (const id of retiredIds) {

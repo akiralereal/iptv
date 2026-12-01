@@ -40,8 +40,9 @@ const CACHE_FILE = 'extractor-cache.json'
 // 旧配置 / 旧备份里它的开关、缓存和告警状态不带到新模块。
 // 「高校与场馆」整类（inst-*，含 10-27 先撤的佳士得）2026-11-02 下线，代码在分支
 // backup/institution-2026-11-02，按前缀清。
+// 虎牙直播 2026-12-01 下线（播一会儿就断，没修好），代码在分支 backup/huya-2026-12-01。
 // 加载或导入旧备份时同步清掉这些模块的配置、频道缓存与告警状态。
-const RETIRED_MODULE_IDS = ['beidou', 'jiangmen']
+const RETIRED_MODULE_IDS = ['beidou', 'jiangmen', 'huya-live']
 const isRetiredModule = id => RETIRED_MODULE_IDS.includes(id) || id.startsWith('inst-')
 
 // 单个模块一轮的墙钟上限。模块内部也该自己设超时，这层是兜底——外部源那边

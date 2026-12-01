@@ -39,22 +39,6 @@ import {
 } from '../extractors/bilibili-live/api.js'
 import { shouldFailRound, parseAreaNames, mergeRoomRefs, groupBilibiliResults } from '../extractors/bilibili-live/index.js'
 import {
-  DEFAULT_MIN_HEAT,
-  HUYA_GROUP,
-  clearResolveCache as clearHuyaResolveCache,
-  normalizeRoom as normalizeHuyaRoom,
-  parseCategoryRooms as parseHuyaCategoryRooms,
-  parseEventRooms as parseHuyaEventRooms,
-  parseRoomList as parseHuyaRoomList,
-  parseRoomPage as parseHuyaRoomPage,
-  resolveRoom as resolveHuyaRoom,
-  selectBitrate as selectHuyaBitrate,
-  signHlsUrl as signHuyaHlsUrl,
-  lastSegmentUrl as huyaLastSegmentUrl,
-  orderLines as orderHuyaLines,
-} from '../extractors/huya-live/api.js'
-import { mergeRooms as mergeHuyaRooms, parseAreaNames as parseHuyaAreaNames } from '../extractors/huya-live/index.js'
-import {
   ANONYMOUS_DID,
   DEFAULT_MIN_HEAT as DEFAULT_DOUYU_MIN_HEAT,
   DOUYU_GROUP,
@@ -171,7 +155,6 @@ const checkAsync = async (name, fn) => { await fn(); passed++; console.log(`  �
 console.log('抓取模块注册表测试')
 
 const bili = getModule('bilibili-live')
-const huya = getModule('huya-live')
 const douyu = getModule('douyu-live')
 
 // ---- 注册表 ----
@@ -189,13 +172,6 @@ check('sourceId 用 xt: 命名空间，与外部源 ext: / 内置源 bi: 不撞'
   assert.equal(sourceIdOf('bilibili-live'), 'xt:bilibili-live')
   // app.js 的 sourceId 白名单正则要求这个形状
   assert.ok(/^xt:[\w.-]{1,64}$/.test(sourceIdOf('bilibili-live')))
-})
-
-check('虎牙模块已注册，且只认自己的单段播放引用', () => {
-  assert.equal(huya?.id, 'huya-live')
-  assert.equal(resolverFor('huya-660101')?.id, 'huya-live')
-  assert.equal(resolverFor('huya-lpl')?.id, 'huya-live')
-  assert.equal(resolverFor('huya-660101/extra'), null)
 })
 
 check('斗鱼模块已注册，且只认自己的数字播放引用', () => {
@@ -525,7 +501,7 @@ check('B 站：已改为延迟解析模块，ref 单段且只认自己的', () =
   assert.equal(typeof bili.resolve, 'function')
   assert.equal(resolverFor('bili-21144080')?.id, 'bilibili-live')
   assert.equal(resolverFor('bili-21144080/extra'), null, 'ref 必须是单个路径段')
-  assert.equal(biliClaimsRef('huya-660101'), false)
+  assert.equal(biliClaimsRef('douyu-9999'), false)
   assert.equal(biliClaimsRef('bili-'), false)
   assert.equal(bili.configSchema.some(f => f.key === 'preferHls' || f.key === 'cachingMs'), false, '直链时代的选项已下线')
   assert.ok(bili.minRefreshMinutes <= 45 && bili.maxRefreshMinutes >= 45, '老用户存的 45 分钟不能越界回落')
@@ -1085,7 +1061,7 @@ try {
     for (const id of ['migu', 'beijing', 'fengshows', 'sichuan', 'yangshipin']) {
       assert.equal(modules.find(module => module.id === id)?.category, 'account', `${id} 应归入账号与授权`)
     }
-    for (const id of ['bilibili-live', 'huya-live', 'douyu-live']) {
+    for (const id of ['bilibili-live', 'douyu-live']) {
       assert.equal(modules.find(module => module.id === id)?.category, 'live', `${id} 应归入网络直播平台`)
     }
     // 默认关、由用户自己打开的：「海外」小节那几个，加上频道量大、只有本地少数人看的山东市县（#196 作者拍板）
@@ -1331,8 +1307,8 @@ try {
 
     // 频道那一半按目录静态看（一个目录可能出多个模块）：至少有一处给频道标 catchup:'none'，防整个模块漏掉
     const root = new URL('../extractors/', import.meta.url)
-    // 这三个直播平台模块一直只有模块级声明、没逐条标；直播间没有节目单，这次没动
-    const ROOMS_WITHOUT_EPG = ['bilibili-live', 'douyu-live', 'huya-live']
+    // 这两个直播平台模块一直只有模块级声明、没逐条标；直播间没有节目单，这次没动
+    const ROOMS_WITHOUT_EPG = ['bilibili-live', 'douyu-live']
     const unstamped = readdirSync(root)
       .filter(name => existsSync(new URL(`${name}/index.js`, root)))
       .filter(dir => !SUPPORTS_CATCHUP.includes(dir) && !ROOMS_WITHOUT_EPG.includes(dir))
@@ -1485,9 +1461,9 @@ try {
     const manager = newManager(undefined, { modules: {}, masterSwitchRetired: true })
     const counter = countSaves(manager)
     try {
-      manager.setModulesEnabled({ 'bilibili-live': false, kankanews: false, overseas: true, 'huya-live': true })
+      manager.setModulesEnabled({ 'bilibili-live': false, kankanews: false, overseas: true, 'douyu-live': true })
       assert.equal(counter.saves, 1, '几十张卡片一次点完也只写一次 extractors.json')
-      manager.setModulesEnabled({ 'huya-live': true, overseas: true })
+      manager.setModulesEnabled({ 'douyu-live': true, overseas: true })
       manager.setModulesEnabled({})
       assert.equal(counter.saves, 1, '一个都没变就不写盘')
     } finally { counter.restore() }
@@ -1496,11 +1472,11 @@ try {
     assert.equal(manager.isModuleEnabled(getModule('bilibili-live')), false)
     assert.equal(manager.isModuleEnabled(getModule('kankanews')), false)
     assert.equal(manager.isModuleEnabled(getModule('overseas')), true)
-    assert.equal(manager.isModuleEnabled(getModule('huya-live')), true)
+    assert.equal(manager.isModuleEnabled(getModule('douyu-live')), true)
     const saved = JSON.parse(readFileSync(manager.configPath, 'utf-8')).modules
     assert.equal(saved['bilibili-live'].enabled, false)
     assert.equal(saved.overseas.enabled, true)
-    assert.equal(saved['huya-live']?.enabled, undefined,
+    assert.equal(saved['douyu-live']?.enabled, undefined,
       '没点过、默认开的模块请求开：不落值，以后改它的 defaultEnabled 存量用户跟得上')
     assert.equal(saved.tdm?.enabled, undefined, '没在请求里的模块一概不碰')
   })
@@ -1586,15 +1562,15 @@ try {
     try {
       const manager = newManager(undefined, { modules: {}, masterSwitchRetired: true })
       assert.throws(
-        () => manager.setModulesEnabled({ 'huya-live': false, overseas: true, migu: false, tdm: true }),
+        () => manager.setModulesEnabled({ 'douyu-live': false, overseas: true, migu: false, tdm: true }),
         /写 system-config\.json 失败/)
       assert.deepEqual(migu.calls, [false, true], '咪咕先关上，tdm 失败后要翻回开')
       assert.equal(manager.isModuleEnabled(getModule('migu')), true)
-      assert.equal(manager.isModuleEnabled(getModule('huya-live')), true)
+      assert.equal(manager.isModuleEnabled(getModule('douyu-live')), true)
       assert.equal(manager.isModuleEnabled(getModule('overseas')), false)
-      assert.equal('enabled' in manager.config.modules['huya-live'], false)
+      assert.equal('enabled' in manager.config.modules['douyu-live'], false)
       const saved = JSON.parse(readFileSync(manager.configPath, 'utf-8')).modules
-      assert.equal(saved['huya-live']?.enabled, undefined, '磁盘也要写回去，不然重启后半截改动又冒出来')
+      assert.equal(saved['douyu-live']?.enabled, undefined, '磁盘也要写回去，不然重启后半截改动又冒出来')
       assert.equal(saved.overseas?.enabled, undefined)
     } finally {
       tdm.restore()
@@ -2026,7 +2002,7 @@ try {
     assert.deepEqual(manager.criticalShortfall(), [])
   })
 
-  check('刷新间隔默认取模块声明值；B 站地址改为播放时现换，周期只管房间名单，区间与虎牙对齐', () => {
+  check('刷新间隔默认取模块声明值；B 站地址改为播放时现换，周期只管房间名单，区间与斗鱼对齐', () => {
     const manager = newManager()
     const module = manager.getState().modules.find(m => m.id === 'bilibili-live')
     assert.equal(module.refreshMinutes, 45)
@@ -2358,356 +2334,6 @@ await checkAsync('B 站：刷新时检查登录态，失效进提醒中心但频
   assert.equal(fetched.meta.credentialRejected, SESSDATA_REJECTED_NOTICE)
 })
 
-// ---- 虎牙直播 ----
-
-const huyaEventHtml = `
-<ul><li class="game-live-item match-live-item" data-gid="1">
-  <a href="https://www.huya.com/660101" class="video-info clickstat">
-    <img class="pic" data-original="//img.example/live.jpg?a=1&amp;b=2" alt="主播的直播">
-  </a>
-  <a href="https://www.huya.com/660101" class="title" title="决赛 &amp; 颁奖">决赛</a>
-  <i class="nick" title="赛事官方">赛事官方</i>
-  <i class="js-num">1.2万</i>
-</li></ul>`
-
-const huyaAntiCode = new URLSearchParams({
-  wsSecret: 'old',
-  wsTime: '6553f100',
-  fm: 'c2FsdF8kMF8kMV8kMl8kMw==',
-  ctype: 'huya_live',
-  fs: 'bgct',
-}).toString()
-
-const huyaPlayerHtml = `
-<script>var hyPlayerConfig = {
-  stream: ${JSON.stringify({
-    data: [{
-      gameLiveInfo: {
-        uid: 123456,
-        profileRoom: 660101,
-        introduction: '虎牙测试直播',
-        nick: '测试主播',
-        screenshot: 'http://img.example/room.jpg',
-        totalCount: 12000,
-      },
-      gameStreamInfoList: [{
-        sStreamName: 'abc',
-        sHlsUrl: 'http://al.hls.huya.com/src',
-        sHlsUrlSuffix: 'm3u8',
-        sHlsAntiCode: huyaAntiCode,
-      }],
-    }],
-    vMultiStreamInfo: [{ iBitRate: 0 }, { iBitRate: 4000 }, { iBitRate: 2000 }, { iBitRate: 500 }],
-  })},
-  other: { nested: true }
-};</script>`
-
-check('虎牙：房间号/地址归一并去重，拒绝外站地址', () => {
-  assert.equal(normalizeHuyaRoom('６６０１０１'), '660101')
-  assert.equal(normalizeHuyaRoom('https://www.huya.com/lpl?from=web'), 'lpl')
-  assert.deepEqual(parseHuyaRoomList('660101\nhttps://www.huya.com/660101\n# 注释\nlpl'), ['660101', 'lpl'])
-  assert.throws(() => normalizeHuyaRoom('https://example.com/660101'), /不是虎牙/)
-})
-
-check('虎牙：赛事卡片解析标题、图片和“万”人气', () => {
-  const rows = parseHuyaEventRooms(huyaEventHtml)
-  assert.equal(rows.length, 1)
-  assert.deepEqual(rows[0], {
-    roomId: '660101',
-    name: '决赛 & 颁奖',
-    nick: '赛事官方',
-    logo: 'https://img.example/live.jpg?a=1&b=2',
-    heat: 12000,
-  })
-})
-
-check('虎牙：普通分类的 ALL_LIST_DATA JSON 可解析并归一频道', () => {
-  const html = `var ALL_LIST_DATA = ${JSON.stringify([{
-    lProfileRoom: 102411,
-    sNick: '神超',
-    sIntroduction: '标题里也可以有 ] 和 }',
-    sScreenshot: 'http://img.example/a.jpg',
-    lTotalCount: 1838540,
-    sGameFullName: '英雄联盟',
-  }])}; var after = true;`
-  const rows = parseHuyaCategoryRooms(html)
-  assert.equal(rows[0].roomId, '102411')
-  assert.equal(rows[0].name, '标题里也可以有 ] 和 }')
-  assert.equal(rows[0].heat, 1838540)
-  assert.equal(rows[0].logo, 'https://img.example/a.jpg')
-})
-
-check('虎牙：播放器配置与画质回落可从房间页稳定提取', () => {
-  const room = parseHuyaRoomPage(huyaPlayerHtml, '660101')
-  assert.equal(room.roomId, '660101')
-  assert.equal(room.presenterUid, '123456')
-  assert.equal(room.logo, 'https://img.example/room.jpg')
-  assert.equal(selectHuyaBitrate(room.bitrates, 2000), 2000)
-  assert.equal(selectHuyaBitrate(room.bitrates, 1000), 500, '缺 1M 时回落到不高于目标的最近档')
-  assert.equal(selectHuyaBitrate(room.bitrates, 0), 0, '0 表示原画')
-})
-
-check('虎牙：赛事房间最高画质取 4K/2K，跳过 HDR，没有高清档时不掉到原画以下', () => {
-  // 10-19 实测 660000 / 660002 的 vMultiStreamInfo；HDR 档（14100 等）HLS 返回 404
-  const esports = [
-    { iBitRate: 20100, iCompatibleFlag: 24576 }, { iBitRate: 20000, iCompatibleFlag: 0 },
-    { iBitRate: 14100, iCompatibleFlag: 24576 }, { iBitRate: 14000, iCompatibleFlag: 0 },
-    { iBitRate: 4200, iCompatibleFlag: 24576 }, { iBitRate: 0 }, { iBitRate: 4000 }, { iBitRate: 2000 }, { iBitRate: 500 },
-  ]
-  const twoK = [{ iBitRate: 0 }, { iBitRate: 14100, iCompatibleFlag: 16384 }, { iBitRate: 14000 }, { iBitRate: 8000 }, { iBitRate: 4000 }]
-  const plain = [{ iBitRate: 0 }, { iBitRate: 8000 }, { iBitRate: 4000 }, { iBitRate: 2000 }]
-  assert.equal(selectHuyaBitrate(esports, 0), 20000, '最高画质取 4K')
-  assert.equal(selectHuyaBitrate(esports, 14000), 14000)
-  assert.equal(selectHuyaBitrate(esports, 4000), 4000, 'HDR 4200 不算')
-  assert.equal(selectHuyaBitrate(twoK, 0), 14000)
-  assert.equal(selectHuyaBitrate(twoK, 20000), 14000, '没有 4K 回落 2K')
-  assert.equal(selectHuyaBitrate(plain, 0), 0, '没有 2K/4K 就是原画')
-  assert.equal(selectHuyaBitrate(plain, 20000), 0, '要 4K 但没有：原画，不掉到 8M')
-})
-
-check('虎牙：官网 H5 签名算法固定样本一致', () => {
-  const room = parseHuyaRoomPage(huyaPlayerHtml, '660101')
-  const signed = new URL(signHuyaHlsUrl(room.streams[0], room.presenterUid, 2000, 1700000000000))
-  assert.equal(signed.protocol, 'https:')
-  assert.equal(signed.pathname, '/src/abc.m3u8')
-  assert.equal(signed.searchParams.get('wsSecret'), '40f4876dcefaa5d837caaf0e35f06997')
-  assert.equal(signed.searchParams.get('seqid'), '1700000000000')
-  assert.equal(signed.searchParams.get('ratio'), '2000')
-  assert.equal(signed.searchParams.get('u'), '123456')
-  assert.equal(signed.searchParams.get('t'), '100')
-  assert.equal(signed.searchParams.get('fm'), null, 'fm 模板不能泄漏到最终播放地址')
-  assert.throws(() => signHuyaHlsUrl({
-    ...room.streams[0],
-    sHlsUrl: 'https://example.com/src',
-  }, room.presenterUid, 2000, 1700000000000), /官方域名/)
-})
-
-check('虎牙：默认配置控制数量与人气，所有频道固定放入虎牙组', () => {
-  const areas = huya.configSchema.find(field => field.key === 'topAreas')
-  assert.equal(areas.type, 'multiselect')
-  assert.deepEqual(areas.options.map(option => option.value), ['赛事', '网游', '手游', '单机', '娱乐', '一起看'])
-  assert.deepEqual(parseHuyaAreaNames(areas.default), ['一起看'], '默认只收核验过的影视正片房间，其他分类由用户自选')
-  assert.equal(huya.configSchema.find(field => field.key === 'topPerArea').default, 8)
-  assert.equal(huya.configSchema.find(field => field.key === 'minHeat').default, DEFAULT_MIN_HEAT)
-  assert.equal(huya.configSchema.find(field => field.key === 'quality').default, 2000)
-  assert.deepEqual(mergeHuyaRooms(
-    [{ roomId: '1', name: '手填' }],
-    [{ roomId: '1', name: '重复' }, { roomId: '2', name: '自动' }],
-  ).map(room => room.name), ['手填', '自动'])
-  assert.equal(HUYA_GROUP, '虎牙')
-})
-
-const huyaTwoLineHtml = `
-<script>var hyPlayerConfig = {
-  stream: ${JSON.stringify({
-    data: [{
-      gameLiveInfo: { uid: 123456, profileRoom: 660101, introduction: '虎牙双线直播', nick: '测试主播' },
-      gameStreamInfoList: [
-        { sCdnType: 'AL', sStreamName: 'abc', sHlsUrl: 'http://al.hls.huya.com/src', sHlsUrlSuffix: 'm3u8', sHlsAntiCode: huyaAntiCode },
-        { sCdnType: 'TX', sStreamName: 'abc', sHlsUrl: 'http://tx.hls.huya.com/src', sHlsUrlSuffix: 'm3u8', sHlsAntiCode: huyaAntiCode },
-        { sCdnType: 'HS', sStreamName: 'abc', sHlsUrl: 'http://hs.hls.huya.com/src', sHlsUrlSuffix: 'm3u8', sHlsAntiCode: huyaAntiCode },
-      ],
-    }],
-    vMultiStreamInfo: [{ iBitRate: 0 }, { iBitRate: 2000 }],
-  })}
-};</script>`
-
-const huyaManifest = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:10\n#EXT-X-TARGETDURATION:4\n#EXTINF:3.0,\nabc_2000-1.ts?x=1\n#EXTINF:3.0,\nabc_2000-2.ts?x=1\n'
-
-// 按主机路由的假上游：房间页回 upstream.html（可中途换）；各线路清单/分片按 rules 回状态码
-// （数组=按次序逐个回、最后一个一直回），并记录请求次数与每次清单请求的地址
-function huyaUpstream(html, rules = {}) {
-  const hits = { page: 0, manifest: {}, segment: {}, manifestUrls: [] }
-  const statusOf = rule => (Array.isArray(rule) ? (rule.length > 1 ? rule.shift() : rule[0]) : rule) ?? 200
-  const upstream = { html, rules, hits }
-  upstream.fetchImpl = async raw => {
-    const url = new URL(String(raw))
-    const respond = (status, text) => ({ ok: status === 200, status, url: url.href, text: async () => text, body: null })
-    if (url.hostname === 'www.huya.com') { hits.page++; return respond(200, upstream.html) }
-    const line = url.hostname.split('.')[0].toUpperCase()
-    if (url.pathname.endsWith('.m3u8')) {
-      hits.manifest[line] = (hits.manifest[line] || 0) + 1
-      hits.manifestUrls.push(url.href)
-      const status = statusOf(upstream.rules[line]?.manifest)
-      return respond(status, status === 200 ? huyaManifest : '<html>403 Forbidden</html>')
-    }
-    hits.segment[line] = (hits.segment[line] || 0) + 1
-    return respond(statusOf(upstream.rules[line]?.segment), '')
-  }
-  return upstream
-}
-
-await checkAsync('虎牙：模块抓取赛事卡片，播放时才刷新签名、取回清单，清单与分片都由服务器转发', async () => {
-  clearHuyaResolveCache()
-  const response = text => ({ ok: true, status: 200, text: async () => text })
-  const config = resolveConfig(huya, { topAreas: '赛事' })
-  const fetched = await huya.fetch(config, { fetchImpl: async url => {
-    assert.equal(String(url), 'https://www.huya.com/m')
-    return response(huyaEventHtml)
-  } })
-  assert.equal(fetched.groups[0].name, '虎牙')
-  assert.equal(fetched.groups[0].dataList[0].deferredRef, 'huya-660101')
-  assert.equal(fetched.groups[0].dataList[0].proxyHls, true)
-  assert.equal(fetched.groups[0].dataList[0].relayHls, undefined)
-  // 播放器直连分片（Lavf UA、不带 Referer）约 2 分钟后整条线路被拒，整个模块由服务器转发
-  assert.equal(huya.channelHlsMode, 'proxy')
-  assert.equal(fetched.groups[0].dataList[0].opts, undefined, 'LunaTV 导入时 EXTINF 后必须紧跟地址')
-
-  const upstream = huyaUpstream(huyaPlayerHtml)
-  const resolved = await resolveHuyaRoom('huya-660101', { now: 1700000000000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(resolved.url, /^https:\/\/al\.hls\.huya\.com\/src\/abc\.m3u8\?/)
-  assert.equal(resolved.proxyHls, true, '旧 /relay/ 与无后缀入口也改走全代理')
-  assert.equal(resolved.relayHls, undefined)
-  assert.equal(resolved.upstreamHeaders.Referer, 'https://www.huya.com/', '分片回源带虎牙 Referer')
-  assert.equal(resolved.manifestText, huyaManifest, '清单随结果交回，代理不必再取一次')
-  assert.equal(resolved.manifestUrl, resolved.url)
-  assert.equal(upstream.hits.segment.AL, 1, '新选中的线路先探一片分片')
-
-  const again = await resolveHuyaRoom('huya-660101', { now: 1700000005000, config, fetchImpl: upstream.fetchImpl })
-  assert.equal(again.url, resolved.url, '60 秒内复用同一签名地址')
-  assert.equal(upstream.hits.page, 1, '房间页 60 秒内只取一次')
-  assert.equal(upstream.hits.manifest.AL, 2, '每次播放请求都重新取清单')
-  assert.equal(upstream.hits.segment.AL, 1, '已选中的线路不再逐次探分片')
-})
-
-await checkAsync('虎牙：手填房间没开播也列出「主播 · 未开播」，不存在的房间号照旧跳过；只剩占位又有真出错时整轮判失败', async () => {
-  // 实测（2026-11-04）：未开播页的播放器配置里没有流，主播资料在 TT_PROFILE_INFO；不存在的房间号这份资料是空的
-  const offlinePage = profile => `<script>var TT_PROFILE_INFO = ${JSON.stringify(profile)};</script>
-<script>var hyPlayerConfig = { stream: ${JSON.stringify({ data: [], vMultiStreamInfo: [] })} };</script>`
-  const offline = offlinePage({ nick: '离线主播', avatar: 'http://img.example/a.jpg', profileRoom: 520520 })
-  const missing = offlinePage({ nick: '', avatar: '', profileRoom: 0 })
-  assert.throws(() => parseHuyaRoomPage(offline, 'saonan'), error => error.name === 'HuyaOfflineError'
-    && error.room.roomId === '520520' && error.room.nick === '离线主播' && error.room.logo === 'https://img.example/a.jpg')
-  assert.throws(() => parseHuyaRoomPage(missing, '17091'), error => error.name === 'HuyaRoomMissingError' && /17091 不存在/.test(error.message))
-
-  const pages = { '/saonan': offline, '/17091': missing, '/660101': huyaPlayerHtml }
-  const fetchImpl = async raw => {
-    const url = new URL(String(raw))
-    const html = pages[url.pathname]
-    return { ok: !!html, status: html ? 200 : 503, url: url.href, text: async () => html || '' }
-  }
-  const fetched = await huya.fetch(resolveConfig(huya, { rooms: 'saonan\n17091\n660101', topPerArea: 0 }), { fetchImpl })
-  assert.deepEqual(fetched.groups[0].dataList.map(c => [c.deferredRef, c.name, c.logo]), [
-    ['huya-520520', '离线主播 · 未开播', 'https://img.example/a.jpg'],
-    ['huya-660101', '虎牙测试直播', 'https://img.example/room.jpg'],
-  ])
-  assert.deepEqual(fetched.meta.warnings, ['虎牙房间 17091 不存在或已注销'])
-  // 填错一个、其余都没开播：照样列出「未开播」，不判整轮失败
-  const typoOnly = await huya.fetch(resolveConfig(huya, { rooms: 'saonan\n17091', topPerArea: 0 }), { fetchImpl })
-  assert.deepEqual(typoOnly.groups[0].dataList.map(c => c.name), ['离线主播 · 未开播'])
-  assert.deepEqual(typoOnly.meta.warnings, ['虎牙房间 17091 不存在或已注销'])
-  await assert.rejects(huya.fetch(resolveConfig(huya, { rooms: 'saonan', topAreas: '赛事', topPerArea: 8 }), { fetchImpl }),
-    /虎牙分类「赛事」抓取失败/, '分类抓失败时不能拿「未开播」占位冲掉上一轮缓存')
-})
-
-await checkAsync('虎牙：未开播的房间记 30 秒，播放器每秒重试不会每次都去取房间页', async () => {
-  clearHuyaResolveCache()
-  const config = resolveConfig(huya, {})
-  const offline = `<script>var TT_PROFILE_INFO = ${JSON.stringify({ nick: '离线主播', avatar: '', profileRoom: 660101 })};</script>
-<script>var hyPlayerConfig = { stream: ${JSON.stringify({ data: [], vMultiStreamInfo: [] })} };</script>`
-  const upstream = huyaUpstream(offline)
-  const t0 = 1700000000000
-  for (const second of [0, 1, 2, 29]) {
-    const result = await resolveHuyaRoom('huya-660101', { now: t0 + second * 1000, config, fetchImpl: upstream.fetchImpl })
-    assert.equal(result.url, '')
-    assert.match(result.desc, /当前未开播/)
-  }
-  assert.equal(upstream.hits.page, 1, '30 秒内只取一次房间页')
-  upstream.html = huyaPlayerHtml
-  const live = await resolveHuyaRoom('huya-660101', { now: t0 + 31 * 1000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(live.url, /^https:\/\/al\.hls\.huya\.com\//, '过了 30 秒再查，主播已开播就能播')
-  assert.equal(upstream.hits.page, 2)
-})
-
-await checkAsync('虎牙：首选线路清单被拒即换下一条线路，分片被拒的线路同样跳过，被拒线路 5 分钟内不再碰', async () => {
-  clearHuyaResolveCache()
-  const config = resolveConfig(huya, {})
-  const upstream = huyaUpstream(huyaTwoLineHtml, { AL: { manifest: 403 }, TX: { segment: 403 } })
-  const first = await resolveHuyaRoom('huya-660101', { now: 1700000000000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(first.url, /^https:\/\/hs\.hls\.huya\.com\/src\/abc\.m3u8\?/, 'AL 清单 403、TX 分片 403，落到 HS')
-  assert.match(first.desc, /HS 线路/)
-  assert.deepEqual(upstream.hits.manifest, { AL: 1, TX: 1, HS: 1 })
-  assert.deepEqual(upstream.hits.segment, { TX: 1, HS: 1 })
-
-  const second = await resolveHuyaRoom('huya-660101', { now: 1700000004000, config, fetchImpl: upstream.fetchImpl })
-  assert.equal(second.url, first.url)
-  assert.deepEqual(upstream.hits.manifest, { AL: 1, TX: 1, HS: 2 }, '冷却中的线路不再重试，直接用上次能播的')
-
-  const later = await resolveHuyaRoom('huya-660101', { now: 1700000000000 + 6 * 60 * 1000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(later.url, /hs\.hls\.huya\.com/, '冷却过后仍优先上次能播的线路')
-  assert.equal(upstream.hits.manifest.AL, 1)
-})
-
-await checkAsync('虎牙：全部线路被拒时回失败，10 秒内不再替播放器重试上游，连败后间隔翻倍', async () => {
-  clearHuyaResolveCache()
-  const config = resolveConfig(huya, {})
-  const upstream = huyaUpstream(huyaTwoLineHtml, { AL: { manifest: 403 }, TX: { manifest: 403 }, HS: { manifest: 403 } })
-  const failed = await resolveHuyaRoom('huya-660101', { now: 1700000000000, config, fetchImpl: upstream.fetchImpl })
-  assert.equal(failed.url, '')
-  assert.match(failed.desc, /所有线路都不可用.*AL 线路清单 HTTP 403/)
-  const retry = await resolveHuyaRoom('huya-660101', { now: 1700000003000, config, fetchImpl: upstream.fetchImpl })
-  assert.equal(retry.url, '')
-  assert.deepEqual(upstream.hits.manifest, { AL: 1, TX: 1, HS: 1 }, '10 秒内连环重试不打上游')
-  const after = await resolveHuyaRoom('huya-660101', { now: 1700000012000, config, fetchImpl: upstream.fetchImpl })
-  assert.equal(after.url, '')
-  assert.deepEqual(upstream.hits.manifest, { AL: 2, TX: 2, HS: 2 }, '10 秒后全部线路再试一轮')
-  await resolveHuyaRoom('huya-660101', { now: 1700000012000 + 15 * 1000, config, fetchImpl: upstream.fetchImpl })
-  assert.deepEqual(upstream.hits.manifest, { AL: 2, TX: 2, HS: 2 }, '连续第二次全线失败后间隔翻倍到 20 秒')
-  await resolveHuyaRoom('huya-660101', { now: 1700000012000 + 21 * 1000, config, fetchImpl: upstream.fetchImpl })
-  assert.deepEqual(upstream.hits.manifest, { AL: 3, TX: 3, HS: 3 })
-})
-
-await checkAsync('虎牙：签名地址跨房间页刷新一直复用，到期的签名被拒先重签一次，没到期的签名被拒直接换线，主播重开才签新的', async () => {
-  clearHuyaResolveCache()
-  const config = resolveConfig(huya, {})
-  // 测试房间页的 wsTime 是 0x6553f100 = t0：签名在 t0 到期
-  const withWsTime = hex => huyaTwoLineHtml.replaceAll('6553f100', hex)
-  const t0 = 1700000000000 - 10 * 60 * 1000
-  const upstream = huyaUpstream(withWsTime('6553f100'))
-  const seqidOf = url => new URL(url).searchParams.get('seqid')
-  const first = await resolveHuyaRoom('huya-660101', { now: t0, config, fetchImpl: upstream.fetchImpl })
-  assert.match(first.url, /^https:\/\/al\.hls\.huya\.com\//)
-  for (const minute of [1, 2, 3, 4]) {
-    const again = await resolveHuyaRoom('huya-660101', { now: t0 + minute * 61 * 1000, config, fetchImpl: upstream.fetchImpl })
-    assert.equal(again.url, first.url, `第 ${minute} 次刷新房间页后签名地址不变（每分钟重签会触发 CDN 整条线路 403）`)
-  }
-  assert.equal(upstream.hits.page, 5, '房间页每 60 秒刷新一次')
-  assert.deepEqual(upstream.hits.segment, { AL: 1 }, '复用的签名不再探分片')
-
-  // 签名过了 wsTime 被拒一次：用最新房间页（wsTime 已往后推）重签后放行，留在同一线路
-  upstream.html = withWsTime((0x6553f100 + 600).toString(16))
-  upstream.rules.AL = { manifest: [403, 200] }
-  const resigned = await resolveHuyaRoom('huya-660101', { now: t0 + 10 * 60 * 1000 + 5000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(resigned.url, /^https:\/\/al\.hls\.huya\.com\//, '重签后仍是 AL 线路')
-  assert.notEqual(seqidOf(resigned.url), seqidOf(first.url), '重签换了 seqid')
-  assert.equal(new URL(resigned.url).searchParams.get('wsTime'), (0x6553f100 + 600).toString(16), '重签用的是最新房间页的 wsTime')
-  assert.deepEqual(upstream.hits.segment, { AL: 2 }, '刚签出来的地址先探一片分片')
-  assert.equal(upstream.hits.manifest.TX, undefined, '没有去碰别的线路')
-  const held = await resolveHuyaRoom('huya-660101', { now: t0 + 10 * 60 * 1000 + 8000, config, fetchImpl: upstream.fetchImpl })
-  assert.equal(held.url, resigned.url, '重签后的地址继续复用')
-
-  // 离到期还早的签名又被拒：是线路在拒这个出口，不再重签（AL 有过「首取放行、再取就拒」，重签只会抖），直接换线
-  upstream.rules.AL = { manifest: 403 }
-  const switched = await resolveHuyaRoom('huya-660101', { now: t0 + 12 * 60 * 1000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(switched.url, /^https:\/\/tx\.hls\.huya\.com\//, 'AL 没到期的签名被拒，换到 TX')
-  assert.equal(upstream.hits.manifest.AL, 9, '没到期的签名被拒不重签，只多打一次就放弃 AL')
-
-  // 主播重开（流名变了）：旧签名作废，签新的
-  upstream.html = upstream.html.replaceAll('"sStreamName":"abc"', '"sStreamName":"abd"')
-  const restarted = await resolveHuyaRoom('huya-660101', { now: t0 + 13 * 60 * 1000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(restarted.url, /^https:\/\/tx\.hls\.huya\.com\/src\/abd\.m3u8\?/, '新流名签新地址')
-  assert.notEqual(seqidOf(restarted.url), seqidOf(switched.url))
-})
-
-check('虎牙：线路排序与分片地址解析', () => {
-  const lines = [{ cdn: 'AL' }, { cdn: 'TX' }, { cdn: 'HS' }]
-  assert.deepEqual(orderHuyaLines(lines, 'HS', new Map(), 0).map(line => line.cdn), ['HS', 'AL', 'TX'])
-  assert.deepEqual(orderHuyaLines(lines, '', new Map([['AL', 10]]), 5).map(line => line.cdn), ['TX', 'HS'])
-  assert.deepEqual(orderHuyaLines(lines, '', new Map([['AL', 10], ['TX', 10], ['HS', 10]]), 5).map(line => line.cdn), ['AL', 'TX', 'HS'], '全在冷却时退回全部')
-  assert.equal(huyaLastSegmentUrl(huyaManifest, 'https://al.hls.huya.com/src/abc.m3u8?a=1'), 'https://al.hls.huya.com/src/abc_2000-2.ts?x=1')
-  assert.equal(huyaLastSegmentUrl('#EXTM3U\n', 'https://al.hls.huya.com/src/abc.m3u8'), '')
-})
-
 // ---- 斗鱼直播 ----
 
 const douyuSignerCode = `
@@ -2821,22 +2447,6 @@ await checkAsync('斗鱼：手填房间没开播也列出「主播 · 未开播�
     /斗鱼分类「网游竞技」抓取失败/, '分类抓失败时不能拿「未开播」占位冲掉上一轮缓存')
 })
 
-await checkAsync('虎牙一起看：先核对房号、分区和当前节目，再取人气前几名', async () => {
-  const rows = [
-    { lProfileRoom: 11342412, sIntroduction: '周星驰电影解说', sGameFullName: '一起看', lTotalCount: 9000 },
-    { lProfileRoom: 23740156, sIntroduction: '庆余年2', sGameFullName: '原创', lTotalCount: 8000 },
-    { lProfileRoom: 11342384, sIntroduction: '今晚闲聊', sGameFullName: '一起看', lTotalCount: 7000 },
-    { lProfileRoom: 999, sIntroduction: '纪晓岚', sGameFullName: '一起看', lTotalCount: 6000 },
-    { lProfileRoom: 11342396, sIntroduction: '铁齿铜ya纪晓岚 经典铁三角组合', sGameFullName: '一起看', lTotalCount: 5000 },
-  ]
-  const config = resolveConfig(huya, { topAreas: '一起看', topPerArea: 1 })
-  const result = await huya.fetch(config, { fetchImpl: async url => {
-    assert.equal(String(url), 'https://www.huya.com/g/2135')
-    return new Response('var ALL_LIST_DATA = ' + JSON.stringify(rows) + ';')
-  } })
-  assert.deepEqual(result.groups[0].dataList.map(room => room.deferredRef), ['huya-11342396'])
-})
-
 await checkAsync('斗鱼一起看：去掉跨区推荐、改播和低人气房，全部不符时返回空组', async () => {
   const rows = [
     { rid: 4549169, rn: '橙記 港剧间', c2name: '原创IP', ol: 90000 },
@@ -2912,8 +2522,8 @@ check('画质覆盖：?quality= 只认下拉框里的档，认不出回落到后
   assert.equal(qualityFrom({ config: {} }, options, 2000), 2000, '后台没存过用默认')
 })
 
-check('画质覆盖：三个直播模块都声明纯直播，查询参数不会被当回看参数拼进签名地址', () => {
-  for (const mod of [huya, douyu, bili]) {
+check('画质覆盖：直播平台模块都声明纯直播，查询参数不会被当回看参数拼进签名地址', () => {
+  for (const mod of [douyu, bili]) {
     assert.equal(mod.capabilities.catchup, false, mod.id)
     assert.ok(mod.configSchema.some(field => field.key === 'quality'), `${mod.id} 有画质选项`)
   }
@@ -2921,21 +2531,21 @@ check('画质覆盖：三个直播模块都声明纯直播，查询参数不会�
 })
 
 await checkAsync('画质覆盖：播放地址的查询参数交给模块，签名地址原样下发', async () => {
-  const original = huya.resolve
+  const original = douyu.resolve
   let seen = null
-  huya.resolve = async (ref, ctx) => {
+  douyu.resolve = async (ref, ctx) => {
     seen = { ref, query: ctx.query }
-    return { url: 'https://al.hls.huya.com/src/abc.m3u8?wsSecret=x' }
+    return { url: 'https://hls3-akm.douyucdn.cn/live/9999.m3u8?wsSecret=x' }
   }
   try {
-    const result = await playbackChannel('/huya-660101?quality=0', '', '')
-    assert.equal(seen.ref, 'huya-660101')
+    const result = await playbackChannel('/douyu-9999?quality=0', '', '')
+    assert.equal(seen.ref, 'douyu-9999')
     assert.deepEqual(seen.query, { quality: '0' })
-    assert.equal(result.playURL, 'https://al.hls.huya.com/src/abc.m3u8?wsSecret=x', '不能拼出 &quality=0')
-    await playbackChannel('/huya-660101', '', '')
+    assert.equal(result.playURL, 'https://hls3-akm.douyucdn.cn/live/9999.m3u8?wsSecret=x', '不能拼出 &quality=0')
+    await playbackChannel('/douyu-9999', '', '')
     assert.deepEqual(seen.query, {}, '没有参数时是空对象')
   } finally {
-    huya.resolve = original
+    douyu.resolve = original
   }
 })
 
@@ -2964,20 +2574,6 @@ await checkAsync('回看声明：纯直播模块收到 playbackbegin / playbacke
   const migu = await resolveWith('migu', '608807420', 'https://hlszymgsplive.miguvideo.com/x/index.m3u8?msisdn=1&puData=abc')
   assert.equal(migu.playURL,
     'https://hlszymgsplive.miguvideo.com/x/index.m3u8?msisdn=1&puData=abc&playbackbegin=20261119100000&playbackend=20261119110000')
-})
-
-await checkAsync('虎牙：?quality=0 覆盖后台 2M，去掉 ratio 取原画，并与 2M 分开缓存', async () => {
-  clearHuyaResolveCache()
-  const config = resolveConfig(huya, {})
-  assert.equal(config.quality, 2000)
-  const upstream = huyaUpstream(huyaPlayerHtml)
-  const normal = await resolveHuyaRoom('huya-660101', { now: 1700000000000, config, fetchImpl: upstream.fetchImpl })
-  assert.equal(new URL(normal.url).searchParams.get('ratio'), '2000')
-  const best = await resolveHuyaRoom('huya-660101', { now: 1700000001000, config, query: { quality: '0' }, fetchImpl: upstream.fetchImpl })
-  assert.equal(new URL(best.url).searchParams.has('ratio'), false, '原画不带 ratio')
-  assert.match(best.desc, /原画/)
-  assert.equal(upstream.hits.page, 2, '不同画质各取一次房间页')
-  clearHuyaResolveCache()
 })
 
 await checkAsync('斗鱼：?quality=0 覆盖后台超清，按原画取流', async () => {

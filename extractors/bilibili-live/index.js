@@ -6,8 +6,8 @@
  *   resolve(ref, ctx)   → { url, desc, relayHls, upstreamHeaders }  播放时才换签名地址
  * 早先它是直链模块：把带 expires 的地址直接写进播放列表、靠 45～90 分钟刷新兜
  * 「约 2 小时」过期。实测签名只有 60 分钟，且播放器不重拉列表就拿不到新地址，
- * 表现为「每隔一段时间全部失效、手动刷新才恢复」（issue #120）——改成与虎牙 /
- * 斗鱼同款的播放时解析 + 本机中继清单后，播放列表里的地址永远有效。
+ * 表现为「每隔一段时间全部失效、手动刷新才恢复」（issue #120）——改成与斗鱼同款的
+ * 播放时解析 + 本机中继清单后，播放列表里的地址永远有效。
  */
 import { fetchRoom, resolveRoom, claimsRef, clearResolveCache, checkLogin, parseRoomList, mapLimit, areaList, topRoomsOfArea, qrLoginStart, qrLoginPoll, RiskControlError, RoomOfflineError, BILIBILI_GROUP, DEFAULT_MIN_ONLINE, DEFAULT_QUALITY, QUALITY_OPTIONS } from './api.js'
 
@@ -153,7 +153,7 @@ export default {
 
   // 刷新周期只决定多久重挑一次直播间（热门榜换人、主播下播）；播放地址在播放时
   // 现换，与这里无关。下限 15 是给风控留的余量（一轮约 3 个请求 × 房间数），
-  // 上限与虎牙 / 斗鱼对齐；默认沿用 45，老用户存过的值不会越界回落。
+  // 上限与斗鱼对齐；默认沿用 45，老用户存过的值不会越界回落。
   defaultRefreshMinutes: 45,
   minRefreshMinutes: 15,
   maxRefreshMinutes: 120,

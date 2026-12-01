@@ -240,7 +240,6 @@ import hbtv from './hbtv/index.js'
 import hkstv from './hkstv/index.js'
 import hnntv from './hnntv/index.js'
 import hntv from './hntv/index.js'
-import huyaLive from './huya-live/index.js'
 import ipanda from './ipanda/index.js'
 import jlntv from './jlntv/index.js'
 import jlntvScenic from './jlntv/scenic.js'
@@ -307,7 +306,6 @@ const MODULES = [
   bilibiliLive,
   douyinLive,
   youtubeLive,
-  huyaLive,
   douyuLive,
   websports,
   anhui,

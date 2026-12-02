@@ -128,6 +128,8 @@ const DEFAULT_CONFIG = {
   channelGroupMap: {},      // 单频道归类： "原始分组::频道ID" → 目标分组名
   channelRenameMap: {},     // 单频道重命名： "原始分组::频道ID" → 新显示名
   channelOrder: {},         // 组内频道顺序： 显示分组名 → ["原始分组::频道ID", ...]
+  channelOrderNames: {},    // 存顺序时各条的显示名： 显示分组名 → { "原始分组::频道ID": 显示名 }；
+                            // 订阅源换地址、频道 ID 变了时按名字找回原位（见 sortChannelsByOrder）
   hiddenChannels: [],       // 隐藏的频道ID列表
   customGroups: [],         // 自定义分组 [{name, order, hidden?}]；hidden=true 为整组隐藏，见 getHiddenCustomGroupNames
   groupOrder: [],           // 分组显示顺序
@@ -659,8 +661,10 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
     if (announcementIndex > 0) result.unshift(...result.splice(announcementIndex, 1))
 
     // 6. 应用组内频道排序：groupSortMode='name' 的组按名称自动排序（中文按拼音、含数字按数值，
-    //    依赖 Node full-ICU），否则按手动拖拽顺序 channelOrder（显示分组名 → ["原始分组::频道ID"]）。
+    //    依赖 Node full-ICU），否则按手动拖拽顺序 channelOrder（显示分组名 → ["原始分组::频道ID"]），
+    //    频道 ID 变了的按 channelOrderNames 记下的名字找回原位（见 sortChannelsByOrder）。
     const channelOrder = config.channelOrder || {}
+    const channelOrderNames = config.channelOrderNames || {}
     const groupSortMode = config.groupSortMode || {}
     const hiddenResult = Array.isArray(hiddenCustomGroups)
       ? [...hiddenCustom].map(name => ({ name, channels: hiddenCustomChannels[name] || [] }))
@@ -672,7 +676,7 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
       }
       const order = channelOrder[group.name]
       if (Array.isArray(order) && order.length > 0) {
-        group.channels = sortChannelsByOrder(group.channels, order)
+        group.channels = sortChannelsByOrder(group.channels, order, channelOrderNames[group.name])
       }
     })
 
@@ -698,19 +702,41 @@ function sameNameKey(name) {
  * 按手动排序（channelOrder 里的 ["原始分组::频道ID", ...]）排一个分组的频道，返回新数组。
  *
  * 不在顺序表里的频道是上次排序之后才出现的：新加的源，或者订阅源换了地址的线路（ID 含地址）。
- * 原先一律排到组尾；和已排好的某个频道同名时，改为紧跟在它最后一条同名线路后面——聚合订阅换了
- * 地址，同一台的几条线路仍挨在一起，不会有一条掉到几十个频道之后。没有同名的仍按原先相对顺序排到组尾。
+ * names（channelOrderNames 里该组的 { "原始分组::频道ID": 保存顺序时的显示名 }）在的话，先按名字
+ * 认领：顺序表里这次没出现的条目，由同名的新 ID 顶回它原来的位置（多条同名按先后一一对应）。
+ * 订阅源整批换地址、所有频道 ID 都变了，手动顺序也不会整组掉到组尾。
+ * 认领不到的：和已排好的某个频道同名时，紧跟在它最后一条同名线路后面——同一台的几条线路仍挨在一起；
+ * 没有同名的按原先相对顺序排到组尾。
  */
-export function sortChannelsByOrder(channels, order) {
+export function sortChannelsByOrder(channels, order, names) {
   const rank = new Map()
   order.forEach((key, i) => { if (!rank.has(key)) rank.set(key, i) })
   const keyOf = channel => `${channel.originalGroup}::${channel.id}`
+
+  // 顺序表里这次没出现的条目，按记下的名字分桶（桶内按位置先后）
+  const present = new Set(channels.map(keyOf))
+  const vacant = new Map()
+  if (names && typeof names === 'object') {
+    for (const [key, i] of rank) {
+      if (present.has(key) || typeof names[key] !== 'string' || !names[key].trim()) continue
+      const name = sameNameKey(names[key])
+      if (!vacant.has(name)) vacant.set(name, [])
+      vacant.get(name).push(i)
+    }
+  }
+  const position = new Map()
+  for (const channel of channels) {
+    const key = keyOf(channel)
+    if (rank.has(key)) position.set(channel, rank.get(key))
+    else if (vacant.get(sameNameKey(channel.name))?.length) position.set(channel, vacant.get(sameNameKey(channel.name)).shift())
+  }
+
   const result = channels
-    .filter(channel => rank.has(keyOf(channel)))
-    .sort((a, b) => rank.get(keyOf(a)) - rank.get(keyOf(b)))
+    .filter(channel => position.has(channel))
+    .sort((a, b) => position.get(a) - position.get(b))
   const tail = []
   for (const channel of channels) {
-    if (rank.has(keyOf(channel))) continue
+    if (position.has(channel)) continue
     const name = sameNameKey(channel.name)
     let at = -1
     for (let i = result.length - 1; i >= 0; i--) {

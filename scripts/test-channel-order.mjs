@@ -70,6 +70,43 @@ check('不改输入数组', () => {
   assert.deepEqual(ids(list), ['a', 'b'])
 })
 
+check('整批换了 ID：按记下的名字顶回原位，不整组掉到组尾', () => {
+  // 源里原顺序 A B C D，用户排成 C A D B；刷新后四条 ID 全变了
+  const list = [ch('a2', 'A'), ch('b2', 'B'), ch('c2', 'C'), ch('d2', 'D')]
+  const order = ['G::c', 'G::a', 'G::d', 'G::b']
+  const names = { 'G::a': 'A', 'G::b': 'B', 'G::c': 'C', 'G::d': 'D' }
+  assert.deepEqual(ids(sortChannelsByOrder(list, order)), ['a2', 'b2', 'c2', 'd2'])   // 没记名字：同以前
+  assert.deepEqual(ids(sortChannelsByOrder(list, order, names)), ['c2', 'a2', 'd2', 'b2'])
+})
+
+check('按名字认领：同名几条按先后一一对应，多出来的跟在同名后面，没记过的到组尾', () => {
+  const list = [ch('n1', 'CCTV1'), ch('x', 'X'), ch('n2', 'CCTV1'), ch('n3', 'CCTV1'), ch('m', 'CCTV2')]
+  const order = ['G::m', 'G::o1', 'G::o2']
+  const names = { 'G::m': 'CCTV2', 'G::o1': 'CCTV1', 'G::o2': 'cctv1 ' }
+  assert.deepEqual(ids(sortChannelsByOrder(list, order, names)), ['m', 'n1', 'n2', 'n3', 'x'])
+})
+
+check('按名字认领只认这次没出现的条目：原条目还在时新线路不抢它的位置', () => {
+  const list = [ch('a', 'A'), ch('b', 'B'), ch('a-new', 'A')]
+  const order = ['G::b', 'G::a']
+  const names = { 'G::a': 'A', 'G::b': 'B' }
+  assert.deepEqual(ids(sortChannelsByOrder(list, order, names)), ['b', 'a', 'a-new'])
+})
+
+check('经过 applyConfig：订阅整批换址，手动顺序按 channelOrderNames 保住', () => {
+  const groups = [{ name: '台湾', channels: [
+    { id: 'z1', name: '中视' }, { id: 'm1', name: '民视' }, { id: 't1', name: '台视' }, { id: 'h1', name: '华视' },
+  ] }]
+  const config = {
+    channelGroupMap: {}, channelRenameMap: {}, hiddenChannels: [],
+    customGroups: [], groupOrder: [], deletedGroups: [], groupRenameMap: {}, groupSortMode: {},
+    channelOrder: { '台湾': ['台湾::m0', '台湾::z0', '台湾::t0', '台湾::h0'] },
+    channelOrderNames: { '台湾': { '台湾::m0': '民视', '台湾::z0': '中视', '台湾::t0': '台视', '台湾::h0': '华视' } },
+  }
+  const out = applyConfig(groups, config).find(g => g.name === '台湾')
+  assert.deepEqual(out.channels.map(c => c.name), ['民视', '中视', '台视', '华视'])
+})
+
 check('经过 applyConfig：订阅换址后的新线路排在同名线路后面，排序跟当前显示名走', () => {
   const groups = [{ name: '央视', channels: [
     { id: 'm1', name: 'CCTV1' }, { id: 'm2', name: 'CCTV2' }, { id: 'm3', name: 'CCTV3' },

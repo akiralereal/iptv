@@ -11477,6 +11477,7 @@ if(success){
             channelGroupMap: {},
             channelRenameMap: {},
             channelOrder: {},
+            channelOrderNames: {},  // 存顺序时各条的显示名，频道 ID 变了时服务端按名字找回原位
             hiddenChannels: [],
             customGroups: [],
             groupOrder: [],
@@ -13356,6 +13357,10 @@ if(success){
                 config.channelOrder[newName] = config.channelOrder[currentName];
                 delete config.channelOrder[currentName];
             }
+            if (config.channelOrderNames && currentName in config.channelOrderNames) {
+                config.channelOrderNames[newName] = config.channelOrderNames[currentName];
+                delete config.channelOrderNames[currentName];
+            }
         }
 
         async function renameGroup(groupIndex) {
@@ -14013,6 +14018,7 @@ if(success){
                 myPlaylistConfig.groupSortMode[group.name] = 'name'; // 按名称自动排序
                 // 切到自动排序时清掉该组残留的手动顺序，避免歧义
                 if (myPlaylistConfig.channelOrder) delete myPlaylistConfig.channelOrder[group.name];
+                if (myPlaylistConfig.channelOrderNames) delete myPlaylistConfig.channelOrderNames[group.name];
             }
             await saveMyPlaylist();
             await loadMyPlaylist(false);
@@ -14076,6 +14082,7 @@ if(success){
             if (resetMoves) {
                 myPlaylistConfig.channelGroupMap = {};
                 myPlaylistConfig.channelOrder = {};
+                myPlaylistConfig.channelOrderNames = {};
                 myPlaylistConfig.groupSortMode = {};
                 parts.push('频道移动和组内顺序');
             }
@@ -14220,6 +14227,21 @@ if(success){
             }
         }
 
+        // 存一个分组的手动顺序（拖拽、整块移到组首/组尾、同名线路 ↑↓ 共用）。
+        // 顺带记下每条当时的显示名：订阅源换了地址、频道 ID 跟着变时，服务端按名字把新 ID
+        // 放回原位（sortChannelsByOrder），手动顺序不会整组掉到组尾。
+        function setGroupChannelOrder(groupName, channels, keyOf) {
+            if (!myPlaylistConfig.channelOrder) myPlaylistConfig.channelOrder = {};
+            if (!myPlaylistConfig.channelOrderNames) myPlaylistConfig.channelOrderNames = {};
+            const names = {};
+            myPlaylistConfig.channelOrder[groupName] = channels.map(channel => {
+                const key = keyOf(channel);
+                if (channel.name) names[key] = channel.name;
+                return key;
+            });
+            myPlaylistConfig.channelOrderNames[groupName] = names;
+        }
+
         // 批量把选中的频道整块移到当前分组的最前 / 最后（组内排序，issue #83）
         // 相比逐个拖拽，可一次把一整批（如整源频道）作为一块塞到组首/组尾
         async function moveSelectedToEdge(edge) {
@@ -14240,8 +14262,7 @@ if(success){
             group.channels = edge === 'top' ? [...picked, ...rest] : [...rest, ...picked];
 
             // 持久化该显示分组的频道顺序（键为 原始分组::频道ID，与拖拽排序完全一致）
-            if (!myPlaylistConfig.channelOrder) myPlaylistConfig.channelOrder = {};
-            myPlaylistConfig.channelOrder[group.name] = group.channels.map(c => `${c.originalGroup}::${c.id}`);
+            setGroupChannelOrder(group.name, group.channels, c => `${c.originalGroup}::${c.id}`);
 
             renderGroupDetail(); // 保留批量模式与选中态，仅重渲染详情区
 
@@ -14696,8 +14717,7 @@ if(success){
             const next = reorderSameNameBlock(group.channels, isSameName, keyOf, line.key, dir);
             if (!next) return;
             group.channels = next;
-            if (!myPlaylistConfig.channelOrder) myPlaylistConfig.channelOrder = {};
-            myPlaylistConfig.channelOrder[group.name] = next.map(keyOf);
+            setGroupChannelOrder(group.name, next, keyOf);
             await saveMyPlaylistConfigAndReload(dir < 0 ? '已往前挪一位' : '已往后挪一位');
             renderSameNameSection();
         }
@@ -15193,8 +15213,7 @@ if(success){
             chans.splice(after ? to + 1 : to, 0, moved);
 
             // 持久化该显示分组的频道顺序（键为 原始分组::频道ID）
-            if (!myPlaylistConfig.channelOrder) myPlaylistConfig.channelOrder = {};
-            myPlaylistConfig.channelOrder[group.name] = chans.map(c => `${c.originalGroup}::${c.id}`);
+            setGroupChannelOrder(group.name, chans, c => `${c.originalGroup}::${c.id}`);
 
             renderMyPlaylist(); // 拖拽不涉及输入焦点，直接重渲染
 

@@ -123,12 +123,14 @@ check('不相干的移动记录不受影响；排序相关的表跟着换名', (
   cfg.groupOrder = ['其它', '收藏']
   cfg.groupSortMode = { '收藏': 'name' }
   cfg.channelOrder = { '收藏': ['B站::b1'] }
+  cfg.channelOrderNames = { '收藏': { 'B站::b1': 'B站一' } }
   rename(cfg, '收藏', '常看')
   assert.deepEqual(cfg.customGroups, ['常看', '其它'])
   assert.deepEqual(cfg.channelGroupMap, { 'B站::b1': '常看', '虎牙::h1': '其它' })
   assert.deepEqual(cfg.groupOrder, ['其它', '常看'])
   assert.deepEqual(cfg.groupSortMode, { '常看': 'name' })
   assert.deepEqual(cfg.channelOrder, { '常看': ['B站::b1'] })
+  assert.deepEqual(cfg.channelOrderNames, { '常看': { 'B站::b1': 'B站一' } })
 })
 
 check('拿不到源分组全集（空数组）时不判残留分组，源分组改名照常写记录', () => {

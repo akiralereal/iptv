@@ -191,6 +191,18 @@ function isNetworkFailure(err) {
   return err?.name === 'TimeoutError' || err?.name === 'AbortError' || (err instanceof TypeError && /fetch failed/i.test(err.message)) || Boolean(err?.cause?.code)
 }
 
+// 对方已经答了、只是答复读不了：不是网络不通，不能叫用户去查代理（issue #257 的响应头超限就是这样）
+const UNREADABLE_RESPONSE = /^(?:UND_ERR_HEADERS_OVERFLOW|UND_ERR_RES_CONTENT_LENGTH_MISMATCH|UND_ERR_RES_EXCEEDED_MAX_SIZE|HPE_\w+)$/
+
+/** 出站 fetch 抛的错 → 给用户看的原因：答复读不了、网络不通，其余原样抛出。 */
+function fetchFailure(err, media = false) {
+  const code = err?.cause?.code
+  if (UNREADABLE_RESPONSE.test(String(code))) {
+    return failure('UPSTREAM_UNREADABLE', `${media ? 'Google Video 视频服务器' : 'YouTube'}有响应，但服务器读不了它的答复（${code}），不是网络问题：请把 iPTV 更新到最新版本，仍不行请到项目 issue 反馈这个错误码`)
+  }
+  return isNetworkFailure(err) ? unreachable(Boolean(outboundProxyUrl()), media) : err
+}
+
 async function metadata(url, args) {
   const { file, args: command } = ytDlpCommand()
   let data
@@ -320,7 +332,7 @@ async function watchPage(videoId) {
   try {
     const resp = await outboundFetch(watchUrl(videoId), { redirect:'error', signal:AbortSignal.timeout(12000) })
     return await readText(resp, 6 * 1024 * 1024)
-  } catch (err) { throw isNetworkFailure(err) ? unreachable() : err }
+  } catch (err) { throw fetchFailure(err) }
 }
 
 /**
@@ -544,7 +556,7 @@ async function playlist(url, live) {
   try {
     const resp = await fetchUpstreamResponse(url, { upstreamHeaders:live.upstreamHeaders, signal:AbortSignal.timeout(10000), fetchImpl:outboundFetch })
     return publicManifest(await readText(resp, 2 * 1024 * 1024, true), resp.url || url)
-  } catch (err) { throw isNetworkFailure(err) ? unreachable(Boolean(outboundProxyUrl()), true) : err }
+  } catch (err) { throw fetchFailure(err, true) }
 }
 class RemovedSubscription extends Error {}
 function configured(ref, config) {

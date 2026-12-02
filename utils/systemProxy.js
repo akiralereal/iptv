@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { Agent, fetch as undiciFetch } from 'undici'
-import { createProxyDispatcher } from './proxyTransport.js'
+import { createProxyDispatcher, MAX_RESPONSE_HEADER_BYTES } from './proxyTransport.js'
 
 let detected = false
 let proxyUrl = ''
@@ -53,10 +53,13 @@ function isLoopback(raw) {
   }
 }
 
+// 直连也用自己建的 Agent：undici 全局默认的那个改不了响应头上限（issue #257）
+const directAgent = new Agent({ maxHeaderSize: MAX_RESPONSE_HEADER_BYTES })
+
 /** 与 ProxyAgent 来自同一 undici 版本，避免不同 Node 版本内置 fetch 的协议不兼容。 */
 export function proxyAwareFetch(url, options = {}) {
-  const dispatcher = isLoopback(url) ? undefined : systemProxyDispatcher()
-  return undiciFetch(url, { ...options, ...(dispatcher ? { dispatcher } : {}) })
+  const proxied = isLoopback(url) ? undefined : systemProxyDispatcher()
+  return undiciFetch(url, { ...options, dispatcher: proxied || options.dispatcher || directAgent })
 }
 
 // 仅供显式选择「IPv4/IPv6 直连」的模块使用；默认请求仍遵循原代理配置。
@@ -64,6 +67,6 @@ export function proxyAwareFetch(url, options = {}) {
 const familyAgents = new Map()
 export function directFamilyFetch(url, options = {}, family = 6) {
   if (family !== 4 && family !== 6) throw new Error('直连地址族只能是 IPv4 或 IPv6')
-  if (!familyAgents.has(family)) familyAgents.set(family, new Agent({ connect: { family, autoSelectFamily: false } }))
+  if (!familyAgents.has(family)) familyAgents.set(family, new Agent({ maxHeaderSize: MAX_RESPONSE_HEADER_BYTES, connect: { family, autoSelectFamily: false } }))
   return undiciFetch(url, { ...options, dispatcher: familyAgents.get(family) })
 }

@@ -77,7 +77,7 @@ async function playback() {
       outboundProxyKey: () => 'direct', outboundProxyUrl: () => '', ytDlpProxyArg: () => '',
       outboundFetch: async (raw, options) => {
         state.requests.push({ raw, options })
-        if (state.networkError) throw Object.assign(new Error('fetch failed'), { cause: { code:'ECONNREFUSED' } })
+        if (state.networkError) throw Object.assign(new Error('fetch failed'), { cause: { code:state.networkError === true ? 'ECONNREFUSED' : state.networkError } })
         if (raw.startsWith('https://www.youtube.com/')) return new Response('upstream error', { status:state.watchStatus || 403 })
         const sig = field(raw, 'sig')
         const isMaster = raw.includes('/hls_variant/')
@@ -185,6 +185,7 @@ await check('manual playback checks surface the cause and never return signed me
     [{ liveStatus:'is_upcoming' }, 'NOT_LIVE', /未开播/],
     [{ liveStatus:'was_live' }, 'LIVE_ENDED', /已结束/],
     [{ networkError:true }, 'NETWORK_UNREACHABLE', /Google Video 视频服务器/],
+    [{ networkError:'UND_ERR_HEADERS_OVERFLOW' }, 'UPSTREAM_UNREADABLE', /Google Video 视频服务器有响应.*不是网络问题/],
     [{ revoked:true, failAt:'all' }, 'UPSTREAM_REJECTED', /HTTP 403.*不能仅凭此错误判断需要登录/],
   ]) {
     const h = await playback()
@@ -206,11 +207,20 @@ await check('manual playback checks surface the cause and never return signed me
 })
 
 await check('watch-page network and HTTP failures use the same classifications', async () => {
-  for (const [changes, code] of [[{networkError:true},'NETWORK_UNREACHABLE'], [{watchStatus:429},'RATE_LIMITED'], [{watchStatus:403},'UPSTREAM_REJECTED']]) {
+  for (const [changes, code] of [[{networkError:true},'NETWORK_UNREACHABLE'], [{watchStatus:429},'RATE_LIMITED'], [{watchStatus:403},'UPSTREAM_REJECTED'],
+    [{networkError:'UND_ERR_HEADERS_OVERFLOW'},'UPSTREAM_UNREADABLE'], [{networkError:'HPE_INVALID_HEADER_TOKEN'},'UPSTREAM_UNREADABLE']]) {
     const h = await playback()
     Object.assign(h.state, changes)
     await assert.rejects(h.api.inspectEvent('https://www.youtube.com/watch?v=' + video), error => error.reasonCode === code)
   }
+  // issue #257：答复读不了不是网络不通，不能叫用户去查代理
+  const h = await playback()
+  h.state.networkError = 'UND_ERR_HEADERS_OVERFLOW'
+  await assert.rejects(h.api.inspectEvent('https://www.youtube.com/watch?v=' + video), error => {
+    assert.match(error.message, /YouTube有响应.*UND_ERR_HEADERS_OVERFLOW.*不是网络问题/)
+    assert.doesNotMatch(error.message, /网络不通|网络代理/)
+    return true
+  })
 })
 
 const harnesses = []

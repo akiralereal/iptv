@@ -6,6 +6,13 @@ const SCHEMES = new Set(['http:', 'https:', 'socks5:', 'socks5h:'])
 const CONNECT_TIMEOUT_MS = 10000
 
 /**
+ * 响应头上限。Node / undici 默认 16 KB，YouTube 的 watch 页面带七八条 Set-Cookie 和长 CSP，
+ * 响应头已经 18 KB 上下，默认上限下请求直接失败（UND_ERR_HEADERS_OVERFLOW，issue #257）。
+ * 出站请求的连接由本文件和 systemProxy.js 建，在这里统一放宽；放进 Dockerfile 的启动参数管不到不用 Docker 的部署。
+ */
+export const MAX_RESPONSE_HEADER_BYTES = 64 * 1024
+
+/**
  * 校验并规整用户填的代理地址，返回规整后的字符串；空值返回 ''；格式不对抛错（信息可直接给用户看）。
  * 只写「ip:端口」时补 http://（Clash / mihomo 的混合端口两种协议都认）。
  */
@@ -58,6 +65,7 @@ function socksAgent(url, requestTls) {
   }
   const tls = buildConnector({ timeout: CONNECT_TIMEOUT_MS, ...requestTls })
   return new Agent({
+    maxHeaderSize: MAX_RESPONSE_HEADER_BYTES,
     connect(opts, callback) {
       const https = opts.protocol === 'https:'
       const host = bareHost(opts.hostname)
@@ -79,6 +87,6 @@ function socksAgent(url, requestTls) {
 export function createProxyDispatcher(raw, { requestTls } = {}) {
   const url = new URL(normalizeProxyUrl(raw, { requirePort: false }))
   if (url.protocol === 'socks5:' || url.protocol === 'socks5h:') return socksAgent(url, requestTls)
-  return new ProxyAgent({ uri: url.href, ...(requestTls ? { requestTls } : {}) })
+  return new ProxyAgent({ uri: url.href, maxHeaderSize: MAX_RESPONSE_HEADER_BYTES, ...(requestTls ? { requestTls } : {}) })
 }
 

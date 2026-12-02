@@ -106,6 +106,11 @@ const origin = http.createServer((req, res) => {
     return
   }
   if (req.url === '/denied') { res.writeHead(403).end(); return }
+  if (req.url === '/big-headers') {
+    // YouTube watch 页面的响应头 18 KB 上下（issue #257），这里给 24 KB，超过 Node 默认的 16 KB
+    res.writeHead(200, { 'Set-Cookie': Array.from({ length: 8 }, (_, i) => `c${i}=${'x'.repeat(3000)}`) }).end('ok')
+    return
+  }
   res.writeHead(200, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify({ ok: true, host: req.headers.host, path: req.url }))
 })
@@ -225,6 +230,25 @@ assert.deepEqual(socksLog.at(-1), { atyp: 3, host: 'youtube.example', port: 80 }
 setProxy(`socks5://u:${encodeURIComponent('p@ss')}@127.0.0.1:${socksPort}`)
 await json(await outboundFetch('http://api.telegram.example/bot/sendMessage'))
 assert.equal(socksLog.at(-1).host, 'api.telegram.example')
+
+// ---- 响应头超过 16 KB：直连、IPv4/IPv6 直连、HTTP 代理、SOCKS 代理都要读得了（issue #257）----
+{
+  const bigHeaders = async (res, label) => {
+    assert.equal(res.status, 200, label)
+    assert.equal(res.headers.getSetCookie().length, 8, label)
+    assert.equal(await res.text(), 'ok', label)
+  }
+  const bigUrl = `http://127.0.0.1:${originPort}/big-headers`
+  await assert.rejects(undiciFetch(bigUrl), err => err.cause?.code === 'UND_ERR_HEADERS_OVERFLOW', '夹具确实超过 undici 默认上限')
+  setProxy(undefined)
+  await bigHeaders(await outboundFetch(bigUrl), '没配代理的直连')
+  const { directFamilyFetch } = await import('../utils/systemProxy.js')
+  await bigHeaders(await directFamilyFetch(bigUrl, {}, 4), 'IPv4 直连')
+  for (const proxy of [httpProxyUrl, `socks5://127.0.0.1:${socksPort}`]) {
+    setProxy(proxy)
+    await bigHeaders(await outboundFetch('http://youtube.example/big-headers'), proxy)
+  }
+}
 
 if (tlsPort) {
   for (const proxy of [`socks5://127.0.0.1:${socksPort}`, httpProxyUrl]) {

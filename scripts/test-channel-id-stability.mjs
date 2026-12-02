@@ -58,6 +58,15 @@ check('时效参数大小写混写（wsSecret / txSecret）同样被剥离', () 
   assert.equal(id(`${base}?wsSecret=abc&wsTime=1`), id(`${base}?wssecret=zzz&wsTime=1`))
 })
 
+check('签名和配对的时间参数一起变（腾讯云 / 网宿 / nginx secure_link）→ ID 不变', () => {
+  const base = 'http://push.example.com/live/ch1.m3u8'
+  assert.equal(id(`${base}?txSecret=aaa&txTime=65F0A000`), id(`${base}?txSecret=bbb&txTime=65F1F180`))
+  assert.equal(id(`${base}?wsSecret=aaa&wsTime=1786948372`), id(`${base}?wsSecret=bbb&wsTime=1787034772`))
+  assert.equal(id(`${base}?wsSecret=aaa&wsABSTime=65f0a000`), id(`${base}?wsSecret=bbb&wsABSTime=65f1f180`))
+  assert.equal(id(`${base}?md5=aaa&expires=1786948372`), id(`${base}?md5=bbb&expires=1787034772`))
+  assert.equal(id(`${base}?txSecret=aaa&txTime=65F0A000`), id(base))
+})
+
 check('只带时效参数时，剥完退化成无 query 的地址（与本来就没 query 的同一条频道一致）', () => {
   const bare = 'https://hlsz.yjjcfw.com/live/vl.m3u8'
   assert.equal(id(`${bare}?expire=1&sign=a`), id(bare))

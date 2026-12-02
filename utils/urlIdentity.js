@@ -16,7 +16,10 @@
 // 只列「确定与频道身份无关」的时效类参数。qn / quality / q 这些可能区分清晰度或线路的
 // 一律保留——剥错会让两条频道算出同一个 ID，在 applyConfig 的 channelMap 里互相覆盖，
 // 表现为播放列表静默少一个频道，比原 bug 更严重。
-const VOLATILE_URL_PARAMS = /^(expire|expires|exp|sign|signature|sigparams|token|auth|auth_key|authkey|wssecret|txsecret|timestamp|nonce|_t)$/i
+//
+// 签名参数要和配对的时间参数一起剥，只剥一半 ID 照样每次换签都变：
+// 腾讯云 txSecret + txTime、网宿 wsSecret + wsTime / wsABSTime、nginx secure_link md5 + expires。
+const VOLATILE_URL_PARAMS = /^(expire|expires|exp|sign|signature|sigparams|token|auth|auth_key|authkey|wssecret|wstime|wsabstime|txsecret|txtime|md5|timestamp|nonce|_t)$/i
 
 /**
  * 剥掉地址里的时效 / 签名参数，其余原样保留（含 #fragment）。

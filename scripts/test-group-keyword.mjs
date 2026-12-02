@@ -6,12 +6,14 @@
  *  1) matchGroupByRules —— 子串包含、大小写不敏感、首条命中胜、空关键字/空分组名不误命中。
  *  2) applyConfig —— 关键字规则「只对未分组生效」：源已分好的分组不动；单频道手动移动优先级
  *     高于关键字；未命中的频道留在「未分组」。
+ *  3) 规则勾「组内按关键字顺序排列」（sortByKeywords）：整个分组按关键字先后排，完全同名优先、
+ *     否则取最长命中；优先于本档的按名称 / 手动顺序；改关键字不传开关时沿用原值。
  *
  * 运行： node scripts/test-group-keyword.mjs   （或 npm test）
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
-import { matchGroupByRules, moveGroupRuleAPI } from '../utils/groupRulesAPI.js'
+import { existsSync, readFileSync, writeFileSync, unlinkSync, utimesSync } from 'node:fs'
+import { matchGroupByRules, moveGroupRuleAPI, setGroupRuleAPI, sortChannelsByKeywords } from '../utils/groupRulesAPI.js'
 import { applyConfig } from '../utils/playlistConfig.js'
 import { dataPath } from '../utils/paths.js'
 
@@ -49,6 +51,17 @@ check('matchGroupByRules：首条命中胜（顺序敏感）', () => {
 check('matchGroupByRules：空关键字 / 空分组名不误命中', () => {
   assert.equal(matchGroupByRules('任意频道', [{ group: 'X', keywords: [''] }]), null)
   assert.equal(matchGroupByRules('任意频道', [{ group: '', keywords: ['任意'] }]), null)
+})
+
+check('sortChannelsByKeywords：按关键字先后，完全同名优先、否则最长命中，没命中的按原先后放最后', () => {
+  const list = ['公视', '民视台湾台', '中视', '民视新闻台', '华视', '民视', '台视'].map(name => ({ name }))
+  assert.deepEqual(sortChannelsByKeywords(list, ['民视', '民视台湾台', '中视', '台视']).map(c => c.name),
+    ['民视', '民视新闻台', '民视台湾台', '中视', '台视', '公视', '华视'])
+  assert.deepEqual(list.map(c => c.name)[0], '公视')                 // 不改输入数组
+})
+check('sortChannelsByKeywords：不分大小写、去首尾空白，空关键字不误命中', () => {
+  const list = [{ name: 'Love Nature' }, { name: ' cna ' }, { name: 'X' }]
+  assert.deepEqual(sortChannelsByKeywords(list, ['', 'CNA', 'love nature']).map(c => c.name), [' cna ', 'Love Nature', 'X'])
 })
 
 // 2) applyConfig 集成（写临时规则文件，测完还原；getKeywordGroupRules 按 mtime 缓存，写后即新）
@@ -117,9 +130,53 @@ try {
     assert.equal(matchGroupByRules('CCTV5体育赛事', r.data), '体育') // 新顺序：体育先命中
     assert.equal(matchGroupByRules('CCTV1高清', r.data), '央视')     // 不含 CCTV5 的仍归央视
   })
+
+  // 4) 组内按关键字顺序排列（sortByKeywords）
+  // 规则缓存按 mtime 认新旧，连写两次可能落在同一毫秒：每次写完把 mtime 拨到一个新值
+  let tick = Date.now() / 1000 + 100
+  const writeRules = rules => { writeFileSync(RP, JSON.stringify(rules)); tick += 10; utimesSync(RP, tick, tick) }
+
+  check('setGroupRuleAPI：开关能开能关，改关键字不传开关时沿用原值', () => {
+    writeRules([])
+    assert.equal(setGroupRuleAPI('台湾', '民视, 中视', true).data[0].sortByKeywords, true)
+    assert.equal(setGroupRuleAPI('台湾', '民视, 中视, 台视').data[0].sortByKeywords, true)
+    assert.equal('sortByKeywords' in setGroupRuleAPI('台湾', '民视', false).data[0], false)
+    assert.equal('sortByKeywords' in setGroupRuleAPI('卫视', '卫视').data[1], false)
+  })
+
+  const twGroups = () => ([
+    { name: '台湾', channels: [
+      { id: 't1', name: '中视' }, { id: 't2', name: '公视' }, { id: 't3', name: '民视台湾台' }, { id: 't4', name: '民视' },
+    ] },
+    { name: '其它', channels: [{ id: 'o1', name: 'B' }, { id: 'o2', name: 'A' }] },
+  ])
+  const view = (cfg, name) => applyConfig(twGroups(), cfg).find(g => g.name === name)
+
+  check('applyConfig：勾了的分组按关键字排、标 keywordSorted；源自带分组的频道也排', () => {
+    writeRules([{ group: '台湾', keywords: ['民视', '民视台湾台', '中视'], sortByKeywords: true }])
+    const tw = view({}, '台湾')
+    assert.deepEqual(tw.channels.map(c => c.name), ['民视', '民视台湾台', '中视', '公视'])
+    assert.equal(tw.keywordSorted, true)
+    assert.equal(view({}, '其它').keywordSorted, undefined)
+  })
+  check('applyConfig：按关键字排优先于本档的按名称 / 手动顺序；没勾的分组照旧按手动顺序', () => {
+    writeRules([{ group: '台湾', keywords: ['民视', '民视台湾台', '中视'], sortByKeywords: true }])
+    const cfg = {
+      groupSortMode: { '台湾': 'name' },
+      channelOrder: { '台湾': ['台湾::t2', '台湾::t1'], '其它': ['其它::o2', '其它::o1'] },
+    }
+    assert.deepEqual(view(cfg, '台湾').channels.map(c => c.name), ['民视', '民视台湾台', '中视', '公视'])
+    assert.deepEqual(view(cfg, '其它').channels.map(c => c.name), ['A', 'B'])
+  })
+  check('applyConfig：规则没勾开关时不动组内顺序', () => {
+    writeRules([{ group: '台湾', keywords: ['民视', '民视台湾台', '中视'] }])
+    const tw = view({}, '台湾')
+    assert.deepEqual(tw.channels.map(c => c.name), ['中视', '公视', '民视台湾台', '民视'])
+    assert.equal(tw.keywordSorted, undefined)
+  })
 } finally {
   if (backup) writeFileSync(RP, backup)
   else if (existsSync(RP)) unlinkSync(RP)
 }
 
-console.log(`\n全部通过：${passed}/10 ✅`)
+console.log(`\n全部通过：${passed} 项 ✅`)

@@ -5,7 +5,7 @@ import { dataPath } from "./paths.js"
 import { printBlue, printGreen, printYellow, printRed } from "./colorOut.js"
 import { enableTvgNormalize, enableDisplayNameUnify, externalLogoBase } from "../config.js"
 import { getCanonicalMap, normalizeKey, normalizeTvgName, getPlaybackChannelIds } from "./channelNormalize.js"
-import { matchKeywordGroup } from "./groupRulesAPI.js"
+import { getKeywordSortGroups, matchKeywordGroup, sortChannelsByKeywords } from "./groupRulesAPI.js"
 import { getNameSuffixRules, stripNameSuffixes } from "./nameSuffixAPI.js"
 import { normalizeHiddenRules, matchHiddenRule, createKeepFilter } from "./hiddenRules.js"
 import { matchSourceFallbackGroup } from "./sourceGroupFallback.js"
@@ -660,9 +660,13 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
     const announcementIndex = result.findIndex(group => group.name === ANNOUNCEMENT.group)
     if (announcementIndex > 0) result.unshift(...result.splice(announcementIndex, 1))
 
-    // 6. 应用组内频道排序：groupSortMode='name' 的组按名称自动排序（中文按拼音、含数字按数值，
-    //    依赖 Node full-ICU），否则按手动拖拽顺序 channelOrder（显示分组名 → ["原始分组::频道ID"]），
-    //    频道 ID 变了的按 channelOrderNames 记下的名字找回原位（见 sortChannelsByOrder）。
+    // 6. 应用组内频道排序，先后顺序：
+    //    ① 「设置 → 自动分组」里勾了「组内按关键字顺序排列」的分组按关键字先后排（全局规则，各档一样；
+    //       分组标上 keywordSorted，后台据此锁住手动排序）；
+    //    ② groupSortMode='name' 的组按名称自动排序（中文按拼音、含数字按数值，依赖 Node full-ICU）；
+    //    ③ 否则按手动拖拽顺序 channelOrder（显示分组名 → ["原始分组::频道ID"]），
+    //       频道 ID 变了的按 channelOrderNames 记下的名字找回原位（见 sortChannelsByOrder）。
+    const keywordSortGroups = getKeywordSortGroups()
     const channelOrder = config.channelOrder || {}
     const channelOrderNames = config.channelOrderNames || {}
     const groupSortMode = config.groupSortMode || {}
@@ -670,6 +674,12 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
       ? [...hiddenCustom].map(name => ({ name, channels: hiddenCustomChannels[name] || [] }))
       : []
     ;[...result, ...hiddenResult].forEach(group => {
+      const sortKeywords = group.name !== ANNOUNCEMENT.group && keywordSortGroups.get(group.name)
+      if (sortKeywords) {
+        group.channels = sortChannelsByKeywords(group.channels, sortKeywords)
+        group.keywordSorted = true
+        return
+      }
       if (groupSortMode[group.name] === 'name') {
         group.channels.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh', { numeric: true }))
         return

@@ -730,7 +730,7 @@ async function handleRequest(req, res) {
         const data = JSON.parse(await readBody(req))
         let result
         switch (data.action) {
-          case 'setRule': result = setGroupRuleAPI(data.group, data.keywords); break
+          case 'setRule': result = setGroupRuleAPI(data.group, data.keywords, data.sortByKeywords); break
           case 'removeRule': result = removeGroupRuleAPI(data.group); break
           case 'moveRule': result = moveGroupRuleAPI(data.group, data.direction); break
           default: result = { success: false, message: '未知操作' }

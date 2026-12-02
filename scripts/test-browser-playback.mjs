@@ -103,7 +103,8 @@ const admin = readFileSync(new URL('../web/admin.html', import.meta.url), 'utf8'
 const names = ['dynamicSportsSource', 'blockDynamicSportsDetailEdit', 'dynamicSportsDetail', 'channelDetailPlayback',
   'showChannelDetail', 'channelsMissingLogo', 'channelStatusDots', 'setAliasFromDetail', 'uploadCurrentChannelLogo',
   'removeCurrentChannelLogo', 'copyCurrentChannelToGroups', 'moveCurrentChannel', 'renameCurrentChannel', 'editChannelFromDetail',
-  'sameNameKey', 'channelConfigKey', 'collectChannelLines', 'lineHostLabel', 'initSameNameSection', 'renderSameNameSection', 'sameNameLineMarkup']
+  'sameNameKey', 'channelConfigKey', 'collectChannelLines', 'lineHostLabel', 'initSameNameSection', 'renderSameNameSection', 'sameNameLineMarkup',
+  'groupAutoSort']
 const functions = names.map(name => {
   const source = admin.match(new RegExp(`^ {8}(?:async )?function ${name}\\([^]*?^ {8}\\}`, 'm'))?.[0]
   assert.ok(source, `missing detail helper ${name}`)

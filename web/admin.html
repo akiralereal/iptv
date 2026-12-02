@@ -4571,6 +4571,12 @@
                               oninput="fitRuleListInput(this)" onkeydown="submitOnModEnter(event, addGroupRule)"></textarea>
                     <div class="system-config-hint" style="margin:6px 0 0;">「未分组」里名字含其中任一关键字的频道，自动归到这个分组。Ctrl+Enter（Mac 上 ⌘+Enter）保存。</div>
                 </div>
+                <div>
+                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; color:var(--ui-text); font-size:13px;">
+                        <input type="checkbox" id="groupRuleSortByKeywords">组内按关键字顺序排列
+                    </label>
+                    <div class="system-config-hint" style="margin:6px 0 0;">勾选后整个分组（含源自带分组、手动移进来的频道）按上面关键字的先后排，没匹配上的放后面，刷新也不乱；「我的频道」里这个分组就不能再手动拖了。</div>
+                </div>
             </div>
             <div class="modal-actions form-modal-actions">
                 <button type="button" class="btn btn-sm" onclick="closeFormModal('groupRuleModal')">取消</button>
@@ -5048,6 +5054,7 @@
                         <li>名字含关键字的<strong>未分组</strong>频道自动归到对应分组，如 分组 <code>央视</code> ← 关键字 <code>CCTV, 央视</code>。</li>
                         <li>多条规则从上到下，首条命中生效。</li>
                         <li>刷新也不丢；<strong>不影响源已分好的分组，手动移动优先</strong>。</li>
+                        <li>规则里勾「组内按关键字顺序排列」，整个分组就按关键字的先后排。</li>
                         <li>保存后下次刷新播放列表即生效。</li>
                     </ol></div>
                     </div>
@@ -8262,7 +8269,7 @@
                 const upDisabled = i === 0 ? 'disabled style="opacity:.4;cursor:not-allowed;"' : '';
                 const downDisabled = i === groupRulesData.length - 1 ? 'disabled style="opacity:.4;cursor:not-allowed;"' : '';
                 return `<div style="border:1px solid var(--ui-line);border-radius:6px;padding:10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                    <div style="min-width:0;"><span style="color:var(--ui-faint);font-size:12px;margin-right:6px;">${i + 1}.</span><strong>${escapeHtml(g)}</strong> <span style="color:var(--ui-subtle);font-size:12px;">←</span> <span style="font-size:13px;color:var(--ui-text-secondary);word-break:break-all;">${escapeHtml(kws.join('、'))}</span></div>
+                    <div style="min-width:0;"><span style="color:var(--ui-faint);font-size:12px;margin-right:6px;">${i + 1}.</span><strong>${escapeHtml(g)}</strong> <span style="color:var(--ui-subtle);font-size:12px;">←</span> <span style="font-size:13px;color:var(--ui-text-secondary);word-break:break-all;">${escapeHtml(kws.join('、'))}</span>${r.sortByKeywords ? ' <span style="font-size:12px;color:var(--ui-subtle);white-space:nowrap;">· 组内按关键字顺序排列</span>' : ''}</div>
                     <div style="display:flex;gap:6px;flex-shrink:0;">
                         <button class="btn btn-sm" title="上移（提高优先级）" onclick="moveGroupRule('${gEsc}', 'up')" ${upDisabled}>↑</button>
                         <button class="btn btn-sm" title="下移（降低优先级）" onclick="moveGroupRule('${gEsc}', 'down')" ${downDisabled}>↓</button>
@@ -8284,6 +8291,7 @@
             const g = document.getElementById('groupRuleName');
             g.value = ''; g.readOnly = false;
             document.getElementById('groupRuleKeywords').value = '';
+            document.getElementById('groupRuleSortByKeywords').checked = false;
             document.getElementById('groupRuleModalTitle').textContent = '添加分组规则';
             document.getElementById('groupRuleSaveBtn').textContent = '添加规则';
             openFormModal('groupRuleModal', 'groupRuleName');
@@ -8294,7 +8302,8 @@
             const group = document.getElementById('groupRuleName').value;
             const keywords = document.getElementById('groupRuleKeywords').value;
             const editing = document.getElementById('groupRuleName').readOnly;
-            const r = await groupRulesPost({ action: 'setRule', group, keywords });
+            const sortByKeywords = document.getElementById('groupRuleSortByKeywords').checked;
+            const r = await groupRulesPost({ action: 'setRule', group, keywords, sortByKeywords });
             if (r.success) {
                 groupRulesData = r.data; renderGroupRules();
                 closeFormModal('groupRuleModal');
@@ -8309,6 +8318,7 @@
             const g = document.getElementById('groupRuleName');
             g.value = rule.group; g.readOnly = true;
             document.getElementById('groupRuleKeywords').value = (rule.keywords || []).join(', ');
+            document.getElementById('groupRuleSortByKeywords').checked = rule.sortByKeywords === true;
             document.getElementById('groupRuleModalTitle').textContent = `编辑「${rule.group}」`;
             document.getElementById('groupRuleSaveBtn').textContent = '保存修改';
             openFormModal('groupRuleModal', 'groupRuleKeywords');
@@ -12735,7 +12745,7 @@ if(success){
             const isCustomGroup = isCustomGroupName(group.name);
             // 按钮不置灰：点了用提示说明原因（触屏上看不到悬停说明）
             const hideSkip = isUngrouped || isCustomGroup ? null : groupHidePlanItem(group).skip;
-            const isNameSorted = !!(myPlaylistConfig.groupSortMode && myPlaylistConfig.groupSortMode[group.name] === 'name');
+            const autoSort = groupAutoSort(group.name);
             const atTop = isUngrouped || groupIndex <= groupOrderFloor();
             const atBottom = isUngrouped || groupIndex === myPlaylistData.length - 1;
             // 左栏多选中：这排按钮不响应原操作，点了说明原因（不用 disabled，触屏上看不到悬停说明）
@@ -12756,7 +12766,7 @@ if(success){
                     </div>
                     <span class="group-action-label">组内频道</span>
                     <div class="group-action-btns">
-                        <button class="btn btn-sm" onclick="toggleGroupSort()" title="点击切换：手动拖拽 ⇄ 按名称自动排序（中文按拼音、含数字按数值）">排序：${isNameSorted ? '名称' : '手动'}</button>
+                        <button class="btn btn-sm" onclick="toggleGroupSort()" title="${autoSort === 'keyword' ? '按「设置 → 自动分组」里这个分组的关键字先后排，要改顺序去那里编辑规则' : '点击切换：手动拖拽 ⇄ 按名称自动排序（中文按拼音、含数字按数值）'}">排序：${autoSort === 'keyword' ? '关键字' : autoSort === 'name' ? '名称' : '手动'}</button>
                         <button class="btn btn-primary btn-sm" onclick="toggleBatchMode()">批量管理</button>
                     </div>
                 </div>
@@ -12914,7 +12924,11 @@ if(success){
                 groupIndex = selectedGroupIndex;
                 header.style.display = 'flex';
                 title.textContent = `${group.name} (${group.channels.length}个频道)`;
-                const isNameSorted = !!(myPlaylistConfig.groupSortMode && myPlaylistConfig.groupSortMode[group.name] === 'name');
+                const autoSort = groupAutoSort(group.name);
+                const isAutoSorted = !!autoSort;   // 按关键字 / 按名称自动排的组不能手动调先后
+                const edgeLockHint = autoSort === 'keyword'
+                    ? '该分组按「设置 → 自动分组」里的关键字排序，不能手动调整'
+                    : '该分组为「名称自动排序」，切换为手动排序后才能整块移动';
                 const isProtectedAnnouncement = isSystemAnnouncementGroup(group);
 
                 // 根据批量模式显示不同的操作按钮
@@ -12946,8 +12960,8 @@ if(success){
                                 </span>
                                 <span class="group-action-set">
                                     <span class="group-action-sub">组内排序</span>
-                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('top')" ${selectedCount === 0 || isNameSorted ? 'disabled' : ''} title="${isNameSorted ? '该分组为「名称自动排序」，切换为手动排序后才能整块移动' : '把选中的频道整块移到本分组最前'}">⤒ 移到最前 (${selectedCount})</button>
-                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('bottom')" ${selectedCount === 0 || isNameSorted ? 'disabled' : ''} title="${isNameSorted ? '该分组为「名称自动排序」，切换为手动排序后才能整块移动' : '把选中的频道整块移到本分组最后'}">⤓ 移到最后 (${selectedCount})</button>
+                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('top')" ${selectedCount === 0 || isAutoSorted ? 'disabled' : ''} title="${isAutoSorted ? edgeLockHint : '把选中的频道整块移到本分组最前'}">⤒ 移到最前 (${selectedCount})</button>
+                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('bottom')" ${selectedCount === 0 || isAutoSorted ? 'disabled' : ''} title="${isAutoSorted ? edgeLockHint : '把选中的频道整块移到本分组最后'}">⤓ 移到最后 (${selectedCount})</button>
                                 </span>
                             </div>
                         </div>
@@ -12973,12 +12987,12 @@ if(success){
                                 const isProtected = isSystemAnnouncementChannel(channel);
                                 return `
                                 <div class="my-playlist-channel ${isBatchMode ? 'batch-mode' : ''} ${isProtected ? 'system-announcement' : ''} ${channel.id === lastEditedChannelId ? 'recently-edited' : ''}" data-channel-id="${channel.id}"
-                                     ${!isProtected && !isBatchMode && !isNameSorted ? `draggable="true" ondragstart="onChannelDragStart(event, '${channel.id}')" ondragend="onChannelDragEnd(event)" ondragover="onChannelDragOver(event)" ondrop="onChannelDrop(event, '${channel.id}')"` : ''}>
+                                     ${!isProtected && !isBatchMode && !isAutoSorted ? `draggable="true" ondragstart="onChannelDragStart(event, '${channel.id}')" ondragend="onChannelDragEnd(event)" ondragover="onChannelDragOver(event)" ondrop="onChannelDrop(event, '${channel.id}')"` : ''}>
                                     ${isProtected ? `<span class="channel-drag-handle" aria-hidden="true" title="系统公告固定置顶">🔒</span>` : isBatchMode ? `
                                         <input type="checkbox" class="my-playlist-channel-checkbox"
                                                onchange="toggleChannelSelection('${channel.id}')"
                                                ${selectedChannels.has(channel.id) ? 'checked' : ''}>
-                                    ` : (isNameSorted ? `<span class="channel-drag-handle" aria-hidden="true"></span>` : `<span class="channel-drag-handle" aria-hidden="true" title="拖拽排序">⠿</span>`)}
+                                    ` : (isAutoSorted ? `<span class="channel-drag-handle" aria-hidden="true"></span>` : `<span class="channel-drag-handle" aria-hidden="true" title="拖拽排序">⠿</span>`)}
                                     ${channelStatusDots(channel)}
                                     <div class="my-playlist-channel-name" title="点击查看详情：${channel.name}" onclick="showChannelDetail('${channel.id}', false)" style="cursor: pointer;">
                                         <span class="channel-detail-hint" aria-hidden="true">ⓘ</span>${channel.name}${channelSourceBadge(channel)}${isBatchMode ? '' : sameNameBadge(channel)}
@@ -14003,6 +14017,14 @@ if(success){
             }
         }
 
+        // 分组的组内自动排序方式：'keyword'（「设置 → 自动分组」的规则勾了按关键字顺序排列，全局生效，
+        // 服务端在分组上标 keywordSorted）优先于 'name'（本档切成按名称）；'' 为手动拖拽。前两种都不能手动调先后。
+        function groupAutoSort(groupName) {
+            const group = (myPlaylistData || []).find(g => g.name === groupName);
+            if (group && group.keywordSorted) return 'keyword';
+            return (myPlaylistConfig.groupSortMode || {})[groupName] === 'name' ? 'name' : '';
+        }
+
         // 切换当前分组的「组内排序方式」：按名称自动 ↔ 手动拖拽
         async function toggleGroupSort() {
             if (isViewingDeleted || myPlaylistData.length === 0 || selectedGroupIndex >= myPlaylistData.length) return;
@@ -14012,6 +14034,10 @@ if(success){
                 return;
             }
             if (!myPlaylistConfig.groupSortMode) myPlaylistConfig.groupSortMode = {};
+            if (groupAutoSort(group.name) === 'keyword') {
+                showStatus('这个分组按「设置 → 自动分组」里的关键字排序，要改顺序请去那里编辑规则', 'error');
+                return;
+            }
             if (myPlaylistConfig.groupSortMode[group.name] === 'name') {
                 delete myPlaylistConfig.groupSortMode[group.name];   // 改回手动
             } else {
@@ -14249,9 +14275,10 @@ if(success){
             if (isViewingDeleted || myPlaylistData.length === 0 || selectedGroupIndex >= myPlaylistData.length) return;
             const group = myPlaylistData[selectedGroupIndex];
             if (!group || !Array.isArray(group.channels)) return;
-            // 名称自动排序的分组会忽略 channelOrder，整块移动不生效——直接拦住（UI 上按钮也已置灰）
-            if (myPlaylistConfig.groupSortMode && myPlaylistConfig.groupSortMode[group.name] === 'name') {
-                showStatus('该分组为「名称自动排序」，请先切换为手动排序', 'error');
+            // 按关键字 / 按名称自动排序的分组会忽略 channelOrder，整块移动不生效——直接拦住（UI 上按钮也已置灰）
+            const autoSort = groupAutoSort(group.name);
+            if (autoSort) {
+                showStatus(autoSort === 'keyword' ? '该分组按「设置 → 自动分组」里的关键字排序，不能手动调整' : '该分组为「名称自动排序」，请先切换为手动排序', 'error');
                 return;
             }
 
@@ -14600,11 +14627,12 @@ if(success){
                 <h4>同名线路 · ${lines.length} 条</h4>
                 <p class="channel-detail-help">所有分组里叫「${escapeHtml(target.name)}」的频道${hiddenCount ? `，其中 ${hiddenCount} 条已隐藏` : ''}。同一分组里的先后就是播放列表里的先后，支持同名聚合的播放器会把排在前面的当默认源。改动只对当前配置档「${escapeHtml(currentProfileName())}」生效。</p>
                 ${groups.map(([groupName, indexes]) => {
-                    const nameSorted = !!(myPlaylistConfig.groupSortMode && myPlaylistConfig.groupSortMode[groupName] === 'name');
+                    const autoSort = groupAutoSort(groupName);
+                    const nameSorted = !!autoSort;   // 按关键字 / 按名称自动排的组都不能手动调先后
                     const visible = indexes.filter(i => !lines[i].hidden);
                     return `
                         <div class="same-name-group">
-                            <div class="same-name-group-title">${escapeHtml(groupName)}${nameSorted && visible.length > 1 ? '<span>这个分组按名称自动排序，不能手动调先后</span>' : ''}</div>
+                            <div class="same-name-group-title">${escapeHtml(groupName)}${nameSorted && visible.length > 1 ? `<span>${autoSort === 'keyword' ? '这个分组按自动分组规则的关键字排序，不能手动调先后' : '这个分组按名称自动排序，不能手动调先后'}</span>` : ''}</div>
                             ${indexes.map(i => sameNameLineMarkup(lines[i], i, visible, nameSorted)).join('')}
                         </div>
                     `;
@@ -14710,7 +14738,7 @@ if(success){
             const line = sameNameLines[i];
             if (!line || line.hidden || !sameNameTarget) return;
             const group = (myPlaylistData || []).find(g => g.name === line.groupName);
-            if (!group || (myPlaylistConfig.groupSortMode || {})[group.name] === 'name') return;
+            if (!group || groupAutoSort(group.name)) return;
             const keyOf = channel => channelConfigKey(channel, group.name);
             const nameKey = sameNameTarget.nameKey;
             const isSameName = channel => !isSystemAnnouncementChannel(channel) && sameNameKey(channel.name) === nameKey;

@@ -1,5 +1,6 @@
 /** 上海景观：看看新闻陆家嘴、外滩等慢直播，从「上海」模块拆出单独开关（2026-11-08）。 */
 import { buildScenicChannels, clearCache, fetchScenicList, resolveChannel } from './api.js'
+import { clearMediaState, fetchProxyMedia } from './media.js'
 
 export default {
   id: 'kankanews-scenic',
@@ -33,5 +34,6 @@ export default {
 
   claimsRef: ref => /^kankanews-scenic-(?:12835|13755|13973|13974|15989)$/.test(String(ref || '')),
   resolve: resolveChannel,
-  clearResolveCache: clearCache,
+  fetchProxyMedia,
+  clearResolveCache: () => { clearCache(); clearMediaState() },
 }

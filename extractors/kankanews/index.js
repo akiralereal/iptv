@@ -6,6 +6,7 @@ import {
   resolveChannel,
 } from './api.js'
 import epg from './epg.js'
+import { clearMediaState, fetchProxyMedia } from './media.js'
 
 export default {
   id: 'kankanews',
@@ -40,5 +41,7 @@ export default {
 
   claimsRef: ref => /^kankanews-(?:1|2|4|5|9|10|11|12)$/.test(String(ref || '')),
   resolve: resolveChannel,
-  clearResolveCache: clearCache,
+  // 清单合并回源、按 token 排队、CDN 拒 token 时作废重取（见 media.js）
+  fetchProxyMedia,
+  clearResolveCache: () => { clearCache(); clearMediaState() },
 }

@@ -3,16 +3,18 @@
 import assert from 'node:assert/strict'
 import { constants, generateKeyPairSync, privateEncrypt } from 'node:crypto'
 import {
-  CHANNEL_DETAIL_URL, PROGRAM_LIST_URL, PROGRAM_DETAIL_URL,
-  clearCache, resolveChannel,
+  CHANNEL_DETAIL_URL, PROGRAM_LIST_URL, PROGRAM_DETAIL_URL, REISSUE_MIN_MS,
+  clearCache, dropRejectedToken, resolveChannel, streamToken,
 } from '../extractors/kankanews/api.js'
+import { TOKEN_GAP_MS, clearMediaState, fetchProxyMedia } from '../extractors/kankanews/media.js'
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 1024 })
 // UTC 尚未换日，上海已是次日，避免部署服务器时区影响节目选择。
 const now = Date.parse('2026-09-03T16:00:00Z')
 const start = now / 1000
 const stream = suffix => {
-  const token = Buffer.from(JSON.stringify({ exp: start + 3600 })).toString('base64url')
+  // 每路地址的 token 不同，才能区分「被拒的是不是当前这张」
+  const token = Buffer.from(JSON.stringify({ exp: start + 3600, s: suffix })).toString('base64url')
   return `https://volc-stream.kksmg.com/live/${suffix}/index.m3u8?token=x.${token}.x`
 }
 function encrypt(plain) {
@@ -139,5 +141,72 @@ for (const [mutate, message] of [
   assert.equal(scenic.url, stream('lujiazui'))
   assert.equal(scenic.proxyHls, true, '景观频道同样必须声明全代理')
 }
+// ---- 全代理回源：CDN 对同一 token 约 1 秒超过 10 次就整张作废（2026-12-03 实测） ----
+const MANIFEST = '#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXTINF:8,\nseg-1\n'
+function upstream(status = 200) {
+  const calls = []
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, at: Date.now(), method: options.method })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    return new Response(status === 200 ? MANIFEST : '', { status, headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } })
+  }
+  return { calls, fetchImpl }
+}
+{
+  clearMediaState()
+  const up = upstream()
+  const url = stream('share')
+  const responses = await Promise.all(Array.from({ length: 12 }, () => fetchProxyMedia('kankanews-1', {}, url, { fetchImpl: up.fetchImpl })))
+  assert.equal(up.calls.length, 1, '同一清单同时 12 个请求只回源一次')
+  for (const response of responses) {
+    assert.equal(response.status, 200)
+    assert.equal(response.url, url, '合成响应要带上游地址，供相对分片路径解析')
+    assert.equal(await response.text(), MANIFEST)
+  }
+  await fetchProxyMedia('kankanews-1', {}, url, { fetchImpl: up.fetchImpl })
+  assert.equal(up.calls.length, 1, '取到后 1 秒内的请求共用同一份')
+}
+{
+  clearMediaState()
+  const up = upstream(403)
+  const url = stream('denied-share')
+  await Promise.all([1, 2, 3].map(() => fetchProxyMedia('kankanews-1', {}, url, { fetchImpl: up.fetchImpl })))
+  assert.equal(up.calls.length, 1, '在途的失败结果同时在等的请求共用')
+  await fetchProxyMedia('kankanews-1', {}, url, { fetchImpl: up.fetchImpl })
+  assert.equal(up.calls.length, 2, '失败结果不留给后来的请求')
+}
+{
+  clearMediaState()
+  const up = upstream()
+  const segment = `https://edge.100ycdn.com/ws-channels.kksmg.com/live/ylpd/1796289?token=${streamToken(stream('ws'))}&wsSession=x`
+  await Promise.all([1, 2, 3, 4].map(() => fetchProxyMedia('kankanews-4', {}, segment, { fetchImpl: up.fetchImpl })))
+  const gaps = up.calls.slice(1).map((call, index) => call.at - up.calls[index].at)
+  assert.ok(gaps.every(gap => gap >= TOKEN_GAP_MS - 5), `同一 token 的分片按间隔排队：${gaps.join(',')}ms`)
+  const volc = 'https://volc-stream.kksmg.com/live/xwzh/xwzh-ss-1-2?volcDst=x'
+  const before = up.calls.length
+  const started = Date.now()
+  await Promise.all([1, 2, 3, 4].map(() => fetchProxyMedia('kankanews-2', {}, volc, { fetchImpl: up.fetchImpl })))
+  assert.equal(up.calls.length, before + 4)
+  assert.ok(Date.now() - started < TOKEN_GAP_MS * 2, '不带 token 的分片不排队')
+}
+{
+  // 官网 CDN 拒了当前 token：立刻作废，下一次播放请求重新验签，不再等 150 秒缓存到期
+  clearMediaState()
+  const f = fixture()
+  const first = await f.resolve()
+  f.detail.channel_info.live_address = encrypt(stream('reissued'))
+  const up = upstream(403)
+  const rejected = await fetchProxyMedia('kankanews-1', {}, first.url, { fetchImpl: up.fetchImpl })
+  assert.equal(rejected.status, 403)
+  const calls = f.calls.length
+  assert.equal((await f.resolve(now + 1000)).url, stream('reissued'), '被拒后下一次请求换新地址')
+  assert.equal(f.calls.length, calls + 3)
+  assert.equal(dropRejectedToken('kankanews-1', streamToken(first.url)), false, '旧 token 已换掉，再报 403 不重复作废')
+  const fresh = streamToken(stream('reissued'))
+  assert.equal(dropRejectedToken('kankanews-1', fresh, Date.now() + 1000), false, '同一台 10 秒内只重取一次')
+  assert.equal(dropRejectedToken('kankanews-1', fresh, Date.now() + REISSUE_MIN_MS + 1), true)
+  assert.equal(dropRejectedToken('kankanews-9', fresh), false, '别的台不受影响')
+}
 clearCache()
-console.log('✓ 看看新闻当前节目取流、版权状态、上海日期、全代理声明与缓存交接测试通过')
+clearMediaState()
+console.log('✓ 看看新闻当前节目取流、版权状态、上海日期、全代理声明、缓存交接与回源限频测试通过')

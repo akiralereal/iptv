@@ -6,8 +6,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 
 // 2026-10-24 官网已使用 2.45.2；旧 2.42.15 仍能取到地址，但电视 CDN 拒绝其 token（403）。
-// 与官网保持同一版本，继续使用已验证的 v1 接口。
-const APP_VERSION = '2.45.2'
+// 2026-12-03 官网已是 2.48.0（2.45.2 仍被接受）。与官网保持同一版本，继续使用已验证的 v1 接口。
+const APP_VERSION = '2.48.0'
 const API_VERSION = 'v1'
 const SIGN_SALT = '28c8edde3d61a0411511d3b1866f0636'
 const NONCE_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz'

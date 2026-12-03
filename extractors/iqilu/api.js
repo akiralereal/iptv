@@ -25,6 +25,14 @@ const streamCache = new Map()
 const streamPending = new Map()
 let keyRetryAt = 0
 
+// feiying.litenews.cn 前面是腾讯 EdgeOne，567 是它的「已被站点的安全策略拦截」页。
+// 12-03 实测：大陆出口取密钥正常，香港、日本、美国、德国出口一律 567，换地址接口也一样。
+function httpFailure(status) {
+  return status === 567
+    ? '被官网防火墙拦截（HTTP 567），通常是服务器不在中国大陆网络（在境外、香港，或出网走了境外代理）'
+    : `HTTP ${status}`
+}
+
 function pageUrl(slug) {
   return `https://v.iqilu.com/live/${slug}/`
 }
@@ -93,7 +101,7 @@ export async function fetchAuthKeys({ timeoutMs = 10000, fetchImpl = fetch } = {
       },
       signal: controller.signal,
     })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    if (!response.ok) throw new Error(httpFailure(response.status))
     const payload = JSON.parse(await response.text())
     const keys = { signSecret: String(payload?.data?.b || ''), aesKey: String(payload?.data?.a || '') }
     if (Number(payload?.code) !== 1 || !validKeys(keys)) throw new Error('返回中没有有效密钥')
@@ -114,7 +122,7 @@ async function requestPage(definition, { timeoutMs = 10000, fetchImpl = fetch } 
       headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' },
       signal: controller.signal,
     })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    if (!response.ok) throw new Error(httpFailure(response.status))
     return parseChannelPage(await response.text(), definition)
   } catch (error) {
     const reason = error?.name === 'AbortError' ? `超时 ${timeoutMs}ms` : (error?.message || String(error))
@@ -240,7 +248,7 @@ export async function fetchLiveStream(row, { timeoutMs = 10000, fetchImpl = fetc
       body: request.body,
       signal: controller.signal,
     })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    if (!response.ok) throw new Error(httpFailure(response.status))
     const payload = decryptExchangeResponse(await response.text(), row.auth.aesKey)
     if (Number(payload?.code) !== 1 || !validStreamUrl(payload?.data)) {
       throw new Error(payload?.msg || payload?.message || '返回中没有可用 HLS')

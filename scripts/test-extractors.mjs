@@ -3690,9 +3690,38 @@ await checkAsync('山东：pulse 取不到密钥时整轮报错，原因写明�
   const fetchImpl = async requestUrl => {
     const url = new URL(String(requestUrl))
     if (url.hostname === 'v.iqilu.com') return iqiluPageReply(url)
-    return { ok: false, status: 567, text: async () => '<html>' }
+    return { ok: false, status: 503, text: async () => '' }
   }
-  await assert.rejects(getModule('iqilu').fetch({}, { fetchImpl }), /播放密钥获取失败：HTTP 567/)
+  await assert.rejects(getModule('iqilu').fetch({}, { fetchImpl }), /播放密钥获取失败：HTTP 503$/)
+})
+
+await checkAsync('山东：EdgeOne 567 说成「被官网防火墙拦截、通常是服务器不在大陆网络」', async () => {
+  const blocked = /被官网防火墙拦截（HTTP 567），通常是服务器不在中国大陆网络/
+  const edgeOneBlock = { ok: false, status: 567, text: async () => '<!doctype html><html lang=zh-CN>' }
+
+  // 取密钥被拦（境外出口的现状）：刷新和播放都写明原因
+  clearIqiluCache()
+  const pulseBlocked = async requestUrl => {
+    const url = new URL(String(requestUrl))
+    if (url.hostname === 'v.iqilu.com') return iqiluPageReply(url)
+    return edgeOneBlock
+  }
+  await assert.rejects(getModule('iqilu').fetch({}, { fetchImpl: pulseBlocked }), new RegExp(`播放密钥获取失败：${blocked.source}`))
+  const played = await resolveIqiluChannel('iqilu-nkpd', { fetchImpl: pulseBlocked, now: 1720000000000 })
+  assert.equal(played.url, '')
+  assert.match(played.desc, new RegExp(`^山东齐鲁网链接请求失败：山东齐鲁网播放密钥获取失败：${blocked.source}`))
+
+  // 只有换地址被拦
+  clearIqiluCache()
+  const exchangeBlocked = async requestUrl => {
+    const url = new URL(String(requestUrl))
+    if (url.hostname === 'v.iqilu.com') return iqiluPageReply(url)
+    if (url.pathname === '/api/v1/auth/pulse') return iqiluPulse()
+    return edgeOneBlock
+  }
+  const exchanged = await resolveIqiluChannel('iqilu-nkpd', { fetchImpl: exchangeBlocked, now: 1720000000000 })
+  assert.equal(exchanged.url, '')
+  assert.match(exchanged.desc, new RegExp(`播放鉴权失败：${blocked.source}`))
 })
 
 await checkAsync('山东：换地址失败时重取密钥，变了才重试；60 秒内不重复查', async () => {

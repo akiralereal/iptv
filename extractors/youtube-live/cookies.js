@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { dataPath } from '../../utils/paths.js'
@@ -7,6 +7,7 @@ import { printYellow } from '../../utils/colorOut.js'
 
 const directory = dataPath('youtube-account')
 const file = join(directory, 'cookies.txt')
+const marker = join(directory, 'rejected')
 const limit = 64 * 1024
 const host = 'www.youtube.com'
 let current
@@ -14,8 +15,9 @@ export let cookieVersion = 0
 
 export const COOKIE_REJECTED_NOTICE = 'YouTube 账号 Cookie 已失效：这份 cookies.txt 的登录状态已过期，或已被 YouTube 作废（常见于在浏览器里退出了登录）。'
   + '公开直播照常按匿名播放，要账号权限的直播看不了；请重新导出，到「源管理 → YouTube 直播」点「替换 cookies.txt」'
-// YouTube 明确不认当前这份 Cookie 的登录状态。只在内存里；换了 Cookie（cookieVersion 变）即作废，
-// 重启后由下一次带账号的请求重新确认。
+// YouTube 明确不认当前这份 Cookie 的登录状态。换了 Cookie（cookieVersion 变）即作废。
+// 结论同时落盘（marker 文件）：只留在内存里的话，重启后提醒先消失，开了推送的还会收到一条「已恢复」，
+// 等下一次用到账号又报一次失效。
 let rejected = false
 
 // Keep only validated YouTube rows. Never include user-supplied values in errors.
@@ -54,6 +56,8 @@ function cookies() {
       if (err.code !== 'ENOENT') throw err
       current = []
     }
+    // 上次运行记下的失效结论，对得上这份 Cookie 才算数：cookies.txt 被手工换过就不认
+    try { rejected = current.length > 0 && readFileSync(marker, 'utf8').trim() === fingerprint(current) } catch { rejected = false }
   }
   return current
 }
@@ -82,7 +86,15 @@ export const hasLogin = () => signedIn(cookies())
 export function noteLogin(version, valid) {
   if (version !== cookieVersion || rejected === !valid) return
   rejected = !valid
-  if (rejected) printYellow(COOKIE_REJECTED_NOTICE)
+  if (!rejected) return forget()
+  // 只存这份 Cookie 的摘要，不存 Cookie 本身；数据目录写不了时结论照样留在内存里
+  try { writeFileSync(marker, fingerprint(cookies()), { mode:0o600 }) } catch {}
+  printYellow(COOKIE_REJECTED_NOTICE)
+}
+
+function forget() {
+  rejected = false
+  try { rmSync(marker, { force:true }) } catch {}
 }
 
 /** 后台状态接口用：当前这份 Cookie 是否已经用不了账号（见 registry.js 的 credentialRejected）。没导入返回空串。 */
@@ -95,6 +107,7 @@ export function credentialRejected() {
 }
 
 const serialize = rows => '# Netscape HTTP Cookie File\n' + rows.map(row => row.line).join('\n') + '\n'
+const fingerprint = rows => createHash('sha256').update(serialize(rows)).digest('hex').slice(0, 16)
 
 export function saveCookies(text) {
   const rows = parse(text)
@@ -108,14 +121,14 @@ export function saveCookies(text) {
   } finally { rmSync(temp, { force:true }) }
   current = rows
   cookieVersion++
-  rejected = false
+  forget()
 }
 
 export function removeCookies() {
   rmSync(file, { force:true })
   current = []
   cookieVersion++
-  rejected = false
+  forget()
 }
 
 // Only used for the fixed HTTPS watch page. Redirects are disabled by the caller.

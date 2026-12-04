@@ -95,6 +95,9 @@ console.log(JSON.stringify(args.includes('--flat-playlist') ? { channel_id:video
   const NOTICE = cookies.COOKIE_REJECTED_NOTICE
   const flag = name => join(dir, name)
   const health = () => getExtractorManager().getState().modules.find(m => m.id === 'youtube-live').health
+  const marker = join(dir, 'youtube-account', 'rejected')
+  // 重启 = 重新加载模块，只剩数据目录里的东西
+  const restart = async name => (await import('../extractors/youtube-live/cookies.js?' + name)).credentialRejected()
   assert.equal(youtube.credentialCheck.playback, true)
   assert.equal(youtube.credentialRejected({}), '', '没导入账号时没有可失效的东西')
 
@@ -115,6 +118,10 @@ console.log(JSON.stringify(args.includes('--flat-playlist') ? { channel_id:video
   assert.equal(youtube.credentialRejected({}), NOTICE)
   assert.equal(health().credentialRejected, NOTICE, '后台模块状态（提醒中心读的就是它）')
   assert.deepEqual(await update('status'), { success:true, configured:true, rejected:NOTICE })
+  // 结论落盘：重启后不用等下一次用到账号，提醒还在（不然提醒先消失、推一条「已恢复」，之后又报一次）。存的只是摘要
+  assert.equal(statSync(marker).mode & 0o777, 0o600)
+  assert.doesNotMatch(readFileSync(marker, 'utf8'), /account-A|login|sapisid/)
+  assert.equal(await restart('rejected'), NOTICE)
   // 失效之后连解析都失败了（比如同时被限流），结论照留
   writeFileSync(flag('timeout'), '')
   await assert.rejects(inspect(item.channelId))
@@ -126,6 +133,8 @@ console.log(JSON.stringify(args.includes('--flat-playlist') ? { channel_id:video
   await inspect(item.channelId)
   assert.equal(cookies.credentialRejected(), '')
   assert.equal(health().credentialRejected, '')
+  assert.equal(existsSync(marker), false)
+  assert.equal(await restart('passed'), '')
 
   // 换了 Cookie，旧结论立刻作废；旧 Cookie 迟到的结论也不能记到新 Cookie 头上
   writeFileSync(flag('revoked'), '')
@@ -133,12 +142,23 @@ console.log(JSON.stringify(args.includes('--flat-playlist') ? { channel_id:video
   assert.equal(cookies.credentialRejected(), NOTICE)
   const stale = cookies.cookieVersion
   rmSync(flag('revoked'))
+  assert.equal(existsSync(marker), true)
   assert.deepEqual(await update('import', jar('account-B')), { success:true, configured:true, rejected:'' })
+  assert.equal(existsSync(marker), false, '换了 Cookie，落盘的结论一起清掉')
   cookies.noteLogin(stale, false)
   assert.equal(cookies.credentialRejected(), '')
+  assert.equal(existsSync(marker), false)
   cookies.noteLogin(cookies.cookieVersion, false)
   assert.equal(cookies.credentialRejected(), NOTICE)
+  assert.equal(await restart('rejected-b'), NOTICE)
+  // cookies.txt 被手工换成了别的（没经后台）：落盘的结论对不上这份 Cookie，不认
+  const jarB = readFileSync(saved, 'utf8')
+  writeFileSync(saved, jar('account-A'))
+  assert.equal(await restart('manual'), '')
+  writeFileSync(saved, jarB)
   assert.deepEqual(await update('clear'), { success:true, configured:false, rejected:'' })
+  assert.equal(existsSync(marker), false)
+  assert.equal(await restart('cleared'), '')
 
   // v5.7.0 存下的文件可能本来就没有登录 Cookie，或登录 Cookie 自己到期了：不用问 YouTube 也报
   for (const [name, text] of [['legacy', jar('account-A', '')], ['expired', jar('account-A', login.replace('\t0\tLOGIN_INFO', '\t1\tLOGIN_INFO'))]]) {
@@ -150,5 +170,5 @@ console.log(JSON.stringify(args.includes('--flat-playlist') ? { channel_id:video
     assert.equal(restarted.credentialRejected(), NOTICE, name)
   }
   rmSync(saved)
-  console.log('✅ YouTube Cookie 失效：进提醒中心、解析失败不冤枉、公开内容照常解析、换 Cookie 或重新通过后提醒消失')
+  console.log('✅ YouTube Cookie 失效：进提醒中心、解析失败不冤枉、公开内容照常解析、换 Cookie 或重新通过后提醒消失、重启后结论还在')
 } finally { rmSync(dir, { recursive:true, force:true }) }

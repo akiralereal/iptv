@@ -476,6 +476,7 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
     
     // 2. 应用配置
     const resultGroups = {}
+    const movedIn = new Set()   // 从别的分组移进来的频道（步骤 6 给没手动排过序的分组用）
     const channelGroupMap = config.channelGroupMap || {}
     const hiddenRules = normalizeHiddenRules(config.hiddenRules)   // 规整一次，循环内复用；无规则时零成本
     const keepFilter = createKeepFilter(config.keepRules, config.keepRuleSources)   // 不生效时为 null
@@ -581,6 +582,9 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
         resultGroups[targetGroup] = []
       }
       resultGroups[targetGroup].push(channel)
+      if (movedTo && movedTo !== channel.originalGroup && movedTo !== config.groupRenameMap?.[channel.originalGroup]) {
+        movedIn.add(channel)
+      }
     })
 
     // 3. 补齐自定义空分组（整组隐藏的不补）
@@ -665,7 +669,8 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
     //       分组标上 keywordSorted，后台据此锁住手动排序）；
     //    ② groupSortMode='name' 的组按名称自动排序（中文按拼音、含数字按数值，依赖 Node full-ICU）；
     //    ③ 否则按手动拖拽顺序 channelOrder（显示分组名 → ["原始分组::频道ID"]），
-    //       频道 ID 变了的按 channelOrderNames 记下的名字找回原位（见 sortChannelsByOrder）。
+    //       频道 ID 变了的按 channelOrderNames 记下的名字找回原位（见 sortChannelsByOrder）；
+    //    ④ 没手动排过序的组保持源的先后，只把移进来的同名频道挪到同名线路后面（见 placeMovedAfterSameName）。
     const keywordSortGroups = getKeywordSortGroups()
     const channelOrder = config.channelOrder || {}
     const channelOrderNames = config.channelOrderNames || {}
@@ -687,6 +692,8 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
       const order = channelOrder[group.name]
       if (Array.isArray(order) && order.length > 0) {
         group.channels = sortChannelsByOrder(group.channels, order, channelOrderNames[group.name])
+      } else if (movedIn.size > 0) {
+        group.channels = placeMovedAfterSameName(group.channels, channel => movedIn.has(channel))
       }
     })
 
@@ -756,6 +763,43 @@ export function sortChannelsByOrder(channels, order, names) {
     else result.splice(at + 1, 0, channel)
   }
   return [...result, ...tail]
+}
+
+/**
+ * 没手动排过序的分组：从别的分组移进来的频道，组里有同名线路时紧跟在最后一条同名线路后面，
+ * 返回新数组（没有要挪的原样返回）。
+ *
+ * 这种分组按源的先后排，移进来的频道落在哪取决于它原来的分组排在前还是排在后——把上海模块的
+ * 「东方卫视」移进卫视组，咪咕那条在组首、它在组尾。手动排过序的分组由 sortChannelsByOrder
+ * 把新线路排到同名线路后面，这里补上没排过序的情况，同一台的几条线路都挨在一起。
+ *
+ * 只挪移进来的：组里原有频道的先后、订阅源自带的几条同名线路都不动；没有同名的留在原位。
+ * 同名的几条全是移进来的（组里原本没有这个名字）时，第一条留在原位，后面几条跟着它。
+ */
+export function placeMovedAfterSameName(channels, isMoved) {
+  if (!channels.some(isMoved)) return channels
+  const nativeNames = new Set()
+  for (const channel of channels) {
+    if (!isMoved(channel)) nativeNames.add(sameNameKey(channel.name))
+  }
+  const anchored = new Set()   // 组里原本没有、由第一条移进来的频道占住位置的名字
+  const result = []
+  const relocate = []
+  for (const channel of channels) {
+    const name = sameNameKey(channel.name)
+    if (!isMoved(channel) || !name) { result.push(channel); continue }
+    if (nativeNames.has(name) || anchored.has(name)) relocate.push(channel)
+    else { anchored.add(name); result.push(channel) }
+  }
+  if (relocate.length === 0) return channels
+  for (const channel of relocate) {
+    const name = sameNameKey(channel.name)
+    let at = result.length - 1
+    while (at >= 0 && sameNameKey(result[at].name) !== name) at--
+    if (at === -1) result.push(channel)
+    else result.splice(at + 1, 0, channel)
+  }
+  return result
 }
 
 /**

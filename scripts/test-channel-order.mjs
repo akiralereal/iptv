@@ -9,7 +9,7 @@
  * 运行： node scripts/test-channel-order.mjs   （或 npm test）
  */
 import assert from 'node:assert/strict'
-import { applyConfig, sortChannelsByOrder } from '../utils/playlistConfig.js'
+import { applyConfig, placeMovedAfterSameName, sortChannelsByOrder } from '../utils/playlistConfig.js'
 
 for (const k of ['log', 'info', 'warn']) {
   const orig = console[k]
@@ -131,6 +131,92 @@ check('经过 applyConfig：按名称自动排序的分组不受影响', () => {
   }
   const out = applyConfig(groups, config).find(g => g.name === 'A')
   assert.deepEqual(out.channels.map(c => c.name), ['A台', 'A台', 'B台'])
+})
+
+// ---- 没手动排过序的分组：移进来的同名频道紧跟同名线路 ----
+// 背景：这种分组按源的先后排。把上海模块的「东方卫视」移进卫视组，咪咕那条在组首、它在组尾；
+// 手动排过序的分组早就会把新线路排到同名线路后面，两边不一致（群反馈）。
+
+const moved = new Set()
+const mv = (id, name) => { const c = ch(id, name, '别组'); moved.add(c); return c }
+const isMoved = c => moved.has(c)
+
+check('没排过序：移进来的同名频道紧跟同名线路，其余先后不动', () => {
+  const list = [ch('a', '东方卫视'), ch('b', '江苏卫视'), ch('c', '北京卫视'), mv('x', '东方卫视')]
+  assert.deepEqual(ids(placeMovedAfterSameName(list, isMoved)), ['a', 'x', 'b', 'c'])
+})
+
+check('没排过序：原分组排在前面、被推到组首的同名频道也挪到同名线路后面', () => {
+  const list = [mv('x', '东方卫视'), ch('a', '北京卫视'), ch('b', '东方卫视'), ch('c', '江苏卫视')]
+  assert.deepEqual(ids(placeMovedAfterSameName(list, isMoved)), ['a', 'b', 'x', 'c'])
+})
+
+check('没排过序：移进来的没有同名，留在原位', () => {
+  const list = [mv('x', '凤凰中文'), ch('a', '东方卫视'), ch('b', '江苏卫视'), mv('y', '翡翠台')]
+  const out = placeMovedAfterSameName(list, isMoved)
+  assert.deepEqual(ids(out), ['x', 'a', 'b', 'y'])
+  assert.equal(out, list)   // 没有要挪的：原样返回
+})
+
+check('没排过序：订阅源自带的几条同名线路不动，移进来的跟在最后一条后面', () => {
+  const list = [ch('a1', 'CCTV1'), ch('b', 'CCTV2'), ch('a2', 'CCTV1'), ch('c', 'CCTV3'), mv('x', ' cctv1 ')]
+  assert.deepEqual(ids(placeMovedAfterSameName(list, isMoved)), ['a1', 'b', 'a2', 'x', 'c'])
+})
+
+check('没排过序：同名的几条全是移进来的，后面几条跟着第一条', () => {
+  const list = [mv('x1', '东方卫视'), mv('y', '湖南卫视'), mv('x2', '东方卫视'), mv('z', '浙江卫视'), mv('x3', '东方卫视')]
+  assert.deepEqual(ids(placeMovedAfterSameName(list, isMoved)), ['x1', 'x2', 'x3', 'y', 'z'])
+})
+
+check('没排过序：组里没有移进来的频道，原样返回', () => {
+  const list = [ch('a', 'A'), ch('b', 'A'), ch('c', 'B')]
+  assert.equal(placeMovedAfterSameName(list, isMoved), list)
+})
+
+const moveConfig = extra => ({
+  channelGroupMap: {}, channelRenameMap: {}, hiddenChannels: [], channelOrder: {},
+  customGroups: [], groupOrder: [], deletedGroups: [], groupRenameMap: {}, groupSortMode: {}, ...extra,
+})
+const satelliteGroups = () => [
+  { name: '卫视', channels: [{ id: 'w1', name: '东方卫视' }, { id: 'w2', name: '江苏卫视' }, { id: 'w3', name: '北京卫视' }] },
+  { name: '上海', channels: [{ id: 's1', name: '东方卫视' }, { id: 's2', name: '上海新闻综合' }] },
+]
+const keysOf = group => group.channels.map(c => `${c.originalGroup}:${c.id}`)
+
+check('经过 applyConfig：上海的东方卫视移进卫视组，紧跟咪咕那条，不掉到组尾', () => {
+  const out = applyConfig(satelliteGroups(), moveConfig({ channelGroupMap: { '上海::s1': '卫视' } }))
+  assert.deepEqual(keysOf(out.find(g => g.name === '卫视')), ['卫视:w1', '上海:s1', '卫视:w2', '卫视:w3'])
+  assert.deepEqual(keysOf(out.find(g => g.name === '上海')), ['上海:s2'])
+})
+
+check('经过 applyConfig：移进来后改了名，按改后的显示名找同名线路', () => {
+  const out = applyConfig(satelliteGroups(), moveConfig({
+    channelGroupMap: { '上海::s2': '卫视' }, channelRenameMap: { '上海::s2': '北京卫视' },
+  }))
+  assert.deepEqual(keysOf(out.find(g => g.name === '卫视')), ['卫视:w1', '卫视:w2', '卫视:w3', '上海:s2'])
+})
+
+check('经过 applyConfig：分组只是改了名，不算移进来，同名线路先后不动', () => {
+  const groups = [{ name: '卫视', channels: [
+    { id: 'w1', name: '东方卫视' }, { id: 'w2', name: '江苏卫视' }, { id: 'w3', name: '东方卫视' },
+  ] }]
+  const out = applyConfig(groups, moveConfig({ groupRenameMap: { '卫视': '上星' } }))
+  assert.deepEqual(ids(out.find(g => g.name === '上星').channels), ['w1', 'w2', 'w3'])
+})
+
+check('经过 applyConfig：手动排过序的分组照旧按顺序表排', () => {
+  const out = applyConfig(satelliteGroups(), moveConfig({
+    channelGroupMap: { '上海::s1': '卫视' },
+    channelOrder: { '卫视': ['卫视::w3', '上海::s1', '卫视::w2', '卫视::w1'] },
+  }))
+  assert.deepEqual(keysOf(out.find(g => g.name === '卫视')), ['卫视:w3', '上海:s1', '卫视:w2', '卫视:w1'])
+})
+
+check('经过 applyConfig：按名称自动排序的分组不受影响', () => {
+  const out = applyConfig(satelliteGroups(), moveConfig({
+    channelGroupMap: { '上海::s2': '卫视' }, groupSortMode: { '卫视': 'name' },
+  }))
+  assert.deepEqual(out.find(g => g.name === '卫视').channels.map(c => c.name), ['北京卫视', '东方卫视', '江苏卫视', '上海新闻综合'])
 })
 
 console.log(`\n全部通过：${passed} 项`)

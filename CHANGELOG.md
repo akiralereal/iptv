@@ -2,6 +2,14 @@
 
 本文件记录 iPTV 各版本的更新内容，最新版本在最上方。自 v4.4.0 起每个版本也同步发布在 [GitHub Releases](https://github.com/akiralereal/iptv/releases)。
 
+### v5.7.1 (2026-12-04)
+
+本次为「**YouTube 账号 Cookie 失效会提醒**」版本：紧接着 v5.7.0 发布。v5.7.0 导入的 YouTube 账号 Cookie 失效后，后台没有任何提示；现在会进后台顶部的提醒，模块卡片和账号状态也会标出来。从 v5.7.0 之前的版本直接升级的，[v5.7.0](https://github.com/akiralereal/iptv/releases/tag/v5.7.0)（YouTube 直播可导入账号 Cookie）和 [v5.6.1](https://github.com/akiralereal/iptv/releases/tag/v5.6.1)（修复四川卫视4K 没声音、斗鱼走错 CDN 节点）的内容同样生效。拉取新镜像、重建容器后即生效（只重启容器不会换成新版本），现有配置无需改动。
+
+- **YouTube 账号 Cookie 失效后，后台会提醒**：导入的 cookies.txt 迟早会失效，常见的是在浏览器里退出了那个账号。v5.7.0 里失效后「YouTube 账号 Cookie」一栏仍显示「已配置」，要账号权限的直播播不了，也看不出原因。现在查看场次、检查播放、播放 YouTube 频道时，服务器一发现 YouTube 不再认这份 Cookie 的登录状态，后台顶部就出现「YouTube 直播登录凭证已失效」的提醒，「🌐 源管理」里 YouTube 直播的卡片标出「登录凭证已失效」，账号状态变成「⚠️ Cookie 已失效 · 请替换」；开了消息推送的也会收到。失效期间公开直播照常按匿名播放，订阅都还在，只是要账号权限的直播看不了。重新导出 cookies.txt，在同一处点「替换 cookies.txt」，提醒就消失。解析超时、连不上 YouTube 不会被当成 Cookie 失效。服务器不会为了检查专门去访问 YouTube，是在本来就要用账号的操作里顺带发现的；重启服务后，要等下一次这类操作才会重新亮出提醒。
+
+- **没有登录信息的 cookies.txt，导入时直接拒收**：没登录 YouTube 就导出的文件，或者里面的登录 Cookie 已经到期的，导进来也只能按匿名访问。v5.7.0 会照收并显示「已配置」；现在导入时提示「文件里没有 YouTube 的登录信息」，请先在浏览器里登录再导出。v5.7.0 里已经导入过这种文件的，升级后会看到上面那条失效提醒，重新导出、替换一次即可。
+
 ### v5.7.0 (2026-12-04)
 
 本次为「**YouTube 直播可导入账号 Cookie**」版本：「🌐 源管理 → 海外 → YouTube 直播」里可以导入自己 YouTube 账号的 cookies.txt，查看场次和播放都用这个账号，账号有权看的会员专享、需要登录或年龄验证的直播也能列出来、能播；不导入就和以前一样匿名看公开直播。从 v5.6.1 之前的版本直接升级的，前两版 [v5.6.1](https://github.com/akiralereal/iptv/releases/tag/v5.6.1)（修复四川卫视4K 没声音、斗鱼走错 CDN 节点）和 [v5.6.0](https://github.com/akiralereal/iptv/releases/tag/v5.6.0)（订阅源可填回看模板、修复上海台报错）的内容同样生效。拉取新镜像、重建容器后即生效（只重启容器不会换成新版本），现有配置无需改动。

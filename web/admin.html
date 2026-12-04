@@ -9853,6 +9853,7 @@
                             </label>
                             <div class="form-hint">勾选后，本源频道在 m3u 里都带上 <code>#EXTVLCOPT:http-user-agent</code>，需要播放器认这一行（VLC、Kodi 等）；订阅里已自带 UA 的频道保持不变。带请求头的频道 TXT 格式放不下，会从 TXT 订阅里跳过。</div>
                         </div>
+                        ${sourceCatchupField(index, source)}
                         ${externalProxyField(index, source, { list: !source.localImport, saveLabel: '导入并保存' })}
                         ${!source.localImport ? `
                         <div class="external-field">
@@ -10338,6 +10339,92 @@
                 const externalPayload = await externalRes.json();
                 adoptExternalConfig(normalizeExternalConfig(externalPayload));
                 renderExternalSources();
+            }
+        }
+
+        // 订阅源「回看模板」：订阅里没写回看的频道，用这里的模板代替订阅头的咪咕模板，
+        // 或标成不支持回看。字段与频道同名（catchup / catchupDays / catchupSource），
+        // 合并规则在服务端 utils/channelCatchup.js 的 withSourceCatchup。
+        const SOURCE_CATCHUP_EXAMPLE = '&playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}';
+        function sourceCatchupField(index, source) {
+            const off = source.catchup === 'none';
+            const issue = sourceCatchupTemplateIssue(source.catchupSource);
+            return `
+                        <div class="external-field">
+                            <label>回看模板（可选）</label>
+                            <input type="text" id="srcCatchupTpl_${index}" value="${escapeHtml(source.catchupSource || '')}" oninput="setSourceCatchupTemplate(${index}, this.value)" placeholder="例：${escapeHtml(SOURCE_CATCHUP_EXAMPLE)}" ${off ? 'disabled' : ''}>
+                            <div class="form-hint" id="srcCatchupWarn_${index}" style="color: var(--ui-warning);${issue ? '' : ' display: none;'}">${escapeHtml(issue)}</div>
+                            <label style="margin-top: 6px;">回看天数（可选）</label>
+                            <input type="number" id="srcCatchupDays_${index}" min="1" max="365" step="1" value="${escapeHtml(String(source.catchupDays ?? ''))}" onchange="setSourceCatchupDays(${index}, this)" placeholder="不填由播放器决定" style="max-width: 160px;" ${off ? 'disabled' : ''}>
+                            <label style="margin-top: 6px;">
+                                <input type="checkbox" ${off ? 'checked' : ''} onchange="setSourceCatchupOff(${index}, this.checked)">
+                                本源不支持回看
+                            </label>
+                            <div class="form-hint"><ol class="hint-list">
+                                <li>订阅里没写回看的频道，默认套用咪咕的回看参数，换成别家的源点回放还是直播。在这里填上这个源的回看模板，这些频道就按它回看；订阅里自己写了回看模板的频道保持不变。</li>
+                                <li>频道地址里已经有 <code>?</code> 的用 <code>&amp;</code> 开头，没有的用 <code>?</code> 开头；也可以填完整网址。</li>
+                                <li>这个源根本不能回看的，勾「本源不支持回看」，播放器里就不再显示点不开的回看入口。</li>
+                                <li>改完点「导入并保存」，播放器里刷新一次订阅。</li>
+                            </ol></div>
+                        </div>`;
+        }
+
+        // 与服务端 channelCatchup.js 的 cleanSource 同一套规则：不合规的模板服务端会整条丢弃，
+        // 在这里先说出来，免得用户以为填了就生效
+        function sourceCatchupTemplateIssue(value) {
+            const raw = String(value || '');
+            const v = raw.trim();
+            if (!v) return '';
+            if (/["\u0000-\u001f\u007f-\u009f]/.test(raw) || /\s/.test(v)) return '模板里不能有空格或引号，现在这样填不会生效。';
+            if (v.length > 1024) return '模板超过 1024 个字符，不会生效。';
+            if (v.includes('${replace}')) return '模板里不能有 ${replace}，不会生效。';
+            if (v.endsWith('=')) return '模板不能以 = 结尾，不会生效。';
+            if (!/^[?&]/.test(v) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return '模板一般以 ? 或 & 开头，或者是完整网址；现在会直接接在频道地址后面，多半回看不了。';
+            return '';
+        }
+
+        function setSourceCatchupTemplate(index, value) {
+            const v = String(value || '').trim();
+            if (v) {
+                updateExternalField(index, 'catchupSource', v);
+            } else {
+                // 留空 = 不设：删掉字段，而不是存空串
+                delete externalConfig.sources[index].catchupSource;
+                setSaveDirty('ext');
+            }
+            const warn = document.getElementById(`srcCatchupWarn_${index}`);
+            if (warn) {
+                const issue = sourceCatchupTemplateIssue(value);
+                warn.textContent = issue;
+                warn.style.display = issue ? '' : 'none';
+            }
+        }
+
+        function setSourceCatchupDays(index, input) {
+            const raw = String(input.value || '').trim();
+            const n = Number(raw);
+            if (raw === '' || !Number.isFinite(n)) {
+                input.value = '';
+                delete externalConfig.sources[index].catchupDays;
+                setSaveDirty('ext');
+                return;
+            }
+            const value = Math.min(365, Math.max(1, Math.round(n)));
+            input.value = String(value);
+            updateExternalField(index, 'catchupDays', value);
+        }
+
+        function setSourceCatchupOff(index, off) {
+            if (off) {
+                updateExternalField(index, 'catchup', 'none');
+            } else {
+                delete externalConfig.sources[index].catchup;
+                setSaveDirty('ext');
+            }
+            // 模板和天数不清：取消勾选后原样恢复
+            for (const id of [`srcCatchupTpl_${index}`, `srcCatchupDays_${index}`]) {
+                const el = document.getElementById(id);
+                if (el) el.disabled = off;
             }
         }
 

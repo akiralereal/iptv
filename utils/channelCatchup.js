@@ -137,6 +137,42 @@ export function resolveCatchup(header, line) {
   return sanitizeCatchup(merged)
 }
 
+// 靠 catchup-source 拼回看地址的模式。shift、flussonic、xc 等由播放器按自己的规则改写地址，不读模板
+const TEMPLATE_MODES = new Set(['default', 'append'])
+
+/**
+ * 订阅源卡片上填的回看设置（字段与频道同名，存在订阅源对象上）。只有两种：
+ *  - catchup="none"：本源不支持回看；
+ *  - 填了模板：完整网址按 default，其余（? / & 开头）按 append。模式不让用户选，
+ *    选错了（append 配完整网址）会拼出死链。
+ * 只填了天数、没填模板的视同没设：频道照样拼咪咕模板，光有天数没用。
+ */
+export function sourceCatchupDefaults(source) {
+  const { catchup, catchupDays, catchupSource } = sanitizeCatchup(source)
+  if (catchup === 'none') return { catchup }
+  if (!catchupSource) return {}
+  return {
+    catchup: ABSOLUTE_URL.test(catchupSource) ? 'default' : 'append',
+    ...(catchupDays ? { catchupDays } : {}),
+    catchupSource,
+  }
+}
+
+/**
+ * 订阅里的一个频道套上订阅源卡片上的回看设置（返回清洗后的回看字段）。
+ *
+ * 订阅自己写了回看的频道保持原样：写了模板的，写了不用模板的模式（shift 等）或 none 的。
+ * 只写了 default / append 却没给模板的，输出后要拼订阅头的咪咕模板，照样回看不了，
+ * 也换成卡片上的设置。只写了天数的，天数以订阅为准。
+ */
+export function withSourceCatchup(channel, source) {
+  const own = sanitizeCatchup(channel)
+  const fallback = sourceCatchupDefaults(source)
+  if (!fallback.catchup) return own
+  if (own.catchupSource || (own.catchup && !TEMPLATE_MODES.has(own.catchup))) return own
+  return sanitizeCatchup({ ...fallback, ...(own.catchupDays ? { catchupDays: own.catchupDays } : {}) })
+}
+
 /**
  * 渲染成 EXTINF 属性片段（含前导空格）；没有声明时返回空串，输出与改动前逐字节一致。
  */

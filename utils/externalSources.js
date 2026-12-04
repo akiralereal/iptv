@@ -6,7 +6,7 @@ import { enableBuiltInSubscriptions } from "../config.js"
 import { printBlue, printGreen, printRed, printYellow } from "./colorOut.js"
 import { extractM3u8FromWeb, hasAudioSuffix, inspectStream } from "./webSourceExtractor.js"
 import { collectOptsUntilUrl, cleanUserAgent, sanitizeOpts, withUserAgent } from "./channelOpts.js"
-import { parseCatchupAttrs, resolveCatchup, sanitizeCatchup } from "./channelCatchup.js"
+import { parseCatchupAttrs, resolveCatchup, sanitizeCatchup, withSourceCatchup } from "./channelCatchup.js"
 import { radioRegionGroup } from "./sourceGroupFallback.js"
 import { FailureBackoff } from "./refreshBackoff.js"
 import fetch from 'node-fetch'
@@ -1276,7 +1276,9 @@ class ExternalSourceManager {
             ...(builtInSubscription ? { builtInSubscription: true } : {}),
             ...(opts && opts.length ? { opts } : {}),
             ...customPlaybackFields(source, ch.name, ch.url, ch.topFirst),
-            ...sanitizeCatchup(ch)   // 源自带的回看声明（issue #190）；没有就不带，照旧继承订阅头
+            // 源自带的回看声明（issue #190）；订阅没写的用订阅源卡片上填的回看模板 / 不支持回看，
+            // 在这里补而不是解析时补：改完保存即生效，不用重新拉订阅。都没有就不带，照旧继承订阅头
+            ...withSourceCatchup(ch, source)
           })
         })
         return

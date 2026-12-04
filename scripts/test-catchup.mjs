@@ -33,7 +33,7 @@ process.env.menableDisplayNameUnify = 'false'
 
 const { parsePlaylistContent, ExternalSourceManager } = await import('../utils/externalSources.js')
 const { generateM3u8, parseInterfaceTxt } = await import('../utils/playlistConfig.js')
-const { parseCatchupAttrs, resolveCatchup, sanitizeCatchup, renderCatchupAttrs } = await import('../utils/channelCatchup.js')
+const { parseCatchupAttrs, resolveCatchup, sanitizeCatchup, renderCatchupAttrs, sourceCatchupDefaults, withSourceCatchup } = await import('../utils/channelCatchup.js')
 const { dedupeAllChannels } = await import('../utils/channelMerger.js')
 const { interfaceStr } = await import('../utils/appUtils.js')
 
@@ -317,6 +317,87 @@ try {
     const ch = mgr.getValidChannels().flatMap(g => g.dataList).find(c => c.name === '回看台副本')
     assert.deepEqual(sanitizeCatchup(ch), {})
     copy.m3u8Url = 'http://h/catchup.m3u8'
+  })
+
+  // ---- 订阅源卡片上的回看模板 / 不支持回看（群反馈：浙江移动源 &playseek 与咪咕模板冲突）----
+  const MOBILE = '&playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}'
+
+  await check('源级回看：填了模板按模板推断模式，只填天数视同没设，坏模板不生效', () => {
+    assert.deepEqual(sourceCatchupDefaults({ catchupSource: MOBILE }), { catchup: 'append', catchupSource: MOBILE })
+    assert.deepEqual(sourceCatchupDefaults({ catchupSource: ` ${PLAYSEEK} `, catchupDays: 7 }), { catchup: 'append', catchupDays: 7, catchupSource: PLAYSEEK })
+    assert.deepEqual(sourceCatchupDefaults({ catchupSource: RRSIP }), { catchup: 'default', catchupSource: RRSIP })
+    // 卡片上不让选模式：手改配置写的模式也不认，免得 append 配完整网址拼出死链
+    assert.deepEqual(sourceCatchupDefaults({ catchup: 'append', catchupSource: RRSIP }), { catchup: 'default', catchupSource: RRSIP })
+    assert.deepEqual(sourceCatchupDefaults({ catchup: 'none', catchupSource: MOBILE, catchupDays: 7 }), { catchup: 'none' })
+    assert.deepEqual(sourceCatchupDefaults({ catchupDays: 7 }), {})
+    for (const bad of ['?a=1 b', '?a="1"', '?a=', '?k=${replace}', '?a=1\n#EXTINF']) {
+      assert.deepEqual(sourceCatchupDefaults({ catchupSource: bad }), {}, bad)
+    }
+    assert.deepEqual(sourceCatchupDefaults(undefined), {})
+  })
+
+  await check('源级回看：订阅没写的频道补上，订阅自己写了的保持原样', () => {
+    const src = { catchupSource: MOBILE, catchupDays: 3 }
+    assert.deepEqual(withSourceCatchup({}, src), { catchup: 'append', catchupDays: 3, catchupSource: MOBILE })
+    // 订阅只写了天数：模式和模板用卡片上的，天数以订阅为准
+    assert.deepEqual(withSourceCatchup({ catchupDays: 7 }, src), { catchup: 'append', catchupDays: 7, catchupSource: MOBILE })
+    // 订阅写了模式却没给模板：输出后要拼咪咕模板，同样换成卡片上的
+    assert.deepEqual(withSourceCatchup({ catchup: 'append' }, src), { catchup: 'append', catchupDays: 3, catchupSource: MOBILE })
+    assert.deepEqual(withSourceCatchup({ catchup: 'default' }, { catchupSource: RRSIP }), { catchup: 'default', catchupSource: RRSIP })
+    // 订阅自己写了模板 / 不用模板的模式 / none：原样
+    assert.deepEqual(withSourceCatchup({ catchup: 'append', catchupSource: PLAYSEEK }, src), { catchup: 'append', catchupSource: PLAYSEEK })
+    assert.deepEqual(withSourceCatchup({ catchupSource: PLAYSEEK }, src), { catchupSource: PLAYSEEK })
+    assert.deepEqual(withSourceCatchup({ catchup: 'shift', catchupDays: 2 }, src), { catchup: 'shift', catchupDays: 2 })
+    assert.deepEqual(withSourceCatchup({ catchup: 'none' }, src), { catchup: 'none' })
+    // 卡片上没设：与改动前一样，只清洗频道自己的
+    assert.deepEqual(withSourceCatchup({ catchupDays: 7, foo: 1 }, {}), { catchupDays: 7 })
+    assert.deepEqual(withSourceCatchup({}, { name: '无回看设置' }), {})
+  })
+
+  await check('源级回看：勾了不支持回看，订阅没写的频道标 none，写了模板的不动', () => {
+    const off = { catchup: 'none', catchupSource: MOBILE }
+    assert.deepEqual(withSourceCatchup({}, off), { catchup: 'none' })
+    assert.deepEqual(withSourceCatchup({ catchupDays: 7 }, off), { catchup: 'none' })
+    assert.deepEqual(withSourceCatchup({ catchup: 'append', catchupSource: PLAYSEEK }, off), { catchup: 'append', catchupSource: PLAYSEEK })
+  })
+
+  await check('管理器：订阅源卡片上的回看模板展开到频道，改完不用重新拉订阅', async () => {
+    mgr.sources.sources.push({
+      id: 'cu000002', name: '移动源', mode: 'subscription', enabled: true,
+      subscriptionContent: [
+        '#EXTM3U',
+        '#EXTINF:-1 group-title="移动",浙江卫视',
+        'http://zj.example/PLTV/1/224/3221/index.m3u8?fmt=ts2hls',
+        `#EXTINF:-1 catchup="append" catchup-source="${PLAYSEEK}" group-title="移动",自带模板台`,
+        'http://zj.example/own.m3u8',
+        '#EXTINF:-1 catchup-days="7" group-title="移动",只写天数台',
+        'http://zj.example/days.m3u8?a=1',
+      ].join('\n'),
+    })
+    const i2 = mgr.sources.sources.findIndex(s => s.id === 'cu000002')
+    assert.equal((await mgr.updateSubscriptionSource(i2)).success, true)
+    const pick = () => Object.fromEntries(mgr.getValidChannels().flatMap(g => g.dataList)
+      .filter(c => c.sourceId === 'ext:cu000002').map(c => [c.name, c]))
+
+    // 没设：订阅没写的照旧不长字段、继承订阅头
+    assert.equal('catchup' in pick()['浙江卫视'], false)
+
+    Object.assign(mgr.sources.sources[i2], { catchupSource: MOBILE })
+    let byName = pick()
+    assert.equal(renderCatchupAttrs(byName['浙江卫视']), ` catchup="append" catchup-source="${MOBILE}"`)
+    assert.deepEqual(sanitizeCatchup(byName['自带模板台']), { catchup: 'append', catchupSource: PLAYSEEK })
+    assert.deepEqual(sanitizeCatchup(byName['只写天数台']), { catchup: 'append', catchupDays: 7, catchupSource: MOBILE })
+    // 订阅源对象上的字段只作用于自己的频道，同一份配置里的其它订阅不受影响
+    assert.equal('catchupSource' in mgr.getValidChannels().flatMap(g => g.dataList).find(c => c.name === '普通台'), false)
+
+    mgr.sources.sources[i2].catchup = 'none'
+    byName = pick()
+    assert.equal(renderCatchupAttrs(byName['浙江卫视']), ' catchup="none"')
+    assert.deepEqual(sanitizeCatchup(byName['自带模板台']), { catchup: 'append', catchupSource: PLAYSEEK })
+
+    delete mgr.sources.sources[i2].catchup
+    delete mgr.sources.sources[i2].catchupSource
+    assert.equal('catchup' in pick()['浙江卫视'], false)
   })
 
   await check('组内去重：留下的那条没声明回看时，接过被去掉那条的声明；已有声明的不覆盖', () => {

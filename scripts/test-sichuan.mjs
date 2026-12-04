@@ -18,6 +18,8 @@ import {
   buildLiveChannels,
   claimsRef,
   clearCache,
+  fetchChannelList,
+  fetchProxyMedia,
   officialAssetUrl,
   officialLogoUrl,
   parseChannelList,
@@ -27,7 +29,9 @@ import {
   upstreamHeadersFor,
 } from '../extractors/sichuan/api.js'
 import { getModule, resolverFor } from '../extractors/registry.js'
+import { rewriteManifest } from '../utils/appUtils.js'
 import { redactConfig, resolveConfig, validateConfig } from '../utils/extractorManager.js'
+import { lookup, toProxyManifest } from '../utils/hlsProxy.js'
 
 let passed = 0
 const check = (name, fn) => { fn(); passed++; console.log(`  ✅ ${name}`) }
@@ -426,6 +430,88 @@ await checkAsync('缺少凭据时只隐藏固定频道，活动有则显示、�
   const resolved = await resolveChannel('sichuan-1016553', { config: {} })
   assert.equal(resolved.url, '')
   assert.match(resolved.desc, /需要先在后台关联/)
+})
+
+await checkAsync('画面、声音分开的 4K 主清单不拍平，全代理回源时逐跳换上当前签名', async () => {
+  clearCache()
+  assert.equal(sichuan.fetchProxyMedia, fetchProxyMedia)
+  const accessToken = 'account-token'
+  const config = { accessToken }
+  const ref = 'sichuan-1970689144638746626'
+  const host = 'sub-hmmslivef.scgczm.com'
+  const keys = ['k-first', 'k-second', 'k-third']
+  const rejected = new Set()
+  const signCalls = []
+  const mediaCalls = []
+  // 2026-12-04 官网实录：音轨是单独的一条清单，码率子清单里只有画面
+  const masterText = '#EXTM3U\n'
+    + '#EXT-X-MEDIA:TYPE=AUDIO,URI="4ksctv1-audio.m3u8?aliyunols=on",GROUP-ID="default-audio-group",NAME="4ksctv1-audio",AUTOSELECT=YES,CHANNELS="1"\n'
+    + '#EXT-X-STREAM-INF:BANDWIDTH=11084100,AVERAGE-BANDWIDTH=7907158,CODECS="avc1.4d002a,mp4a.40.2",AUDIO="default-audio-group"\n'
+    + '4ksctv1-video.m3u8?aliyunols=on\n'
+  const fetchImpl = async raw => {
+    const url = new URL(String(raw))
+    if (url.href === SICHUAN_PAGE) {
+      const others = Array.from({ length: 7 }, (_, index) => ({
+        id: String(1016600 + index),
+        name: `四川频道${index + 1}`,
+        rawUrl: `https://sub-tvshowf.scgczm.com/live/x${index}.m3u8`,
+      }))
+      return response(JSON.stringify([rows[1], ...others].map(row => catalogObject(row))))
+    }
+    if (url.origin + url.pathname === SICHUAN_AUTH_API) {
+      assert.equal(url.searchParams.get('streamName'), '/live/4ksctv1.m3u8')
+      signCalls.push(url)
+      return response({ rs: 200, data: { auth_key: keys[signCalls.length - 1], expiresIn: 1800 } })
+    }
+    if (url.hostname === host) {
+      mediaCalls.push(url)
+      const key = url.searchParams.get('auth_key')
+      if (!key || rejected.has(key)) return response('forbidden', 403)
+      if (url.pathname === '/live/4ksctv1.m3u8') return new Response(masterText)
+      if (url.pathname === '/live/4ksctv1-audio.m3u8') {
+        return new Response('#EXTM3U\n#EXT-X-MAP:URI="4ksctv1/audio_init.m4s?aliyunols=on"\n#EXTINF:4.000,\n4ksctv1/1_audio.m4s?aliyunols=on\n')
+      }
+      if (url.pathname.endsWith('.m4s')) return new Response('media')
+    }
+    throw new Error(`unexpected URL: ${url.href}`)
+  }
+  const now = 1788666000000
+  await fetchChannelList({ fetchImpl, now })
+  const resolved = await resolveChannel(ref, { config, fetchImpl, now })
+  // 交回的是主清单本身：音轨那条还在，没被拍平成只有画面的子清单
+  assert.equal(resolved.manifestText, masterText)
+  assert.equal(resolved.manifestUrl, `https://${host}/live/4ksctv1.m3u8?auth_key=k-first`)
+
+  // 全代理改写后，画面、声音两条子清单都登记成本机地址，登记时挂着当时的签名
+  const proxied = toProxyManifest(rewriteManifest(resolved.manifestText, resolved.manifestUrl), ref,
+    undefined, resolved.upstreamHeaders, resolved.upstreamUrlTransform)
+  const playlistKeys = [...proxied.matchAll(/(s[0-9a-f]{16})\.m3u8/g)].map(match => match[1])
+  assert.equal(playlistKeys.length, 2)
+  const audioUrl = lookup(playlistKeys[0]).url
+  assert.equal(audioUrl, `https://${host}/live/4ksctv1-audio.m3u8?aliyunols=on&auth_key=k-first`)
+  assert.equal(lookup(playlistKeys[1]).url, `https://${host}/live/4ksctv1-video.m3u8?aliyunols=on&auth_key=k-first`)
+
+  // 签名被提前作废：子清单 403 就强制换一把再取
+  rejected.add('k-first')
+  const nested = await fetchProxyMedia(ref, config, audioUrl, { fetchImpl, now: now + 60_000 })
+  assert.equal(nested.status, 200)
+  assert.equal(signCalls.length, 2)
+  // 分片登记时挂的是旧签名，回源时换成新的
+  const segment = await fetchProxyMedia(ref, config, `https://${host}/live/4ksctv1/1_audio.m4s?aliyunols=on&auth_key=k-first`, { fetchImpl, now: now + 61_000 })
+  assert.equal(segment.status, 200)
+  assert.equal(mediaCalls.at(-1).searchParams.get('auth_key'), 'k-second')
+  // 30 秒内又被拒：不再打换签接口，原样回 403
+  rejected.add('k-second')
+  const again = await fetchProxyMedia(ref, config, audioUrl, { fetchImpl, now: now + 70_000 })
+  assert.equal(again.status, 403)
+  assert.equal(signCalls.length, 2)
+  // 签名用到快过期（30 分钟有效、提前一分钟），回源时自己换新，不靠播放器回到频道地址
+  const later = await fetchProxyMedia(ref, config, audioUrl, { fetchImpl, now: now + 60_000 + 1_741_000 })
+  assert.equal(later.status, 200)
+  assert.equal(signCalls.length, 3)
+  assert.equal(mediaCalls.at(-1).searchParams.get('auth_key'), 'k-third')
+  // 活动直播、非官方地址不走换签
+  await assert.rejects(fetchProxyMedia(ref, config, 'https://example.com/a.ts', { fetchImpl }), /非官方媒体地址/)
 })
 
 check('后台包含四川官网书签工具且不会把 Token 写入播放地址', () => {

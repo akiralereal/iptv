@@ -1,5 +1,6 @@
 /** 四川广播电视台官网频道、账号鉴权与短效 HLS。 */
 import { createHash } from 'node:crypto'
+import { fetchUpstreamResponse } from '../../utils/hlsProxy.js'
 import { proxyAwareFetch } from '../../utils/systemProxy.js'
 
 export const SICHUAN_PAGE = 'https://www.sctv.com/channelLive'
@@ -33,6 +34,9 @@ const SIGNED_HARD_TTL_MS = 4 * 60 * 1000
 const RETRY_MS = 10 * 1000
 // 换签接口偶尔回 rs≠200「服务繁忙，请稍后重试」，隔一会儿再换通常就过了；不认 Token 和超时不重试
 const SIGN_RETRY_DELAY_MS = 1000
+// 全代理回源时子清单被拒就强制换签：同一频道隔这么久才换一次，免得 Token 失效时每次轮询都打换签接口
+const RENEW_GAP_MS = 30 * 1000
+const MEDIA_SIGN_TIMEOUT_MS = 8 * 1000
 const DEFAULT_HEADERS = Object.freeze({
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
     + '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -54,6 +58,7 @@ let catalogCache = null
 let catalogPending = null
 const signedCache = new Map()
 const signedPending = new Map()
+const lastRenewAt = new Map()
 
 /**
  * 换签接口不认这个 Token。官网对乱填的、过期的、被别处登录顶掉的 Token 一律回 rs 401「请登录后重试」，
@@ -424,12 +429,22 @@ async function requestManifest(url, options = {}) {
   return { text, url: response.url || url }
 }
 
+/** 主清单里有单独的音轨 / 字幕清单（EXT-X-MEDIA 带 URI）：码率子清单里只有画面 */
+function hasRenditionPlaylists(text) {
+  return /^#EXT-X-MEDIA:[^\n]*\bURI="/m.test(String(text))
+}
+
 /**
  * 取电视频道的媒体清单。多码率主清单在这里拍平：子清单同样要挂 auth_key，
  * 平台通用的拍平那一跳不会加签，交给它会拿到 403。
+ *
+ * 画面、声音分开的主清单不能拍平，拍平就只剩画面（四川卫视4K 是 4ksctv1-video 与
+ * 4ksctv1-audio 两条，2026-12-04 群里报没声音）。这种原样交回，由全代理把两条子清单都登记成
+ * 本机地址；之后播放器只轮询子清单，签名到期由 fetchProxyMedia 逐跳换新。
  */
 async function requestTvManifest(signed, options = {}) {
   const master = await requestManifest(signed.url, options)
+  if (hasRenditionPlaylists(master.text)) return master
   const variant = firstVariantUrl(master.text, master.url)
   if (!variant) return master
   return requestManifest(signedAssetUrl(variant, signed.host, signed.authKey), options)
@@ -523,9 +538,54 @@ export async function resolveChannel(ref, ctx = {}) {
   }
 }
 
+function isPlaylistRequest(url, method) {
+  return (!method || method === 'GET') && new URL(url).pathname.toLowerCase().endsWith('.m3u8')
+}
+
+/**
+ * 全代理回源（registry 的 fetchProxyMedia）：子清单、密钥、分片都换上这个频道当前的签名再取。
+ *
+ * 画面、声音分开的主清单（四川卫视4K）交给全代理后，播放器只轮询两条子清单、不再回到频道地址，
+ * 登记时挂的 auth_key 一过期就会一直 403。这里按频道取缓存签名（快到期时 cachedSigned 自己换新）；
+ * 子清单仍被官方 CDN 拒绝（签名被提前作废）就强制换一把再取一次，同一频道 RENEW_GAP_MS 内最多换一次。
+ * 活动直播、没配 Token、换不到签名时按登记地址原样取，签名没过期照样能播。
+ */
+export async function fetchProxyMedia(ref, config, raw, options = {}) {
+  const url = officialAssetUrl(raw)
+  const match = /^sichuan-(\d{1,20})$/.exec(String(ref || ''))
+  const accessToken = match ? parseCredential(config?.accessToken) : ''
+  if (!accessToken) return fetchUpstreamResponse(url, options)
+  const signOptions = { timeoutMs: MEDIA_SIGN_TIMEOUT_MS, fetchImpl: options.fetchImpl, now: options.now }
+  let row = null
+  let signed = null
+  try {
+    row = (await cachedChannelList(signOptions)).find(item => item.id === match[1]) || null
+    if (row) signed = await cachedSigned(row, accessToken, signOptions)
+  } catch {
+    // 官网繁忙、Token 被拒：退回登记时的签名
+  }
+  if (!signed) return fetchUpstreamResponse(url, options)
+  const response = await fetchUpstreamResponse(signedAssetUrl(url, signed.host, signed.authKey), options)
+  if (response.status !== 403 || !isPlaylistRequest(url, options.method)) return response
+  const key = `${credentialKey(accessToken)}:${row.id}`
+  const now = Number(options.now ?? Date.now())
+  if (now - (lastRenewAt.get(key) ?? -Infinity) < RENEW_GAP_MS) return response
+  lastRenewAt.set(key, now)
+  let renewed
+  try {
+    renewed = await cachedSigned(row, accessToken, signOptions, { renew: true })
+  } catch {
+    return response
+  }
+  if (renewed.authKey === signed.authKey) return response
+  try { await response.body?.cancel() } catch {}
+  return fetchUpstreamResponse(signedAssetUrl(url, renewed.host, renewed.authKey), options)
+}
+
 export function clearCache() {
   catalogCache = null
   catalogPending = null
   signedCache.clear()
   signedPending.clear()
+  lastRenewAt.clear()
 }

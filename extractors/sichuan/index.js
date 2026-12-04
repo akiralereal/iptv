@@ -7,6 +7,7 @@ import {
   clearCache,
   fetchChannelList,
   fetchLiveEvents,
+  fetchProxyMedia,
   parseCredential,
   resolveChannel,
 } from './api.js'
@@ -72,5 +73,6 @@ export default {
 
   claimsRef,
   resolve: resolveChannel,
+  fetchProxyMedia,
   clearResolveCache: clearCache,
 }

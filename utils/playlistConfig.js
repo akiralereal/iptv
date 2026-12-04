@@ -11,7 +11,7 @@ import { normalizeHiddenRules, matchHiddenRule, createKeepFilter } from "./hidde
 import { matchSourceFallbackGroup } from "./sourceGroupFallback.js"
 import { collectOptsUntilUrl, renderOpts, needsOpts } from "./channelOpts.js"
 import { stripVolatileParams } from "./urlIdentity.js"
-import { parseCatchupAttrs, renderCatchupAttrs } from "./channelCatchup.js"
+import { createCatchupRenderer, HEADER_CATCHUP, parseCatchupAttrs, renderCatchupAttrs } from "./channelCatchup.js"
 import { markFengshowsLiveUrls } from "../extractors/fengshows/channels.js"
 import { ANNOUNCEMENT, isAnnouncementChannel, protectAnnouncementConfig, systemChannelByUrl } from "./announcement.js"
 
@@ -762,11 +762,13 @@ export function sortChannelsByOrder(channels, order, names) {
  * 生成 M3U8 格式内容
  */
 export function generateM3u8(groups) {
-  let content = '#EXTM3U x-tvg-url="${replace}/playback.xml" catchup="append" catchup-source="?playbackbegin=${(b)yyyyMMddHHmmss}&playbackend=${(e)yyyyMMddHHmmss}"\n'
-  
+  let content = `#EXTM3U x-tvg-url="\${replace}/playback.xml"${renderCatchupAttrs(HEADER_CATCHUP)}\n`
+  // 按配置档重排后的顺序判断：行内回看声明之后补写文件头那份，见 createCatchupRenderer
+  const catchupAttrsFor = createCatchupRenderer()
+
   groups.forEach(group => {
     group.channels.forEach(channel => {
-      const catchupAttr = renderCatchupAttrs(channel)
+      const catchupAttr = catchupAttrsFor(channel)
       content += `#EXTINF:-1 tvg-id="${channel.tvgId}" tvg-name="${channel.tvgName}" tvg-logo="${channel.logo}"${channel.radio ? ' radio="true"' : ''}${catchupAttr} group-title="${group.name}",${channel.name}\n`
       // 防盗链频道的请求头必须夹在 EXTINF 和地址之间；无 opts 时为空串，输出不变
       content += renderOpts(channel.opts)

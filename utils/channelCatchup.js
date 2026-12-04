@@ -182,3 +182,32 @@ export function renderCatchupAttrs(channel) {
     + (catchupDays ? ` catchup-days="${catchupDays}"` : '')
     + (catchupSource ? ` catchup-source="${catchupSource}"` : '')
 }
+
+/** 订阅文件头的回看声明（咪咕模板）。updateData 与 generateM3u8 写文件头、兜底补写都用这一份 */
+export const HEADER_CATCHUP = Object.freeze({
+  catchup: 'append',
+  catchupSource: '?playbackbegin=${(b)yyyyMMddHHmmss}&playbackend=${(e)yyyyMMddHHmmss}',
+})
+
+/**
+ * 一份播放列表用一个，按输出顺序逐行调用，返回该行的回看属性片段。
+ *
+ * 行内没写回看的频道按 M3U 语义继承文件头。可有的播放器把上一行的行内声明带到后面没写的行上：
+ * 一个 catchup="none"（央视频等不支持回看的模块）之后，靠文件头回看的咪咕频道全都回看不了
+ * （2026-12-04 群里报酷9，咪咕与央视频合并的央视组从央视频那台起往下都不能回看）。
+ * 所以从第一条行内声明之后，行内缺的字段按文件头补写出来：没写模式补 append，
+ * 拼模板的模式没写模板补咪咕模板。第一条声明之前的行照旧不写，没有任何行内声明的列表输出不变。
+ */
+export function createCatchupRenderer() {
+  let declared = false
+  return channel => {
+    const own = sanitizeCatchup(channel)
+    if (!declared) {
+      declared = Object.keys(own).length > 0
+      return renderCatchupAttrs(own)
+    }
+    const filled = { ...own, catchup: own.catchup || HEADER_CATCHUP.catchup }
+    if (TEMPLATE_MODES.has(filled.catchup) && !filled.catchupSource) filled.catchupSource = HEADER_CATCHUP.catchupSource
+    return renderCatchupAttrs(filled)
+  }
+}

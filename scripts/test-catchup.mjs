@@ -33,7 +33,7 @@ process.env.menableDisplayNameUnify = 'false'
 
 const { parsePlaylistContent, ExternalSourceManager } = await import('../utils/externalSources.js')
 const { generateM3u8, parseInterfaceTxt } = await import('../utils/playlistConfig.js')
-const { parseCatchupAttrs, resolveCatchup, sanitizeCatchup, renderCatchupAttrs, sourceCatchupDefaults, withSourceCatchup } = await import('../utils/channelCatchup.js')
+const { parseCatchupAttrs, resolveCatchup, sanitizeCatchup, renderCatchupAttrs, sourceCatchupDefaults, withSourceCatchup, createCatchupRenderer, HEADER_CATCHUP } = await import('../utils/channelCatchup.js')
 const { dedupeAllChannels } = await import('../utils/channelMerger.js')
 const { interfaceStr } = await import('../utils/appUtils.js')
 
@@ -247,6 +247,51 @@ try {
     const out = generateM3u8([{ name: '央视', channels: [ch] }])
     assert.ok(out.startsWith(`${MIGU_HEADER}\n`), '订阅头不变')
     assert.ok(out.endsWith('#EXTINF:-1 tvg-id="CCTV1" tvg-name="CCTV1" tvg-logo="http://h/l.png" group-title="央视",CCTV1\nhttp://h/c.m3u8\n'), out)
+  })
+
+  await check('文件头常量与订阅头一致', () => {
+    assert.equal(`#EXTM3U x-tvg-url="\${replace}/playback.xml"${renderCatchupAttrs(HEADER_CATCHUP)}`, MIGU_HEADER)
+  })
+
+  await check('行内回看声明之后，缺的字段按文件头补写（酷9 把 none 带到后面的频道，12-04 群反馈）', () => {
+    const render = createCatchupRenderer()
+    const MIGU = HEADER_CATCHUP.catchupSource
+    // 第一条声明之前照旧不写
+    assert.equal(render({}), '')
+    assert.equal(render({ catchup: 'none' }), ' catchup="none"')
+    // 之后没写回看的：整份文件头写出来
+    assert.equal(render({}), ` catchup="append" catchup-source="${MIGU}"`)
+    // 只写了天数：补模式和咪咕模板，天数照留
+    assert.equal(render({ catchupDays: 7 }), ` catchup="append" catchup-days="7" catchup-source="${MIGU}"`)
+    // 只写了相对模板：补模式，模板用自己的
+    assert.equal(render({ catchupSource: PLAYSEEK }), ` catchup="append" catchup-source="${PLAYSEEK}"`)
+    // 自己写全了的、不拼模板的模式、none：原样
+    assert.equal(render({ catchup: 'default', catchupSource: RRSIP }), ` catchup="default" catchup-source="${RRSIP}"`)
+    assert.equal(render({ catchup: 'shift', catchupDays: 3 }), ' catchup="shift" catchup-days="3"')
+    assert.equal(render({ catchup: 'none' }), ' catchup="none"')
+    // 每份列表各用一个，互不影响
+    assert.equal(createCatchupRenderer()({}), '')
+  })
+
+  await check('生成 m3u：咪咕与央视频合并后，央视频那台下面的咪咕频道显式带回看；重生成结果不变', () => {
+    const ch = (name, extra = {}) => ({ tvgId: name, tvgName: name, logo: '', name, url: `http://h/${encodeURIComponent(name)}`, ...extra })
+    const groups = [
+      { name: '央视', channels: [ch('CCTV1'), ch('CCTV1 央视频', { catchup: 'none' }), ch('CCTV2')] },
+      { name: '卫视', channels: [ch('湖南卫视')] },
+    ]
+    const out = generateM3u8(groups)
+    const lineOf = name => out.split('\n').find(line => line.endsWith(`,${name}`))
+    assert.equal(lineOf('CCTV1'), '#EXTINF:-1 tvg-id="CCTV1" tvg-name="CCTV1" tvg-logo="" group-title="央视",CCTV1')
+    assert.match(lineOf('CCTV1 央视频'), / catchup="none" /)
+    for (const name of ['CCTV2', '湖南卫视']) {
+      assert.ok(lineOf(name).includes(` catchup="append" catchup-source="${HEADER_CATCHUP.catchupSource}" `), lineOf(name))
+    }
+    // 补写出来的属性回读后再生成，结果一字不差
+    const reparsed = parseInterfaceTxt({ content: out })
+    assert.equal(generateM3u8(reparsed.map(g => ({ name: g.name, channels: g.channels }))), out)
+    // 整份列表都没有行内声明：输出不变
+    const plain = generateM3u8([{ name: '央视', channels: [ch('CCTV1'), ch('CCTV2')] }])
+    assert.ok(plain.split('\n').filter(line => line.startsWith('#EXTINF')).every(line => !line.includes(' catchup=')), plain)
   })
 
   await check('零回归：模块的 catchup:"none"（issue #119）输出不变', () => {
@@ -485,9 +530,22 @@ try {
         assert.ok(extinf('回看台').includes(` catchup="append" catchup-days="7" catchup-source="${PLAYSEEK}" `), extinf('回看台'))
         assert.ok(extinf('广东卫视').includes(` catchup="default" catchup-days="7" catchup-source="${RRSIP}" `), extinf('广东卫视'))
         assert.ok(extinf('Day2,小组赛')?.includes('tvg-name="Day2,小组赛"'), '频道名带逗号的台不丢')
-        assert.ok(!/catchup/.test(extinf('普通台')), '没声明的频道照旧继承订阅头')
         assert.ok(extinf('CCTV1').includes(' catchup="none" '))
-        assert.ok(!/catchup/.test(extinf('CCTV2')))
+        if (profile === 'renamed') {
+          // 重生成时按配置档排好的顺序：第一条行内声明之前照旧不写，之后每个频道都带回看声明，
+          // 没写的把文件头那份显式写出来（酷9 会把上一行的 none 带下来）
+          const filled = ` catchup="append" catchup-source="${HEADER_CATCHUP.catchupSource}" `
+          const extinfs = lines.filter(l => l.startsWith('#EXTINF:'))
+          const first = extinfs.findIndex(l => / catchup=/.test(l))
+          assert.ok(extinfs.slice(0, first).every(l => !/ catchup=/.test(l)), out)
+          assert.ok(extinfs.slice(first).every(l => / catchup=/.test(l)), out)
+          assert.ok(extinfs.indexOf(extinf('普通台')) > first && extinf('普通台').includes(filled), extinf('普通台'))
+          if (extinfs.indexOf(extinf('CCTV2')) > first) assert.ok(extinf('CCTV2').includes(filled), extinf('CCTV2'))
+        } else {
+          // 原样直出：照这份 interface.txt 写的输出
+          assert.ok(!/catchup/.test(extinf('普通台')), '没声明的频道照旧继承订阅头')
+          assert.ok(!/catchup/.test(extinf('CCTV2')))
+        }
         assert.ok(!out.includes('source-ids='), '内部属性照旧剥离')
         if (profile === 'renamed') assert.ok(extinf('回看台').includes('group-title="第三方"'), '确实走过配置档重生成')
         assert.ok(lines.includes('http://h/catchup.m3u8'), '第三方直链不改写')

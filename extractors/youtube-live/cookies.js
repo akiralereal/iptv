@@ -3,12 +3,20 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { dataPath } from '../../utils/paths.js'
+import { printYellow } from '../../utils/colorOut.js'
 
 const directory = dataPath('youtube-account')
 const file = join(directory, 'cookies.txt')
 const limit = 64 * 1024
+const host = 'www.youtube.com'
 let current
 export let cookieVersion = 0
+
+export const COOKIE_REJECTED_NOTICE = 'YouTube 账号 Cookie 已失效：这份 cookies.txt 的登录状态已过期，或已被 YouTube 作废（常见于在浏览器里退出了登录）。'
+  + '公开直播照常按匿名播放，要账号权限的直播看不了；请重新导出，到「源管理 → YouTube 直播」点「替换 cookies.txt」'
+// YouTube 明确不认当前这份 Cookie 的登录状态。只在内存里；换了 Cookie（cookieVersion 变）即作废，
+// 重启后由下一次带账号的请求重新确认。
+let rejected = false
 
 // Keep only validated YouTube rows. Never include user-supplied values in errors.
 function parse(text) {
@@ -51,11 +59,47 @@ function cookies() {
 }
 
 export const hasCookies = () => cookies().length > 0
+
+// 当前有效、会随 www.youtube.com 的请求发出去的 Cookie
+const sent = rows => rows.filter(row => (row.domain === host || (row.subdomains && host.endsWith('.' + row.domain)))
+  && (row.path === '/' || row.path === '/watch') && (!row.expires || row.expires > Date.now() / 1000))
+
+// 带不带登录状态，和 yt-dlp 的判断一致：LOGIN_INFO 加任意一个 SAPISID。
+// 缺了它 yt-dlp 就按匿名解析，也不会报 Cookie 失效。
+function signedIn(rows) {
+  const names = new Set(sent(rows).map(row => row.name))
+  return names.has('LOGIN_INFO') && ['SAPISID', '__Secure-1PAPISID', '__Secure-3PAPISID'].some(name => names.has(name))
+}
+
+/** 当前这份 Cookie 带着登录状态：带账号的请求据此决定要不要下「登录还认不认」的结论。 */
+export const hasLogin = () => signedIn(cookies())
+
+/**
+ * 一次带账号的请求看到的结论：YouTube 还认不认这份 Cookie 的登录状态。
+ * version 是发请求前的 cookieVersion，对不上说明期间换过 Cookie，这条结论不算数。
+ * 网络失败、超时什么都看不出来，调用方不该调用。
+ */
+export function noteLogin(version, valid) {
+  if (version !== cookieVersion || rejected === !valid) return
+  rejected = !valid
+  if (rejected) printYellow(COOKIE_REJECTED_NOTICE)
+}
+
+/** 后台状态接口用：当前这份 Cookie 是否已经用不了账号（见 registry.js 的 credentialRejected）。没导入返回空串。 */
+export function credentialRejected() {
+  let rows
+  try { rows = cookies() } catch { return '' }
+  if (!rows.length) return ''
+  // 登录 Cookie 自己到期（或文件里本来就没有）不用问 YouTube 也知道
+  return rejected || !signedIn(rows) ? COOKIE_REJECTED_NOTICE : ''
+}
+
 const serialize = rows => '# Netscape HTTP Cookie File\n' + rows.map(row => row.line).join('\n') + '\n'
 
 export function saveCookies(text) {
   const rows = parse(text)
   if (!rows.some(row => !row.expires || row.expires > Date.now() / 1000)) throw new Error('文件中的 Cookie 均已过期，请重新导出')
+  if (!signedIn(rows)) throw new Error('文件里没有 YouTube 的登录信息：请先在浏览器里登录 YouTube，再按「如何导出 cookies.txt？」的步骤导出')
   mkdirSync(directory, { recursive:true, mode:0o700 })
   const temp = join(directory, randomUUID())
   try {
@@ -64,20 +108,19 @@ export function saveCookies(text) {
   } finally { rmSync(temp, { force:true }) }
   current = rows
   cookieVersion++
+  rejected = false
 }
 
 export function removeCookies() {
   rmSync(file, { force:true })
   current = []
   cookieVersion++
+  rejected = false
 }
 
 // Only used for the fixed HTTPS watch page. Redirects are disabled by the caller.
 export function watchCookieHeader() {
-  const host = 'www.youtube.com'
-  return cookies().filter(row => (row.domain === host || (row.subdomains && host.endsWith('.' + row.domain)))
-    && (row.path === '/' || row.path === '/watch') && (!row.expires || row.expires > Date.now() / 1000))
-    .sort((a,b) => b.path.length - a.path.length).map(row => row.name + '=' + row.value).join('; ')
+  return sent(cookies()).sort((a,b) => b.path.length - a.path.length).map(row => row.name + '=' + row.value).join('; ')
 }
 
 // yt-dlp writes its jar on exit. Each process gets a private snapshot so it

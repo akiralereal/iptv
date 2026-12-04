@@ -1,4 +1,5 @@
 import { clearResolveCache, fetchProxyMedia, records, refOf, resolve } from './api.js'
+import { credentialRejected } from './cookies.js'
 
 // 用户订阅在配置里已有完整目录，修改后（包括模块停用期间）即可重建。
 function groupsFromConfig(config) {
@@ -24,6 +25,9 @@ export default {
   resolveBurstGuard: true,
   playbackRequiresEnabled: true,
   helper: 'youtube-subscriptions',
+  // 账号 Cookie 是可选的，单独存在数据目录（不在 configSchema 里）。刷新不联网、不查；
+  // 查看场次、状态检查、检查播放和播放解析这些带账号的请求发现 YouTube 不认了，经 credentialRejected 上报
+  credentialCheck: { refresh: false, playback: true, degrade: 'Cookie 失效时公开直播照常按匿名播放；要账号权限的直播播不了，订阅照留' },
   defaultRefreshMinutes: 1440,
   refreshConfigurable: false,
   refreshDescription: '添加或移除订阅后更新列表。未开播的频道保留，播放时重新查找直播。',
@@ -48,6 +52,7 @@ export default {
     return { groups: groupsFromConfig(config) }
   },
   claimsRef: ref => /^yt-[a-f0-9]{24}$/.test(ref),
+  credentialRejected,
   resolve,
   fetchProxyMedia,
   clearResolveCache,

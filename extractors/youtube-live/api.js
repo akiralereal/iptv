@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { outboundFetch, outboundProxyKey, outboundProxyUrl, ytDlpProxyArg } from '../../utils/outboundProxy.js'
-import { checkCookieVersion, cookieVersion, hasCookies, watchCookieHeader, withCookieFile } from './cookies.js'
+import { checkCookieVersion, cookieVersion, hasCookies, hasLogin, noteLogin, watchCookieHeader, withCookieFile } from './cookies.js'
 import { ytDlpCommand } from './runtime.js'
 import { fetchUpstreamResponse } from '../../utils/hlsProxy.js'
 import { topVariantFirst } from '../../utils/hlsTopFirst.js'
@@ -204,16 +204,24 @@ function fetchFailure(err, media = false) {
   return isNetworkFailure(err) ? unreachable(Boolean(outboundProxyUrl()), media) : err
 }
 
+// YouTube 不认账号 Cookie 时，yt-dlp 照常按匿名解析，只在 stderr 里留这句警告
+// （12-04 用乱填的 Cookie 实测：公开直播 exit 0、清单照给）。
+const COOKIES_INVALID = /account cookies are no longer valid/i
+
 async function metadata(url, args) {
   const { file, args: command } = ytDlpCommand()
   const version = cookieVersion
+  const signedIn = hasLogin()
   let data
   try {
     const result = await withCookieFile(cookieArgs => run(file, [...command, '--ignore-config', '--no-cache-dir', '--skip-download', '--dump-single-json',
       '--socket-timeout', '12', '--retries', '0', '--extractor-retries', '0', '--js-runtimes', 'node:' + process.execPath,
       '--proxy', ytDlpProxyArg(), ...cookieArgs, ...args, '--', url], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 }))
     data = result.stdout
+    if (signedIn) noteLogin(version, !COOKIES_INVALID.test(String(result.stderr || '')))
   } catch (err) {
+    // 解析失败本身（超时、连不上、被限流）说明不了账号的事，只认 yt-dlp 明说的那句
+    if (signedIn && COOKIES_INVALID.test(String(err.stderr || ''))) noteLogin(version, false)
     // yt-dlp 错误可能带回带签名的播放地址，仅输出分类后的原因。
     throw ytDlpError(String(err.stderr || ''), { killed: err.killed, code: err.code })
   }
@@ -340,6 +348,12 @@ async function watchPage(videoId) {
       headers:cookie ? { Cookie:cookie } : {} })
     const html = await readText(resp, 6 * 1024 * 1024)
     checkCookieVersion(version)
+    if (/(?:^|; )LOGIN_INFO=/.test(cookie)) {
+      // 官网不认登录状态时照常回 200，同时用 Set-Cookie 把 LOGIN_INFO 清掉（12-04 用乱填的 Cookie 实测）；
+      // 两样都没看到就不下结论。
+      if (/(?:^|,\s*)LOGIN_INFO=;/.test(resp.headers.get('set-cookie') || '')) noteLogin(version, false)
+      else if (html.includes('"LOGGED_IN":true')) noteLogin(version, true)
+    }
     return html
   } catch (err) { throw fetchFailure(err) }
 }

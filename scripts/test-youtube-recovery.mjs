@@ -61,6 +61,7 @@ const field = (raw, name) => new URL(raw).pathname.split('/' + name + '/')[1]?.s
 async function playback({ cookieHeader = '' } = {}) {
   const state = { parses: 0, args: [], requests: [], revoked: false, status: 403, failAt: 'media', newVideo: video, missingSq: false, gate: null }
   state.accountVersion = 0
+  state.loginNotes = []
   const api = await load('extractors/youtube-live/api.js', {
     'node:child_process': subprocess(async (_binary, args) => {
       state.parses++
@@ -74,6 +75,7 @@ async function playback({ cookieHeader = '' } = {}) {
     './cookies.js': {
       hasCookies: () => Boolean(cookieHeader), cookieVersion: 0,
       checkCookieVersion(version) { if (version !== state.accountVersion) throw new Error('YouTube 账号已变更') },
+      hasLogin: () => /LOGIN_INFO=/.test(cookieHeader), noteLogin: (_version, valid) => { state.loginNotes.push(valid) },
       watchCookieHeader: () => cookieHeader, withCookieFile: run => run(cookieHeader ? ['--cookies','/mock/private-jar'] : []),
     },
     './runtime.js': { ytDlpCommand: () => ({ file: '/mock/yt-dlp', args: [] }) },
@@ -84,6 +86,7 @@ async function playback({ cookieHeader = '' } = {}) {
       outboundFetch: async (raw, options) => {
         state.requests.push({ raw, options })
         if (state.networkError) throw Object.assign(new Error('fetch failed'), { cause: { code:state.networkError === true ? 'ECONNREFUSED' : state.networkError } })
+        if (raw.startsWith('https://www.youtube.com/') && state.watchPage) return new Response(state.watchPage.html, { headers:state.watchPage.headers })
         if (raw.startsWith('https://www.youtube.com/')) return new Response('upstream error', { status:state.watchStatus || 403 })
         const sig = field(raw, 'sig')
         const isMaster = raw.includes('/hls_variant/')
@@ -129,6 +132,35 @@ await check('watch pages use the account; old proxy URLs stop before any upstrea
     await assert.rejects(h.fetch(track('A', {expire}), { upstreamHeaders:resolved.upstreamHeaders }), /账号已变更/)
   }
   assert.equal(h.state.requests.length, before)
+})
+
+await check('a watch page tells whether YouTube still accepts the login; failures and anonymous jars say nothing', async () => {
+  // 官网不认登录状态时照常回 200，用 Set-Cookie 把 LOGIN_INFO 清掉（2026-12-04 用乱填的 Cookie 实测的回应）
+  const cleared = new Headers()
+  for (const cookie of ['YSC=x; Domain=.youtube.com; Path=/', 'LOGIN_INFO=; Domain=.youtube.com; Expires=Sat, 09-Mar-2024 15:16:14 GMT; Path=/',
+    'SID=; Domain=.youtube.com; Expires=Sat, 09-Mar-2024 15:16:14 GMT; Path=/']) cleared.append('set-cookie', cookie)
+  const page = loggedIn => `<html><script>ytcfg.set({"LOGGED_IN":${loggedIn}});</script></html>`
+  const read = async (h, watchPage) => { h.state.watchPage = watchPage; await h.api.inspectEvent('https://youtu.be/' + video).catch(() => {}) }
+
+  const signed = await playback({ cookieHeader:'SID=fixture; LOGIN_INFO=fixture' })
+  assert.deepEqual(signed.state.loginNotes, [true], '准备阶段那次 yt-dlp 解析成功、没报 Cookie 失效 = 还认')
+  signed.state.loginNotes.length = 0
+  await read(signed, null)
+  assert.deepEqual(signed.state.loginNotes, [], 'HTTP 403 说明不了账号的事')
+  signed.state.networkError = true
+  await read(signed, null)
+  assert.deepEqual(signed.state.loginNotes, [], '连不上同样不下结论')
+  signed.state.networkError = false
+  await read(signed, { html:page(false), headers:cleared })
+  assert.deepEqual(signed.state.loginNotes, [false], '清掉 LOGIN_INFO = 不认了')
+  await read(signed, { html:page(true), headers:{ 'set-cookie':'YSC=x; Domain=.youtube.com; Path=/' } })
+  assert.deepEqual(signed.state.loginNotes, [false, true], '页面写着已登录 = 还认')
+  await read(signed, { html:page(false), headers:{} })
+  assert.deepEqual(signed.state.loginNotes, [false, true], '两样都没看到，不下结论')
+
+  const anonymous = await playback({ cookieHeader:'SID=fixture' })
+  await read(anonymous, { html:page(false), headers:cleared })
+  assert.deepEqual(anonymous.state.loginNotes, [], '没带登录 Cookie 的请求不评判账号')
 })
 
 for (const status of [401, 403, 410]) await check(`${status} on a cached rendition renews its session and returns media`, async () => {
@@ -404,12 +436,14 @@ await check('admin lists every event with its own 订阅此场 that pins that ev
   checkButton.parentElement = { querySelector: () => feedback }
   const checking = deferred()
   let checkResult = { success:false, reasonCode:'BOT_CHECK', message:'出口被拦：请检查网络出口' }
+  let cookieRejected = ''
   elements.youtubeInput.closest = () => ({ querySelectorAll: () => [checkButton] })
   const live = (videoId, name, status = 'is_live') => ({ channelId: 'UCoMdktPbSTixAyNGwb-UYkQ', videoId, name, status, url: 'https://www.youtube.com/watch?v=' + videoId })
   const extractorPost = async body => {
     posts.push(body)
     if (body.action === 'youtubeRuntime') return { success: true, version: '2026.10.26', managed: true }
     if (body.action === 'youtubeCheck') { await checking.promise; return checkResult }
+    if (body.action === 'youtubeCookies') return { success: true, configured: true, rejected: cookieRejected }
     if (body.action === 'youtubeInspect') return { success: true, item: { channelId: 'UCoMdktPbSTixAyNGwb-UYkQ', name: 'Sky News' },
       events: [live('aaaaaaaaaaa', 'Sky News Live'), live('bbbbbbbbbbb', 'Sky News Ukraine'), live('ccccccccccc', 'Press conference', 'is_upcoming')] }
     return { success: true }
@@ -438,12 +472,18 @@ await check('admin lists every event with its own 订阅此场 that pins that ev
   await checkButton.onclick()
   assert.equal(posts.filter(p => p.action === 'youtubeCheck').length, 1, '重复点击不发起并发检查')
   checking.resolve(); await pending
-  assert.deepEqual({ ...posts.at(-1) }, { action:'youtubeCheck', ref:channelId })
+  assert.deepEqual({ ...posts.findLast(p => p.action === 'youtubeCheck') }, { action:'youtubeCheck', ref:channelId })
+  assert.deepEqual({ ...posts.at(-1) }, { action:'youtubeCookies', op:'status' }, '带账号的检查做完，再读一次账号状态')
+  await new Promise(setImmediate)
+  assert.equal(elements.youtubeCookieState.textContent, '已配置')
   assert.equal(feedback.textContent, checkResult.message, '失败原因就地显示在对应频道下方')
   assert.equal(checkButton.disabled, false)
   checkResult = { success:true, message:'当前直播的播放入口可访问' }
+  cookieRejected = 'YouTube 账号 Cookie 已失效'
   await checkButton.onclick()
   assert.equal(feedback.textContent, checkResult.message)
+  await new Promise(setImmediate)
+  assert.match(elements.youtubeCookieState.textContent, /Cookie 已失效/, '这次检查发现 Cookie 失效，徽标马上跟着变')
   assert.equal(applied.length, before, '只读检查不刷新或覆盖订阅配置')
 })
 console.log(`YouTube recovery: ${passed} checks passed`)

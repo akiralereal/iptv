@@ -95,7 +95,8 @@
  *                                 文本字段声明 headerValue: true，保存时去首尾空白、拦下非法字符。
  *                                 字段说明 hint 写一句话的字符串；三条以上要点写成字符串数组，
  *                                 后台按编号列表显示
- *   credentialCheck       object  要登录的模块（有 secret 字段或 browserLoginFlow）必需：
+ *   credentialCheck       object  要登录的模块（有 secret 字段或 browserLoginFlow，或像 YouTube 那样
+ *                                 单独导入账号文件）必需：
  *                                 { refresh: 刷新时检查凭证并报 meta.credentialRejected,
  *                                   playback: 播放时发现并经 credentialRejected(config) 上报,
  *                                   degrade: 一句话，凭证失效后播放怎么办 }。

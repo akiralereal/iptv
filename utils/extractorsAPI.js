@@ -11,7 +11,7 @@
 import { getExtractorManager } from "./extractorManager.js"
 import { getModule, listModules } from "../extractors/registry.js"
 import { clearAccountCache, checkPlayback as checkYouTubePlayback, clearResolveCache as clearYouTubeCache, eventStatuses as youtubeEventStatuses, inspect as inspectYouTube, inspectEvent as inspectYouTubeEvent, records as youtubeRecords, refOf as youtubeRef } from "../extractors/youtube-live/api.js"
-import { hasCookies, removeCookies, saveCookies } from "../extractors/youtube-live/cookies.js"
+import { credentialRejected as youtubeCookieRejected, hasCookies, removeCookies, saveCookies } from "../extractors/youtube-live/cookies.js"
 import { runtimeStatus as youtubeRuntimeStatus, updateRuntime as updateYouTubeRuntime } from "../extractors/youtube-live/runtime.js"
 import { setSystemFlagAPI } from "./systemConfigAPI.js"
 import { enableBuiltInSources, enableBuiltInSubscriptions } from "../config.js"
@@ -325,7 +325,7 @@ export async function youtubeSubscriptionAPI({ action, url, ref, refs, op, pin, 
       else if (op === 'clear') removeCookies()
       else if (op !== 'status') throw new Error('未知的 Cookie 操作')
       if (op !== 'status') clearAccountCache()
-      return { success:true, configured:hasCookies() }
+      return { success:true, configured:hasCookies(), rejected:youtubeCookieRejected() }
     }
     if (action === 'youtubeInspect') return { success: true, ...await inspectYouTube(url) }
     if (action === 'youtubeCheck') {

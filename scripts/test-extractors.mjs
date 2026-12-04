@@ -1038,9 +1038,11 @@ try {
   check('★ 要登录的模块都声明凭证失效怎么办，并能让后台提醒中心知道（ADD-CHANNELS.md「登录凭证」）', () => {
     // 凭证一定会过期：能降级就降级接着播，播不了的频道照留，两种都必须让后台提醒中心知道。
     // 新加的模块只要有 secret 字段或浏览器登录，就会被这里拦下来要求补齐。
-    const needsLogin = m => (m.configSchema || []).some(field => field.secret) || typeof m.browserLoginFlow?.start === 'function'
+    // YouTube 的账号 Cookie 单独存文件、不在 configSchema 里，前两条认不出来，靠它自己声明的 credentialCheck 进名单
+    const needsLogin = m => (m.configSchema || []).some(field => field.secret) || typeof m.browserLoginFlow?.start === 'function' || Boolean(m.credentialCheck)
     const loginModules = listModules().filter(needsLogin)
-    assert.ok(loginModules.length >= 6, '至少凤凰、四川、咪咕、B 站、央视频、北京')
+    assert.ok(loginModules.length >= 7, '至少凤凰、四川、咪咕、B 站、央视频、北京、YouTube')
+    assert.ok(loginModules.some(m => m.id === 'youtube-live'), 'YouTube 能导入账号 Cookie，同样要声明 credentialCheck')
     const admin = readFileSync(new URL('../web/admin.html', import.meta.url), 'utf8')
     for (const m of loginModules) {
       const c = m.credentialCheck
@@ -1048,6 +1050,11 @@ try {
       assert.ok(c.refresh === true || c.playback === true, `${m.id} 刷新时和播放时都不检查凭证，失效了后台无从得知`)
       assert.ok(typeof c.degrade === 'string' && c.degrade.trim(), `${m.id} 没写凭证失效后播放怎么办`)
       if (c.playback) assert.equal(typeof m.credentialRejected, 'function', `${m.id} 声明播放时检查，却没实现 credentialRejected(config)`)
+      // YouTube 的账号徽标由 Cookie 状态接口驱动，接口返回的 rejected 就是模块的 credentialRejected()
+      if (m.helper === 'youtube-subscriptions') {
+        assert.match(admin, /result\.rejected \? '⚠️ Cookie 已失效/, 'YouTube 的账号徽标没跟着 Cookie 失效变')
+        continue
+      }
       // 登录徽标跟着失效状态变（央视频的徽标由后台实时检查登录态驱动，不在此列）
       if (m.helper && m.helper !== 'yangshipin-login') {
         const start = admin.indexOf(`if (key === '${m.helper}')`)

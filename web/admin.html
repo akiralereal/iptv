@@ -5611,6 +5611,19 @@
             const clearBtn = document.getElementById('youtubeCookieClear');
             const cookieState = document.getElementById('youtubeCookieState');
             const cookieFeedback = document.getElementById('youtubeCookieFeedback');
+            function showAccount(result) {
+                // 带账号的请求发现 YouTube 不认这份 Cookie 时，服务端记下结论（同一句也进提醒中心）
+                cookieState.textContent = result.rejected ? '⚠️ Cookie 已失效 · 请替换' : result.configured ? '已配置' : '当前匿名 · 可直接观看公开直播';
+                importBtn.textContent = result.configured ? '替换 cookies.txt' : '导入 cookies.txt';
+                clearBtn.hidden = !result.configured;
+            }
+            // 查看场次、检查播放、场次状态都是带账号的请求：做完再读一次，Cookie 失效了徽标马上跟着变
+            function recheckAccount() {
+                const revision = accountRevision;
+                extractorPost({ action: 'youtubeCookies', op: 'status' }).then(result => {
+                    if (input.isConnected && revision === accountRevision && result.success) showAccount(result);
+                }).catch(() => {});
+            }
             async function account(op, selected) {
                 importBtn.disabled = clearBtn.disabled = true;
                 try {
@@ -5619,9 +5632,7 @@
                     const result = await extractorPost({ action: 'youtubeCookies', op, ...fields });
                     if (!input.isConnected) return;
                     if (!result.success) throw new Error(result.message || '读取账号配置失败');
-                    cookieState.textContent = result.configured ? '已配置' : '当前匿名 · 可直接观看公开直播';
-                    importBtn.textContent = result.configured ? '替换 cookies.txt' : '导入 cookies.txt';
-                    clearBtn.hidden = !result.configured;
+                    showAccount(result);
                     if (op !== 'status') {
                         accountRevision++;
                         events.replaceChildren();
@@ -5677,7 +5688,10 @@
                         events.append(p);
                     }
                 } catch { feedback.textContent = '无法连接源管理接口'; }
-                finally { busy = false; controls.forEach(el => { el.disabled = false; }); }
+                finally {
+                    busy = false; controls.forEach(el => { el.disabled = false; });
+                    if (action === 'youtubeInspect' || action === 'youtubeCheck') recheckAccount();
+                }
             }
             document.getElementById('youtubeInspect').onclick = () => submit('youtubeInspect', { url: input.value });
             document.getElementById('youtubeAdd').onclick = () => submit('youtubeAdd', { url: input.value });
@@ -5714,7 +5728,7 @@
                     button.onclick = () => submit('youtubeRemove', { refs: done });
                     bar.append(`有 ${done.length} 场固定场次已经结束或失效，留着打开只会提示已结束。`, button);
                     bar.hidden = false;
-                }).catch(() => {});
+                }).catch(() => {}).then(recheckAccount);
             }
 
             refreshStatuses();

@@ -299,7 +299,8 @@ async function resolveFresh(room, ctx) {
   return {
     url: url.href,
     desc: `斗鱼「${page.name}」${actual}地址获取成功${capped ? '（未登录官方最高只给到这一档）' : ''}`,
-    relayHls: true,
+    // 不要 relayHls（issue #260，见 index.js toChannel）：302 给播放器，按播放器自己的网络分 CDN 节点。
+    // 清单和分片实测不校验 Referer / UA；这组请求头只在兼容版订阅、旧 /relay/ 地址由本机取清单时用上。
     upstreamHeaders: { Referer: REFERER, 'User-Agent': UA },
   }
 }

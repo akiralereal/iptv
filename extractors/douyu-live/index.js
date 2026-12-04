@@ -49,7 +49,9 @@ function toChannel(room) {
     // 未开播的手动房间照样列出，播放时现查
     name: room.offline ? `${room.nick || `斗鱼 ${room.roomId}`} · 未开播` : room.name || `斗鱼 ${room.roomId}`,
     deferredRef: `douyu-${room.roomId}`,
-    relayHls: true,
+    // 不标 relayHls：播放时 302 到官方主清单，由播放器自己取（issue #260）。斗鱼的华为云
+    // CDN 按取主清单的那方分边缘节点，并把子清单写死在那个节点上；本机代取的话，服务器
+    // 在移动网、播放器在电信网时，分片也只能去移动节点拉。
     logo: room.logo || '',
     groupTitle: DOUYU_GROUP,
   }
@@ -60,6 +62,10 @@ export default {
   name: '斗鱼直播',
   description: '按斗鱼官网分类加入热门直播间，也可手动指定房间；匿名播放时即时生成短效 HLS。',
   category: 'live',
+  // 1：频道地址从 /relay/douyu-<房间>.m3u8 改成 302 的 /douyu-<房间>（issue #260），旧磁盘缓存启动时重抓
+  catalogVersion: 1,
+  // 兼容版订阅（?relay=1/2）的播放器不跟随 302，照旧由本机取清单
+  compatRelay: true,
   // 纯直播：地址上的查询参数（?quality= 等）不当回看参数拼进签名地址
   capabilities: { cache: 'disk', resolve: true, epg: false, catchup: false },
   defaultRefreshMinutes: 30,

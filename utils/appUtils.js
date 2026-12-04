@@ -354,6 +354,13 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
     // 带 .m3u8 后缀：极影视等播放器按 URL 后缀识别流格式，无后缀会被判定不可播（issue #98 追踪）
     const seg = String(relay) === '2' ? 'proxy' : 'relay'
     result.content = `${result.content}`.replace(/\$\{replace\}\/(\d+)/g, '${replace}/' + seg + '/$1.m3u8')
+    // 平时 302、由播放器自己取清单的模块（斗鱼，issue #260），声明了 compatRelay 的在这里改回
+    // /relay/ 清单直出；relay=2 是否再升级成全代理，交给下面 relayProxyCompatible 判断。
+    // 只认整行地址（后面是行尾、空白或 ?），/relay/、/proxy/、属性值里的本机地址都不动。
+    result.content = `${result.content}`.replace(
+      /\$\{replace\}\/([a-z][a-z0-9_-]{0,63})(?=[\s?]|$)/gm,
+      (whole, ref) => resolverFor(ref)?.compatRelay === true ? `\${replace}/relay/${ref}.m3u8` : whole,
+    )
     if (String(relay) === '2') {
       // 命名空间模块通常已经把地址写成 /relay/<ref>.m3u8。只有模块明确确认
       // 服务端也能拉取其分片时才升级，避免破坏央视频等拒绝服务端分片的 CDN。

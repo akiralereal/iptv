@@ -210,6 +210,36 @@ check('?relay=2 输出全代理，并只升级明确兼容的命名空间 relay 
   assert.ok(plain.includes('http://192.168.3.37:1905/relay/gansu-1.m3u8'), plain)
 })
 
+check('斗鱼平时 302；兼容版订阅改回 /relay/ 清单直出，没声明 compatRelay 的 302 频道不动（issue #260）', () => {
+  writeFileSync(join(DATA_DIR, 'interface.txt'), [
+    '#EXTM3U x-tvg-url="${replace}/playback.xml"',
+    '#EXTINF:-1 tvg-id="斗鱼测试" group-title="斗鱼",斗鱼测试',
+    '${replace}/douyu-9999',
+    '#EXTINF:-1 tvg-id="斗鱼画质" group-title="斗鱼",斗鱼画质',
+    '${replace}/douyu-1234?quality=0',
+    '#EXTINF:-1 tvg-id="斗鱼旧缓存" group-title="斗鱼",斗鱼旧缓存',
+    '${replace}/relay/douyu-5678.m3u8',
+    '#EXTINF:-1 tvg-id="B站" group-title="B站",B站',
+    '${replace}/relay/bili-6.m3u8',
+    '#EXTINF:-1 tvg-id="山东市县" group-title="山东",山东市县',
+    '${replace}/sdcounty-171-2',
+    '',
+  ].join('\n'))
+  const headers = { host: '192.168.3.37:1905' }
+  const plain = interfaceStr('/interface.m3u', headers, '', '', '', '', '').content.toString()
+  assert.ok(plain.includes('http://192.168.3.37:1905/douyu-9999\n'), plain)
+  assert.ok(plain.includes('http://192.168.3.37:1905/douyu-1234?quality=0'), plain)
+  for (const relay of ['1', '2']) {
+    const out = interfaceStr('/interface.m3u', headers, '', '', '', '', relay).content.toString()
+    assert.ok(out.includes('http://192.168.3.37:1905/relay/douyu-9999.m3u8\n'), `relay=${relay} ${out}`)
+    assert.ok(out.includes('http://192.168.3.37:1905/relay/douyu-1234.m3u8?quality=0'), `relay=${relay} ${out}`)
+    assert.ok(out.includes('http://192.168.3.37:1905/relay/douyu-5678.m3u8'), `relay=${relay} 斗鱼不升级全代理 ${out}`)
+    assert.ok(out.includes('http://192.168.3.37:1905/relay/bili-6.m3u8'), `relay=${relay} ${out}`)
+    assert.ok(out.includes('http://192.168.3.37:1905/sdcounty-171-2\n'), `relay=${relay} 山东市县必须 302，没声明的不改 ${out}`)
+    assert.ok(out.includes('x-tvg-url="http://192.168.3.37:1905/playback.xml"'), out)
+  }
+})
+
 check('模块可直接写入命名空间全代理地址，replace 后保持单段安全 ref', () => {
   writeFileSync(join(DATA_DIR, 'interface.txt'), [
     '#EXTM3U x-tvg-url="${replace}/playback.xml"',

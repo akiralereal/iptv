@@ -818,6 +818,7 @@ async function handleRequest(req, res) {
           case 'youtubeAdd':
           case 'youtubeRemove':
           case 'youtubeStatus':
+          case 'youtubeCookies':
           case 'youtubeRuntime':
             result = await youtubeSubscriptionAPI(data)
             break

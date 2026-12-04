@@ -128,7 +128,7 @@ assert.match(ytDlpError(tooMany,{proxied:true}).message,/限制了当前出口�
 assert.match(ytDlpError(tooMany,{proxied:false}).message,/限制了当前出口或访客会话.*网络代理/)
 assert.ok(ytDlpError(botCheck).exitBlocked && ytDlpError(tooMany).exitBlocked,'人机验证与限流标为出口被拦，播放侧据此冷却')
 assert.ok(!ytDlpError('ERROR: [youtube] x: Some new extractor failure').exitBlocked)
-assert.match(ytDlpError('ERROR: [youtube] x: Join this channel to get access to members-only content').message,/需要会员权限.*普通登录不一定可用/)
+assert.match(ytDlpError('ERROR: [youtube] x: Join this channel to get access to members-only content').message,/需要会员权限.*cookies.txt/)
 for (const net of ['ERROR: Unable to download webpage: <urlopen error [Errno 111] Connection refused>', 'ERROR: [youtube] x: Read timed out. (read timeout=12.0)',
   "ERROR: Unable to download API page: ('Cannot connect to proxy.', ConnectionResetError(54, 'Connection reset by peer'))", 'Tunnel connection failed: 502 Bad Gateway']) {
   assert.match(ytDlpError(net).message,/网络代理/,net)
@@ -144,11 +144,11 @@ const reasons = [
   ['YouTube is requiring a captcha challenge before playback', 'BOT_CHECK', /人机验证/],
   ['HTTP Error 429: Too Many Requests', 'RATE_LIMITED', /请求受限/],
   ["This content isn't available, try again later. The current session has been rate-limited", 'RATE_LIMITED', /请求受限/],
-  ['Sign in to confirm your age', 'LOGIN_REQUIRED', /年龄验证.*浏览器登录不会同步/],
+  ['Sign in to confirm your age', 'LOGIN_REQUIRED', /年龄验证.*cookies.txt/],
   ['This video is age-restricted', 'LOGIN_REQUIRED', /年龄验证/],
   ['Join this channel to get access to members-only content', 'MEMBERS_ONLY', /需要会员权限/],
   ['Private video. Sign in if you have been granted access', 'PRIVATE_VIDEO', /仅获授权的账号/],
-  ['Sign in to watch this video', 'LOGIN_REQUIRED', /需要登录.*仅支持匿名公开直播/],
+  ['Sign in to watch this video', 'LOGIN_REQUIRED', /需要登录.*cookies.txt/],
   ['The uploader has not made this video available in your country', 'GEO_RESTRICTED', /地区限制/],
   ['This video is not available in your country', 'GEO_RESTRICTED', /地区限制/],
   ['This live event will begin in 3 hours', 'NOT_LIVE', /未开播/],

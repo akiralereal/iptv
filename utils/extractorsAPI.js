@@ -10,7 +10,8 @@
  */
 import { getExtractorManager } from "./extractorManager.js"
 import { getModule, listModules } from "../extractors/registry.js"
-import { checkPlayback as checkYouTubePlayback, clearResolveCache as clearYouTubeCache, eventStatuses as youtubeEventStatuses, inspect as inspectYouTube, inspectEvent as inspectYouTubeEvent, records as youtubeRecords, refOf as youtubeRef } from "../extractors/youtube-live/api.js"
+import { clearAccountCache, checkPlayback as checkYouTubePlayback, clearResolveCache as clearYouTubeCache, eventStatuses as youtubeEventStatuses, inspect as inspectYouTube, inspectEvent as inspectYouTubeEvent, records as youtubeRecords, refOf as youtubeRef } from "../extractors/youtube-live/api.js"
+import { hasCookies, removeCookies, saveCookies } from "../extractors/youtube-live/cookies.js"
 import { runtimeStatus as youtubeRuntimeStatus, updateRuntime as updateYouTubeRuntime } from "../extractors/youtube-live/runtime.js"
 import { setSystemFlagAPI } from "./systemConfigAPI.js"
 import { enableBuiltInSources, enableBuiltInSubscriptions } from "../config.js"
@@ -315,10 +316,17 @@ export const importBrowserLoginAPI = (id, payload) => {
 }
 
 /** 查询只返回公开频道/场次标识。增删复用模块配置、刷新和订阅生成流程。 */
-export async function youtubeSubscriptionAPI({ action, url, ref, refs, op, pin }) {
+export async function youtubeSubscriptionAPI({ action, url, ref, refs, op, pin, payload }) {
   try {
     const manager = getExtractorManager()
     const module = getModule('youtube-live')
+    if (action === 'youtubeCookies') {
+      if (op === 'import') saveCookies(payload)
+      else if (op === 'clear') removeCookies()
+      else if (op !== 'status') throw new Error('未知的 Cookie 操作')
+      if (op !== 'status') clearAccountCache()
+      return { success:true, configured:hasCookies() }
+    }
     if (action === 'youtubeInspect') return { success: true, ...await inspectYouTube(url) }
     if (action === 'youtubeCheck') {
       const config = manager.effectiveConfig(module)

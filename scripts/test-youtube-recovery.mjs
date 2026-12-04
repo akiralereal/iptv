@@ -58,8 +58,9 @@ const track = (sig, { itag = '232', language = 'en', id = video, expire = expiry
 const segment = (sig, { itag = '232', language = 'en', sq = '42', id = video } = {}) =>
   `https://rr3---sn-test.googlevideo.com/videoplayback/expire/${expiry}/id/${id}.1/itag/${itag}/xtags/${language}/sq/${sq}/sig/${sig}/seg.ts`
 const field = (raw, name) => new URL(raw).pathname.split('/' + name + '/')[1]?.split('/')[0]
-async function playback() {
+async function playback({ cookieHeader = '' } = {}) {
   const state = { parses: 0, args: [], requests: [], revoked: false, status: 403, failAt: 'media', newVideo: video, missingSq: false, gate: null }
+  state.accountVersion = 0
   const api = await load('extractors/youtube-live/api.js', {
     'node:child_process': subprocess(async (_binary, args) => {
       state.parses++
@@ -70,6 +71,11 @@ async function playback() {
         formats: [{ protocol: 'm3u8_native', vcodec: 'avc1', manifest_url: master(state.parses === 1 ? 'A' : 'B') }] }) }
     }),
     'node:crypto': crypto, 'node:util': util,
+    './cookies.js': {
+      hasCookies: () => Boolean(cookieHeader), cookieVersion: 0,
+      checkCookieVersion(version) { if (version !== state.accountVersion) throw new Error('YouTube 账号已变更') },
+      watchCookieHeader: () => cookieHeader, withCookieFile: run => run(cookieHeader ? ['--cookies','/mock/private-jar'] : []),
+    },
     './runtime.js': { ytDlpCommand: () => ({ file: '/mock/yt-dlp', args: [] }) },
     '../../utils/replaceToken.js': { hasReplaceToken }, '../../utils/hlsTopFirst.js': { topVariantFirst },
     '../../utils/hlsProxy.js': { fetchUpstreamResponse },
@@ -106,6 +112,24 @@ async function playback() {
   state.requests.length = 0
   return { api, state, fetch, item, config }
 }
+
+await check('watch pages use the account; old proxy URLs stop before any upstream request on account change', async () => {
+  const h = await playback({ cookieHeader:'SID=fixture' })
+  await assert.rejects(h.api.inspectEvent('https://youtu.be/' + video))
+  const watch = h.state.requests.at(-1)
+  assert.equal(watch.options.headers.Cookie, 'SID=fixture')
+  assert.equal(watch.options.redirect, 'error')
+  const resolved = await h.api.resolve(h.api.refOf(h.item), { config:h.config })
+  assert.ok(resolved.url)
+  assert.ok(h.state.args.every(args => args.includes('--cookies /mock/private-jar') && !args.includes('SID=')))
+  assert.ok(!Object.keys(resolved.upstreamHeaders(track('A'))).some(key => key.toLowerCase() === 'cookie'))
+  h.state.accountVersion++
+  const before = h.state.requests.length
+  for (const expire of [1,expiry]) {
+    await assert.rejects(h.fetch(track('A', {expire}), { upstreamHeaders:resolved.upstreamHeaders }), /账号已变更/)
+  }
+  assert.equal(h.state.requests.length, before)
+})
 
 for (const status of [401, 403, 410]) await check(`${status} on a cached rendition renews its session and returns media`, async () => {
   const h = await playback(); h.state.revoked = true; h.state.status = status
@@ -328,6 +352,7 @@ async function adminRuntime(extractorPost) {
   const admin = readFileSync(new URL('web/admin.html', root), 'utf8')
   const source = admin.match(/^ {8}function initYouTubeSubscriptions\([^]*?^ {8}\}/m)[0]
   const elements = Object.fromEntries(['youtubeInput','youtubeEvents','youtubeInspect','youtubeAdd',
+    'youtubeCookieFile','youtubeCookieImport','youtubeCookieClear','youtubeCookieState','youtubeCookieFeedback','youtubeEnded',
     'youtubeRuntimeText','youtubeRuntimeCheck','youtubeRuntimeUpdate'].map(id => [id, {isConnected:true,hidden:true}]))
   const context = vm.createContext({ document: {getElementById:id=>elements[id],querySelectorAll:()=>[]}, extractorPost })
   vm.runInContext(source + '\ninitYouTubeSubscriptions()', context)
@@ -369,6 +394,7 @@ await check('admin lists every event with its own 订阅此场 that pins that ev
     append(...items) { for (const item of items) typeof item === 'string' ? this.textContent += item : this.children.push(item) },
     replaceChildren() { this.children = []; this.textContent = '' } })
   const elements = Object.fromEntries(['youtubeInput','youtubeEvents','youtubeInspect','youtubeAdd',
+    'youtubeCookieFile','youtubeCookieImport','youtubeCookieClear','youtubeCookieState','youtubeCookieFeedback','youtubeEnded',
     'youtubeRuntimeText','youtubeRuntimeCheck','youtubeRuntimeUpdate'].map(id => [id, node()]))
   elements.youtubeInput.value = 'https://www.youtube.com/@SkyNews'
   elements.youtubeInput.closest = () => ({ querySelectorAll: () => [] })

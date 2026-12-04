@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { outboundFetch, outboundProxyKey, outboundProxyUrl, ytDlpProxyArg } from '../../utils/outboundProxy.js'
+import { checkCookieVersion, cookieVersion, hasCookies, watchCookieHeader, withCookieFile } from './cookies.js'
 import { ytDlpCommand } from './runtime.js'
 import { fetchUpstreamResponse } from '../../utils/hlsProxy.js'
 import { topVariantFirst } from '../../utils/hlsTopFirst.js'
@@ -22,7 +23,7 @@ const watchUrl = id => site + '/watch?v=' + id
 const channelUrl = id => site + '/channel/' + id
 class NoStreamsTab extends Error {}
 class Offline extends Error {
-  constructor(message = '未开播：频道当前没有公开直播，订阅已保留，开播后重新打开即可', reasonCode = 'NOT_LIVE') {
+  constructor(message = '未开播：频道当前没有可观看的直播，订阅已保留，开播后重新打开即可', reasonCode = 'NOT_LIVE') {
     super(message)
     this.reasonCode = reasonCode
   }
@@ -133,16 +134,16 @@ function restrictionError(reason, proxied = Boolean(outboundProxyUrl())) {
     return restricted('GEO_RESTRICTED', '地区限制：此直播不向部署机器当前出口所在地区开放，请确认官方支持的播放地区')
   }
   if (/confirm your age|age[- ]restrict|verify your age|年龄验证|年龄限制/i.test(reason)) {
-    return restricted('LOGIN_REQUIRED', '需要登录：此直播要求账号年龄验证。模块目前仅支持匿名公开直播，请在 YouTube 官方页面登录观看；浏览器登录不会同步到模块')
+    return restricted('LOGIN_REQUIRED', '需要登录：此直播要求账号年龄验证。请确认账号已完成年龄验证，并在模块中导入或替换该账号的 cookies.txt')
   }
   if (/members[- ]only|join this channel|channel['’]s members|YouTube Premium|会员专享/i.test(reason)) {
-    return restricted('MEMBERS_ONLY', '需要会员权限：此直播仅向有对应权限的账号开放，普通登录不一定可用。模块目前仅支持匿名公开直播，请在 YouTube 官方页面观看')
+    return restricted('MEMBERS_ONLY', '需要会员权限：此直播仅向有对应权限的账号开放，请确认账号具有对应会员权限，并在模块中导入或替换该账号的 cookies.txt')
   }
   if (/private video|video is private|私享视频|私人影片/i.test(reason)) {
-    return restricted('PRIVATE_VIDEO', '需要访问权限：此直播设为私享，仅获授权的账号可以观看。模块目前仅支持匿名公开直播，请在 YouTube 官方页面确认权限')
+    return restricted('PRIVATE_VIDEO', '需要访问权限：此直播设为私享，仅获授权的账号可以观看。请在官方页面确认账号有权观看，并在模块中导入或替换该账号的 cookies.txt')
   }
   if (/sign[ -]?in|log[ -]?in|authentication required|需要登录|登入/i.test(reason)) {
-    return restricted('LOGIN_REQUIRED', '需要登录：YouTube 明确要求登录后访问此内容。模块目前仅支持匿名公开直播，请在官方页面登录确认；浏览器登录不会同步到模块')
+    return restricted('LOGIN_REQUIRED', '需要登录：YouTube 明确要求登录后访问此内容。请在模块中导入或替换有权观看此内容的账号的 cookies.txt')
   }
 }
 
@@ -205,16 +206,18 @@ function fetchFailure(err, media = false) {
 
 async function metadata(url, args) {
   const { file, args: command } = ytDlpCommand()
+  const version = cookieVersion
   let data
   try {
-    const result = await run(file, [...command, '--ignore-config', '--no-cache-dir', '--skip-download', '--dump-single-json',
+    const result = await withCookieFile(cookieArgs => run(file, [...command, '--ignore-config', '--no-cache-dir', '--skip-download', '--dump-single-json',
       '--socket-timeout', '12', '--retries', '0', '--extractor-retries', '0', '--js-runtimes', 'node:' + process.execPath,
-      '--proxy', ytDlpProxyArg(), ...args, '--', url], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 })
+      '--proxy', ytDlpProxyArg(), ...cookieArgs, ...args, '--', url], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 }))
     data = result.stdout
   } catch (err) {
     // yt-dlp 错误可能带回带签名的播放地址，仅输出分类后的原因。
     throw ytDlpError(String(err.stderr || ''), { killed: err.killed, code: err.code })
   }
+  checkCookieVersion(version)
   try { return JSON.parse(data) } catch { throw new Error('YouTube 解析结果不是有效的频道或场次数据') }
 }
 
@@ -279,17 +282,18 @@ function parseChannel(data, expectedId) {
   return channel
 }
 
-export function parseBroadcasts(data, expectedId) {
+export function parseBroadcasts(data, expectedId, signedIn = false) {
   const channel = parseChannel(data, expectedId)
   if (!Array.isArray(data.entries)) throw new Error('频道身份与直播列表不符')
   const events = data.entries.filter(v => videoPattern.test(v?.id) && (!v.channel_id || v.channel_id === channel.channelId) &&
-    (!v.availability || ['public','unlisted'].includes(v.availability)) && ['is_live','is_upcoming'].includes(v.live_status))
+    (signedIn || !v.availability || ['public','unlisted'].includes(v.availability)) && ['is_live','is_upcoming'].includes(v.live_status))
     .map(v => ({ ...record(channel.channelId, v.id, v.title), status: v.live_status, url: watchUrl(v.id) }))
   return { channel, events }
 }
 
 async function broadcasts(base, expectedId, read = metadata) {
-  try { return parseBroadcasts(await read(base + '/streams', ['--flat-playlist','--playlist-end','40']), expectedId) }
+  const signedIn = hasCookies()
+  try { return parseBroadcasts(await read(base + '/streams', ['--flat-playlist','--playlist-end','40']), expectedId, signedIn) }
   catch (err) {
     if (!(err instanceof NoStreamsTab)) throw err
     const data = await read(base, ['--flat-playlist','--playlist-end','1'])
@@ -330,8 +334,13 @@ export async function inspectEvent(raw, { readWatchPage = watchPage } = {}) {
 
 async function watchPage(videoId) {
   try {
-    const resp = await outboundFetch(watchUrl(videoId), { redirect:'error', signal:AbortSignal.timeout(12000) })
-    return await readText(resp, 6 * 1024 * 1024)
+    const version = cookieVersion
+    const cookie = watchCookieHeader()
+    const resp = await outboundFetch(watchUrl(videoId), { redirect:'error', signal:AbortSignal.timeout(12000),
+      headers:cookie ? { Cookie:cookie } : {} })
+    const html = await readText(resp, 6 * 1024 * 1024)
+    checkCookieVersion(version)
+    return html
   } catch (err) { throw fetchFailure(err) }
 }
 
@@ -390,9 +399,9 @@ export function mediaUrl(raw) {
   return u.href
 }
 
-export function parseLive(data, item, expectedVideoId) {
+export function parseLive(data, item, expectedVideoId, signedIn = false) {
   const availability = { needs_auth: 'Sign in', subscriber_only: 'members-only', premium_only: 'YouTube Premium', private: 'Private video' }[data.availability]
-  if (availability) throw restrictionError(availability)
+  if (availability && !(signedIn && data.formats?.length)) throw restrictionError(availability)
   if (['was_live', 'post_live'].includes(data.live_status)) throw new Offline('直播已结束：请关注频道等待下一场，或移除此固定场次', 'LIVE_ENDED')
   if (data.live_status === 'is_upcoming') throw new Offline('未开播：这场直播尚未开始，订阅已保留，开播后重新打开即可')
   if (data.live_status !== 'is_live') throw failure('EXTRACTION_FAILED', '无法确认此条目是正在播出的直播，请在 YouTube 官方页面确认场次，并在模块中检查更新')
@@ -427,13 +436,14 @@ export function parseLive(data, item, expectedVideoId) {
  */
 const MUXED_CLIENT = ['--extractor-args', 'youtube:player_client=mweb']
 export async function liveInfo(item, videoId, { muxed = false } = {}, read = metadata) {
+  const signedIn = hasCookies()
   if (muxed) {
-    try { return parseLive(await read(watchUrl(videoId), ['--no-playlist', ...MUXED_CLIENT]), item, videoId) }
+    try { return parseLive(await read(watchUrl(videoId), ['--no-playlist', ...MUXED_CLIENT]), item, videoId, signedIn) }
     catch (err) {
       if (err instanceof Offline || err.exitBlocked || err.unreachable || err.noClientFallback) throw err
     }
   }
-  return parseLive(await read(watchUrl(videoId), ['--no-playlist']), item, videoId)
+  return parseLive(await read(watchUrl(videoId), ['--no-playlist']), item, videoId, signedIn)
 }
 const muxedOf = config => config?.muxedAudio === true
 
@@ -447,9 +457,15 @@ const LIVE_ID_TTL = 10 * 60 * 1000
 // 代理软件里换节点（地址不变）要等这 1 分钟过去。
 const EXIT_COOLDOWN = 60 * 1000
 const exitCooldowns = new Map()   // outboundProxyKey → { until, message }
-export const clearResolveCache = () => { sessions.clear(); liveIds.clear(); exitCooldowns.clear() }
+export function clearAccountCache() {
+  sessions.clear()
+  liveIds.clear()
+  statusCache.clear()
+}
+export const clearResolveCache = () => { clearAccountCache(); exitCooldowns.clear() }
 async function session(item, exactId, rejected, muxed = false) {
   // 播放地址绑定解析时的出口 IP：换了代理，旧解析结果拿去取分片只会 403
+  const version = cookieVersion
   const exit = outboundProxyKey()
   const key = refOf(item) + ':' + (exactId || '') + ':' + exit + (muxed ? ':muxed' : '')
   const cached = sessions.get(key)
@@ -483,6 +499,7 @@ async function session(item, exactId, rejected, muxed = false) {
       }
     }
     live ||= await liveInfo(item, videoId, { muxed })
+    checkCookieVersion(version)
     if (!exactId && !item.videoId) {
       if (liveIds.size >= 512) liveIds.delete(liveIds.keys().next().value)
       liveIds.set(item.channelId, { videoId: live.videoId, until: Date.now() + LIVE_ID_TTL })
@@ -566,6 +583,7 @@ function configured(ref, config) {
 }
 export async function resolve(ref, {config}) {
   try {
+    const version = cookieVersion
     const item = configured(ref, config)
     const muxed = muxedOf(config)
     let live = await session(item, undefined, undefined, muxed)
@@ -578,8 +596,11 @@ export async function resolve(ref, {config}) {
     }
     // 「最高画质」上限：视频全程经服务器和代理转发，限了能省带宽和代理流量；0 = 不限
     const maxHeight = Number(config?.maxHeight) || 0
+    checkCookieVersion(version)
+    // Previously registered media URLs must stop working after an account change.
+    const upstreamHeaders = raw => { checkCookieVersion(version); return live.upstreamHeaders(raw) }
     return { url:live.url, manifestUrl:live.url, manifestText:topVariantFirst(master, { highestOnly: true, maxHeight }), proxyHls:true,
-      upstreamHeaders:live.upstreamHeaders, upstreamUrlTransform:mediaUrl }
+      upstreamHeaders, upstreamUrlTransform:mediaUrl }
   } catch (err) {
     const status = err instanceof RemovedSubscription ? 404 : err instanceof Offline ? 503 : 502
     // 出口被拦只记一行：同一次解析失败由并发请求共用同一个 Error，第一个请求打红字，其余和冷却期内的重试静默
@@ -617,6 +638,8 @@ export function renewedLink(text, base, old, segment = false) {
 
 export async function fetchProxyMedia(ref, config, raw, options) {
   mediaUrl(raw)
+  // Check even when an expired URL needs renewing before the first HTTP request.
+  if (typeof options.upstreamHeaders === 'function') options.upstreamHeaders(raw)
   const item = configured(ref, config)
   const request = async (url, headers = options.upstreamHeaders) => {
     const res = await fetchUpstreamResponse(url, { ...options, upstreamHeaders:headers, fetchImpl:outboundFetch })

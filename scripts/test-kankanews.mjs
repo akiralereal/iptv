@@ -143,14 +143,22 @@ for (const [mutate, message] of [
 }
 // ---- 全代理回源：CDN 对同一 token 约 1 秒超过 10 次就整张作废（2026-12-03 实测） ----
 const MANIFEST = '#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXTINF:8,\nseg-1\n'
-function upstream(status = 200) {
+function upstream(status = 200, headers = { 'Content-Type': 'application/vnd.apple.mpegurl' }) {
   const calls = []
   const fetchImpl = async (url, options) => {
     calls.push({ url, at: Date.now(), method: options.method })
     await new Promise(resolve => setTimeout(resolve, 20))
-    return new Response(status === 200 ? MANIFEST : '', { status, headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } })
+    return new Response(status === 200 ? MANIFEST : null, { status, headers })
   }
   return { calls, fetchImpl }
+}
+{
+  // 腾讯、火山 CDN 的 403 是空正文、不带类型；转回来不能凭空多出 text/plain，日志才看得出是 CDN 回的
+  clearMediaState()
+  const rejected = await fetchProxyMedia('kankanews-12', {}, stream('bare-403'), { fetchImpl: upstream(403, {}).fetchImpl })
+  assert.equal(rejected.status, 403)
+  assert.equal(rejected.headers.get('content-type'), null, '上游没给类型，转回来也不带')
+  assert.equal(await rejected.text(), '')
 }
 {
   clearMediaState()

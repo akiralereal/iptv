@@ -58,7 +58,9 @@ function noteRejected(ref, token, status) {
 }
 
 function replay(snapshot) {
-  const response = new Response(snapshot.body, { status: snapshot.status, headers: snapshot.headers })
+  // 正文传 Buffer 不传字符串：字符串正文会被自动补上 text/plain;charset=UTF-8，腾讯、火山 CDN 的
+  // 403 本来是空正文、不带类型，日志里就成了「403（text/plain）」，看着像中间有别的设备在拦（12-05 误判过）
+  const response = new Response(Buffer.from(snapshot.body), { status: snapshot.status, headers: snapshot.headers })
   // fetchHls / fetchNested 用 resp.url 作相对地址基准；合成的 Response 没有 url，补上上游最终地址
   Object.defineProperty(response, 'url', { value: snapshot.url })
   return response

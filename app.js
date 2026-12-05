@@ -1426,6 +1426,11 @@ async function handleRequest(req, res) {
   const localMediaPath = routeUrl.split('?')[0]
   const localMediaModule = localRequestHandlerFor(localMediaPath)
   if (localMediaModule) {
+    if (localMediaModule.playbackRequiresEnabled && !getExtractorManager().isModuleEnabled(localMediaModule)) {
+      res.writeHead(404)
+      res.end()
+      return
+    }
     const local = await localMediaModule.handleLocalRequest({
       path: localMediaPath,
       // 带查询串的原始路由（弹幕接口要 ?cursor= / ?part=）；path 仍是去掉查询串的

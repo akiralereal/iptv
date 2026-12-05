@@ -2,6 +2,10 @@
 
 本文件记录 iPTV 各版本的更新内容，最新版本在最上方。自 v4.4.0 起每个版本也同步发布在 [GitHub Releases](https://github.com/akiralereal/iptv/releases)。
 
+### 待发布
+
+- **恢复虎牙直播。** 服务端通过虎牙 HS 线路取流。更新服务端后，刷新原来的 M3U 订阅，在「虎牙」分组点频道即可播放，Ceau 无需更新。播放中断网时，恢复联网后可在原频道点一次「重试」继续观看。
+
 ### v5.9.0 (2026-12-05)
 
 本次为「**Kodi、IPTVnator 回看兼容版订阅**」版本：Kodi、IPTVnator 有了专用的订阅地址 `/interface.m3u?catchup=shift`，咪咕频道的回看改成它们认的写法；YouTube 直播可以一次关注多个频道、一次订阅多场；另修复失效检测后「一键隐藏失效频道」不起作用、上海新闻综合的咪咕备用线路消失。从 v5.8.0 之前的版本直接升级的，[v5.8.0](https://github.com/akiralereal/iptv/releases/tag/v5.8.0)（移进分组的同名频道排在一起）和 [v5.7.1](https://github.com/akiralereal/iptv/releases/tag/v5.7.1)（YouTube 账号 Cookie 失效会提醒）的内容同样生效。拉取新镜像、重建容器后即生效（只重启容器不会换成新版本），现有配置无需改动。

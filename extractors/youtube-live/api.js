@@ -254,10 +254,36 @@ export function record(channelId, videoId, title) {
 export function refOf(item) {
   return 'yt-' + createHash('sha256').update(item.videoId || item.channelId).digest('hex').slice(0, 24)
 }
+export const MAX_SUBSCRIPTIONS = 100
+/** 订阅满了。带上 reasonCode，后台一次加多个时据此停下，不再接着试后面的。 */
+export const subscriptionLimit = () => Object.assign(new Error(`最多可保存 ${MAX_SUBSCRIPTIONS} 个 YouTube 订阅`), { reasonCode: 'SUBSCRIPTION_LIMIT' })
 export function records(config = {}) {
   const rows = config.subscriptions ? JSON.parse(config.subscriptions) : []
-  if (!Array.isArray(rows) || rows.length > 100) throw new Error('最多可保存 100 个 YouTube 订阅')
+  if (!Array.isArray(rows) || rows.length > MAX_SUBSCRIPTIONS) throw subscriptionLimit()
   return rows.map(r => record(r.channelId, r.videoId, r.name))
+}
+
+/**
+ * 把一批查到的场次并进现有订阅（「查看场次」里勾选几场一起订阅）。
+ * found 来自 inspectEvents，结果与它同序：added 新加 / exists 本来就有 / failed 没加成（带原因）/ skipped 没去查。
+ * 只返回名字和原因，不带回上游地址。
+ */
+export function addRecords(rows, found, limit = MAX_SUBSCRIPTIONS) {
+  const next = [...rows]
+  const refs = new Set(rows.map(refOf))
+  const results = found.map(({ url, item, error }) => {
+    if (error) return { url, status: 'failed', message: error.message || String(error), ...(error.reasonCode ? { reasonCode: error.reasonCode } : {}) }
+    if (!item) return { url, status: 'skipped' }
+    if (refs.has(refOf(item))) return { url, name: item.name, status: 'exists' }
+    if (next.length >= limit) {
+      const full = subscriptionLimit()
+      return { url, name: item.name, status: 'failed', message: full.message, reasonCode: full.reasonCode }
+    }
+    next.push(item)
+    refs.add(refOf(item))
+    return { url, name: item.name, status: 'added' }
+  })
+  return { next, results }
 }
 
 export function parseVideoChannel(html, id) {
@@ -338,6 +364,29 @@ export async function inspectEvent(raw, { readWatchPage = watchPage } = {}) {
   const input = normalizeYouTubeInput(raw)
   if (!input.videoId) throw new Error('请先点「查看场次」，在要看的那一场后面点「订阅此场」')
   return parseVideo(await readWatchPage(input.videoId), input.videoId)
+}
+
+/**
+ * 一次查多场：每场读一次官网页面，最多 3 路同时读（和固定场次的状态检查一样）。
+ * 出口被拦或连不上时，还没开始查的不再去试：结果只会一样，接着试只会让出口被拦得更久。
+ * 返回与输入同序的 { url, item } / { url, error } / { url }（没去查）。
+ */
+export async function inspectEvents(urls, { readWatchPage = watchPage, concurrency = 3 } = {}) {
+  const out = urls.map(url => ({ url }))
+  let cursor = 0
+  let stopped = false
+  async function worker() {
+    while (!stopped && cursor < urls.length) {
+      const index = cursor++
+      try { out[index].item = await inspectEvent(urls[index], { readWatchPage }) }
+      catch (error) {
+        out[index].error = error
+        if (error?.exitBlocked || error?.unreachable) stopped = true
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, urls.length) }, worker))
+  return out
 }
 
 async function watchPage(videoId) {

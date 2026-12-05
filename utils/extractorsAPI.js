@@ -10,7 +10,7 @@
  */
 import { getExtractorManager } from "./extractorManager.js"
 import { getModule, listModules } from "../extractors/registry.js"
-import { clearAccountCache, checkPlayback as checkYouTubePlayback, clearResolveCache as clearYouTubeCache, eventStatuses as youtubeEventStatuses, inspect as inspectYouTube, inspectEvent as inspectYouTubeEvent, records as youtubeRecords, refOf as youtubeRef } from "../extractors/youtube-live/api.js"
+import { addRecords as addYouTubeRecords, clearAccountCache, checkPlayback as checkYouTubePlayback, clearResolveCache as clearYouTubeCache, eventStatuses as youtubeEventStatuses, inspect as inspectYouTube, inspectEvent as inspectYouTubeEvent, inspectEvents as inspectYouTubeEvents, MAX_SUBSCRIPTIONS as YOUTUBE_MAX_SUBSCRIPTIONS, records as youtubeRecords, refOf as youtubeRef, subscriptionLimit as youtubeSubscriptionLimit } from "../extractors/youtube-live/api.js"
 import { credentialRejected as youtubeCookieRejected, hasCookies, removeCookies, saveCookies } from "../extractors/youtube-live/cookies.js"
 import { runtimeStatus as youtubeRuntimeStatus, updateRuntime as updateYouTubeRuntime } from "../extractors/youtube-live/runtime.js"
 import { setSystemFlagAPI } from "./systemConfigAPI.js"
@@ -315,8 +315,11 @@ export const importBrowserLoginAPI = (id, payload) => {
   return runBrowserLoginAction(id, 'import', payload)
 }
 
+// 「查看场次」一次最多列 40 场，再加粘贴的那一场
+const YOUTUBE_EVENT_BATCH = 41
+
 /** 查询只返回公开频道/场次标识。增删复用模块配置、刷新和订阅生成流程。 */
-export async function youtubeSubscriptionAPI({ action, url, ref, refs, op, pin, payload }) {
+export async function youtubeSubscriptionAPI({ action, url, urls, ref, refs, op, pin, payload }) {
   try {
     const manager = getExtractorManager()
     const module = getModule('youtube-live')
@@ -343,6 +346,19 @@ export async function youtubeSubscriptionAPI({ action, url, ref, refs, op, pin, 
       if (op === 'update') return { success: true, ...await updateYouTubeRuntime({ onUpdated: clearYouTubeCache }) }
       return { success: true, ...await youtubeRuntimeStatus({ checkLatest: op === 'check' }) }
     }
+    // urls：「查看场次」里勾选几场一起订阅。一个请求查完、存一次、订阅只重建一次
+    if (action === 'youtubeAdd' && urls !== undefined) {
+      const list = Array.isArray(urls) ? [...new Set(urls.filter(value => typeof value === 'string'))] : []
+      if (pin !== true || !list.length || list.length > YOUTUBE_EVENT_BATCH) throw new Error('请先点「查看场次」，勾选要订阅的场次')
+      const found = await inspectYouTubeEvents(list)
+      // 网络查询完成后再读最新配置，并发添加不会覆盖其他刚保存的订阅。
+      const { next, results } = addYouTubeRecords(youtubeRecords(manager.effectiveConfig(module)), found)
+      if (results.some(row => row.status === 'added')) {
+        manager.updateModuleConfig(module.id, { subscriptions: JSON.stringify(next) })
+        if (manager.isModuleEnabled(module)) regeneratePlaylist()
+      }
+      return { ...ok(manager), results }
+    }
     // pin：「查看场次」里点「订阅此场」，固定这一场；其余链接一律关注所属频道
     const item = action !== 'youtubeAdd' ? null
       : pin === true ? await inspectYouTubeEvent(url)
@@ -356,8 +372,9 @@ export async function youtubeSubscriptionAPI({ action, url, ref, refs, op, pin, 
       next = rows.filter(row => !drop.has(row.videoId || row.channelId))
       if (next.length === rows.length) throw new Error('没有此 YouTube 订阅')
     } else if (item) {
-      if (rows.some(row => youtubeRef(row) === youtubeRef(item))) return ok(manager)
-      if (rows.length >= 100) throw new Error('最多可保存 100 个 YouTube 订阅')
+      // existed：本来就在列表里。后台一次关注多个频道时据此分开数「新加的」和「本来就有的」
+      if (rows.some(row => youtubeRef(row) === youtubeRef(item))) return { ...ok(manager), existed: true }
+      if (rows.length >= YOUTUBE_MAX_SUBSCRIPTIONS) throw youtubeSubscriptionLimit()
       next = [...rows, item]
     } else {
       throw new Error('未知的 YouTube 订阅操作')

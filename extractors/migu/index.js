@@ -104,6 +104,9 @@ export const MIGU_LOCAL_REASSIGNMENTS = Object.freeze({
 export const MIGU_LOCAL_SUPPLEMENTS = Object.freeze({
   // 看看新闻对没有网络版权的节目（主要是电视剧）暂停直播，这两台每天有大段放不了，咪咕
   // 同一时段照常出画面（2026-09-28 实测）。咪咕新闻综合的节目单是过期模板（剧名停在上周）。
+  // 2026-12-05 发现咪咕已改名「上视新闻综合」（pID 651632657 不变），旧键对不上，这台悄悄没了。
+  // 改回看看新闻的台名才能合成同一个台；旧名留着，咪咕改回去也认。
+  '上视新闻综合': { group: '上海', name: '上海新闻综合', officialEpg: true },
   '上海新闻综合': { group: '上海', officialEpg: true },
   '上海第一财经': { group: '上海', name: '第一财经', officialEpg: true },
   // 看看新闻没有这个台，节目单照常用咪咕的

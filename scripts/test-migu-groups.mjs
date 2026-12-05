@@ -133,6 +133,17 @@ check('上海三台并入上海作补充：打 supplement，第一财经改成�
   assert.equal('supplement' in drama, false)
 })
 
+// 2026-12-05 咪咕把「上海新闻综合」改名「上视新闻综合」，补充表按台名匹配，这台没并进上海也不报错
+check('咪咕新名「上视新闻综合」照样并入上海，改回看看新闻的台名', () => {
+  const renamed = { pID: '651632657', name: '上视新闻综合', wantsPlayback: true }
+  const [shanghai] = redistributeMiguLocalChannels([{ name: '地方', dataList: [renamed] }])
+  assert.equal(shanghai.name, '上海')
+  assert.deepEqual(shanghai.dataList, [
+    { pID: '651632657', name: '上海新闻综合', wantsPlayback: false, supplement: true },
+  ])
+  assert.equal(renamed.name, '上视新闻综合', '不该原地改咪咕返回的频道对象')
+})
+
 check('补充频道只从「地方」取：别的分类里同名频道不并入', () => {
   const out = redistributeMiguLocalChannels([
     { name: '新闻', dataList: [{ pID: '651632657', name: '上海新闻综合' }] },

@@ -300,6 +300,9 @@ export function parseInterfaceTxt({ forTxt = false, content } = {}) {
             epgMatched,                            // 该频道是否有节目单
             epgName: epgMatched ? epgId : '',      // 命中的规范名（详情里展示，解释「显示名虽特殊但已归一匹配」）
             url: url,
+            // 改写成本机入口前的原地址（自定义源开了「经网络代理转发」/ 最高画质起播等）。后台按原地址
+            // 认频道的地方要用它——失效检测报的是原地址，拿去对 url 一个都对不上。没改写过的不带该字段
+            ...(identityUrl ? { identityUrl } : {}),
             originalGroup: groupName,
             // 源归属（issue #29/#68 按档过滤）：来自哪些源（migu / bi:<id> / ext:<id>，去重并集）。
             // 分号分隔（见 updateData 写入处）；旧数据无该属性 → 空数组=不过滤。

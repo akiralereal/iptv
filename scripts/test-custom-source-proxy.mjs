@@ -635,7 +635,10 @@ try {
     const item = parsed.find(ch => ch.name === wpt.name)
     assert.match(item.url, /^\$\{replace\}\/relay\/cp-[a-f0-9]{16}\.m3u8$/)
     assert.equal(item.id, buildChannelId({ groupName: '体育', channelName: wpt.name, tvgName: wpt.name, url: wpt.url }))
+    // 后台「失效检测 → 一键隐藏」按原地址认频道：改写过的带 identityUrl，没改写的不带
+    assert.equal(item.identityUrl, wpt.url)
     assert.equal(parsed.find(ch => ch.name === 'Pet Club TV').url, webChannels.find(ch => ch.name === 'Pet Club TV').url)
+    assert.equal(parsed.find(ch => ch.name === 'Pet Club TV').identityUrl, undefined)
     const proxyItem = parsed.find(ch => ch.name === '代理兼容')
     assert.match(proxyItem.url, /^\$\{replace\}\/proxy\/cp-/)
     const { copyChannelToGroupsAPI } = await import('../utils/adminAPI.js')

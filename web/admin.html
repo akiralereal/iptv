@@ -9656,13 +9656,17 @@
                         return;
                     }
                 }
-                if (!myPlaylistOriginalData || myPlaylistOriginalData.length === 0) {
-                    await loadMyPlaylist(false);
-                }
+                // 每次都现取频道列表：页面里那份是打开页面 / 上次进「我的频道」时取的，
+                // 这之后才添加、导入的源不在里面，拿它来对会一个都对不上
+                await loadMyPlaylist(false);
                 let added = 0;
+                let matched = 0;
                 for (const group of myPlaylistOriginalData) {
                     for (const ch of (group.channels || [])) {
-                        if (ch.url && deadUrls.has(ch.url)) {
+                        // 开了「经网络代理转发」/ 最高画质起播的源，列表里的地址是本机入口，原地址在 identityUrl；
+                        // 检测报的是原地址，两个都要认
+                        if ((ch.url && deadUrls.has(ch.url)) || (ch.identityUrl && deadUrls.has(ch.identityUrl))) {
+                            matched++;
                             const key = `${group.name}::${ch.id}`;
                             if (!myPlaylistConfig.hiddenChannels.includes(key)) {
                                 myPlaylistConfig.hiddenChannels.push(key);
@@ -9672,7 +9676,9 @@
                     }
                 }
                 if (added === 0) {
-                    showStatus('失效频道不在当前档列表中（可能已被隐藏或按档过滤）', 'info');
+                    showStatus(matched > 0
+                        ? '这些失效频道在当前档已经是隐藏状态'
+                        : '这些失效频道不在播放列表里（该源没启用时会这样），不用隐藏', 'info');
                     return;
                 }
                 const response = await fetch(mpConfigUrl(), {

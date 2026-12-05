@@ -11,6 +11,7 @@ import { hasSourceFallbackGroups } from "./sourceGroupFallback.js";
 import { resolverFor, listModules, hasModule } from "../extractors/registry.js";
 import { getExtractorManager, getModuleConfig } from "./extractorManager.js";
 import { collectOptsUntilUrl, omitPlayerOnlyOpts } from "./channelOpts.js";
+import { normalizeCatchupParams, toShiftCatchupPlaylist } from "./channelCatchup.js";
 import { fetchUpstreamResponse } from "./hlsProxy.js";
 import { checkModuleBurst } from "./clientScanGuard.js";
 import { isLanHostHeader, proxiedPublicBase } from "./publicOrigin.js";
@@ -210,7 +211,7 @@ function rewriteRadioPlaylistUrls(content, mode) {
   return lines.join('\n')
 }
 
-function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, relay) {
+function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, relay, catchupMode = '') {
 
   let result = {
     content: null,
@@ -373,6 +374,11 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
     }
   }
 
+  // 回看兼容版订阅（?catchup=shift，issue #265）：给不认 ${(b)…} 模板的 Kodi、IPTVnator，
+  // 咪咕模板换成 SIPTV 式 shift + 天数，播放器拼回来的 Unix 时间戳由 channel() 换成北京时间。
+  // 第三方订阅自带的模板、none 不动；默认订阅不受影响。
+  if (url !== '/txt' && catchupMode === 'shift') result.content = toShiftCatchupPlaylist(result.content)
+
   // 剥离内部属性 source-ids（源归属）与 identity-url（频道身份）后再输出给播放器：
   // 覆盖两条路径——原始 interface.txt 直出 与 applyConfig 重生成（generateM3u8 不写该属性，正则兜底无副作用）
   // 值里不许有空白：真正的源归属（migu / ext:<id> / bi:<id> / xt:<id>，分号分隔）从不含空白，
@@ -487,9 +493,14 @@ async function channel(url, urlUserId, urlToken, client, request = {}) {
 
   // 添加回放参数。必须是裸字符串拼接——统一用 new URL()/URLSearchParams 构造
   // 会把 puData / ddCalcu 里的原始字符重新编码，签名当场失效。
+  // 拼之前先整理（issue #265）：没展开的模板丢掉、Unix 时间戳换成北京时间 playbackbegin/playbackend
   if (params != "" && module.capabilities?.catchup !== false) {
-    const resultParams = new URLSearchParams(params);
-    for (const [key, value] of resultParams) {
+    const catchup = normalizeCatchupParams(params)
+    if (catchup.dropped.length > 0) {
+      printYellow(`回看参数 ${catchup.dropped.join('、')} 是没展开的模板，播放器不认这种写法，按直播播放；`
+        + `Kodi、IPTVnator 请改用订阅地址 /interface.m3u?catchup=shift｜${client?.tag || '未知客户端'}`)
+    }
+    for (const [key, value] of catchup.entries) {
       playURL = `${playURL}&${key}=${value}`
     }
   }

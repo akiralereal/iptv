@@ -1539,9 +1539,11 @@ async function handleRequest(req, res) {
     // 兼容版订阅（issue #98）：?relay=1 输出 /relay/<pid> 清单直出路径；?relay=2 输出
     // /proxy/<pid> 全代理路径（分片也经服务器转发）。其他取值按不开启处理。
     const relayParam = routeUrl.match(/[?&]relay=([12])(?:&|$)/)?.[1] || ''
+    // 回看兼容版（issue #265）：?catchup=shift 把咪咕回看模板换成 Kodi、IPTVnator 认的 shift 写法。其他取值按不开启处理
+    const catchupParam = /[?&]catchup=shift(?:&|$)/i.test(routeUrl) ? 'shift' : ''
     // 订阅拉取留痕（issue #98）：核心排查判据是「播放器拉订阅时带没带 ?relay=、是谁在拉」，
     // 此前这里零日志，App 二次拉订阅丢参数的场景完全无痕
-    printGrey(`订阅拉取: ${method} ${routeUrlPath}${relayParam ? `?relay=${relayParam}` : '（无 relay 参数）'}｜${clientOf(req).tag}`)
+    printGrey(`订阅拉取: ${method} ${routeUrlPath}${relayParam ? `?relay=${relayParam}` : '（无 relay 参数）'}${catchupParam ? `（catchup=${catchupParam}）` : ''}｜${clientOf(req).tag}`)
     // 节目单对所有人都是同一份文件，播放器接受 gzip 就给压缩过的（带上回看用的往日节目单后有 5 MB 多，
     // 压完一成不到）。压不了就走下面的老路原样发，不让节目单因为压缩取不到。
     if (routeUrlPath === "/playback.xml") {
@@ -1561,7 +1563,7 @@ async function handleRequest(req, res) {
         }
       }
     }
-    const interfaceObj = interfaceStr(routeUrlPath, headers, urlUserId, urlToken, effectiveProfile, accessPrefix, relayParam)
+    const interfaceObj = interfaceStr(routeUrlPath, headers, urlUserId, urlToken, effectiveProfile, accessPrefix, relayParam, catchupParam)
     if (interfaceObj.content == null) {
       interfaceObj.content = "获取失败"
     }

@@ -26,6 +26,7 @@ import { listModules, getModule, sourceIdOf, resolverFor, validateModule, proxyM
 import { domainSuffix, hostCoveredBy } from '../utils/outboundProxy.js'
 import { secretHint } from '../utils/secretHint.js'
 import { proxyHostsOf } from '../extractors/overseas/index.js'
+import { buildChannels as yspChannels } from '../extractors/yangshipin/channels.js'
 import { clearUrlCache, channel as playbackChannel } from '../utils/appUtils.js'
 import { qualityFrom } from '../utils/qualityOverride.js'
 import {
@@ -1033,6 +1034,21 @@ try {
       modules: { 'douyin-live': { groups: [{ name: '抖音', dataList: [{ name: '主播', deferredRef: 'douyin-661585694546' }] }], health: ok } },
     })
     assert.equal(flvDefault.getState().modules.find(m => m.id === 'douyin-live').mediaForwarding.kind, 'all', '抖音默认 FLV 由本机转发')
+  })
+
+  check('★ 央视频「占上行」按投屏设置数：会员频道总算，投屏台随设置，「不用投屏」时超高清三台不算', () => {
+    const ok = { status: 'ok', lastSuccessAt: Date.now(), consecutiveFailures: 0 }
+    const forwardingFor = uhdSource => newManager(undefined, {
+      enabled: true,
+      modules: { yangshipin: { enabled: true, ...(uhdSource ? { config: { uhdSource } } : {}) } },
+      masterSwitchRetired: true,
+    }, { modules: { yangshipin: { groups: [{ name: '央视频', dataList: yspChannels() }], health: ok } } })
+      .getState().modules.find(m => m.id === 'yangshipin').mediaForwarding
+    // 73 台 = 63 个公开 + 10 个会员
+    assert.deepEqual(forwardingFor(undefined), { kind: 'some', forwarded: 13, total: 73 }, '默认：超高清三台 + 会员十台')
+    assert.deepEqual(forwardingFor('cast'), { kind: 'some', forwarded: 13, total: 73 })
+    assert.deepEqual(forwardingFor('all'), { kind: 'some', forwarded: 36, total: 73 }, '26 台投屏 + 会员十台')
+    assert.deepEqual(forwardingFor('main'), { kind: 'some', forwarded: 10, total: 73 }, '不用投屏：只剩会员十台')
   })
 
   check('★ 要登录的模块都声明凭证失效怎么办，并能让后台提醒中心知道（ADD-CHANNELS.md「登录凭证」）', () => {

@@ -1,9 +1,9 @@
 /** 央视频：63 个公开频道匿名取流，10 个会员频道由官网浏览器解扰。 */
-import { buildChannels, claimsRef } from './channels.js'
+import { AUTH_CHANNEL_BY_REF, buildChannels, claimsRef } from './channels.js'
 import epg from './epg.js'
 import { clearCache, resolveChannel } from './resolver.js'
 import { browserLoginFlow, claimsLocalPath as claimsVipPath, credentialRejected, handleLocalRequest as handleVipRequest, shutdown as shutdownVip } from './runtime.js'
-import { createCastGateway } from './cast/gateway.js'
+import { createCastGateway, routesRef } from './cast/gateway.js'
 
 const castGateway = createCastGateway({ resolveMain: resolveChannel })
 
@@ -26,6 +26,10 @@ export default {
   // 播放器直连带着 TLS 会话复用与 keep-alive，本机代理则是每片一次裸请求，后者会被判成异常流量。
   // 用 relay 而非 302：清单仍由本机下发，不跟随跳转的播放器（issue #98 的极影视）照样能播。
   channelHlsMode: 'relay',
+  // 后台「占上行」：会员频道的分片由本机解扰后发出；走投屏的台（默认三台超高清，选「CCTV、CGTN 共 26 台」
+  // 时再加 23 台）分片也经本机。超高清三台选「不用投屏」时清单写的是官方 CDN 地址，不算。
+  forwardsMediaForConfig: (config, ref) => AUTH_CHANNEL_BY_REF.has(ref)
+    || (config?.uhdSource !== 'main' && routesRef(ref, config)),
   // 播放器「刷新预览图 / 检测可用性 / 失败自动换台」会在几十秒内把 63 个公开频道逐一 GET 一遍，
   // 每台一张票加一两次清单，全从本机出口打官方，正好撞按 IP 的限频（共享实例两天 1487 次 403，
   // 一被限连正在看的人也一起 403）。HEAD 探活 app.js 已本地应答，GET 这一半交给客户端批量探测

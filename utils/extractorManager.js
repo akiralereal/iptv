@@ -356,6 +356,7 @@ function channelHlsModeOf(module, config) {
  * 缓存里有多少个频道的视频经服务器转发（后台卡片的「占上行」）：外网观看时占服务器所在网络的上行，
  * 每多一位观众多一份。判定照写盘与播放：有 deferredRef 的频道才会写成本机地址，其中 FLV 由本机整条转发，
  * HLS 按平台路由或频道自己的 proxyHls 写成 /proxy/（清单与分片全转发）；/relay/ 只转清单、直链与 302 不经过服务器。
+ * 视频走模块自己本机媒体路由的（央视频投屏台、会员频道），由模块的 forwardsMediaForConfig 按设置认领。
  * 只读缓存、不打上游。播放时才定的少数情况（抖音拿不到 FLV 改 HLS）不在这里。
  * 还没抓到过频道的（关着、没开过）只能看模块级声明：FLV 或平台路由是 proxy 的算全部转发，
  * 按频道各自声明 proxyHls 的要等抓过一轮才知道。
@@ -374,7 +375,8 @@ function mediaForwardingOf(module, config, groups) {
       if (!channel?.name) continue
       total++
       if (channel.deferredRef == null) continue
-      if (flv || hlsMode === 'proxy' || (hlsMode !== 'relay' && channel.proxyHls === true)) forwarded++
+      if (flv || hlsMode === 'proxy' || (hlsMode !== 'relay' && channel.proxyHls === true)
+        || module.forwardsMediaForConfig?.(config, channel.deferredRef) === true) forwarded++
     }
   }
   if (!total) return { kind: flv || hlsMode === 'proxy' ? 'all' : '', forwarded, total }

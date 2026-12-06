@@ -88,6 +88,9 @@
  *                                 FLV resolve 须返回 validateMediaUrl 校验官方调度跳转。
  *   streamTypeForConfig(config) 可选；格式由用户选的模块（抖音）按生效配置返回 'hls'/'flv'。
  *                                 只给后台卡片的「占上行」判断用；播放时仍以 resolve 返回的 streamType 为准
+ *   forwardsMediaForConfig(config, ref) 可选；频道视频走模块自己的本机媒体路由（handleLocalRequest），
+ *                                 路由标记看不出来的，按生效配置和频道引用返回 true 表示这个频道的视频经
+ *                                 服务器转发（央视频的投屏台、会员频道）。同样只给「占上行」判断用
  *   capabilities.catchup boolean false 表示纯直播，不透传回看查询参数。没接官方回看的模块都要写 false，
  *                                 并给每个频道标 catchup:'none'（见下方频道字段）——订阅头带着咪咕的回看模板，
  *                                 不标的频道会继承它。目前只有咪咕不写；scripts/test-extractors.mjs「回看声明」守门
@@ -440,6 +443,9 @@ export function validateModule(module) {
   }
   if (module.channelHlsModeForConfig != null && typeof module.channelHlsModeForConfig !== 'function') {
     throw new Error(`抓取模块 ${module.id} 的 channelHlsModeForConfig 必须是函数`)
+  }
+  if (module.forwardsMediaForConfig != null && typeof module.forwardsMediaForConfig !== 'function') {
+    throw new Error(`抓取模块 ${module.id} 的 forwardsMediaForConfig 必须是函数`)
   }
   if (module.compatRelay != null && typeof module.compatRelay !== 'boolean') {
     throw new Error(`抓取模块 ${module.id} 的 compatRelay 必须是布尔值`)

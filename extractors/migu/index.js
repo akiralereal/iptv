@@ -108,10 +108,6 @@ export function miguLocalGroupOf(name) {
   return PROVINCE_GROUPS.has(region) && region !== '全国' && region !== '大陆其他' ? region : MIGU_LOCAL_FALLBACK_GROUP
 }
 
-// 吉林影视频道也在咪咕「影视」分类里，作者 12-06 定台名、位置都保持原样，留在影视组。
-// 只有它同时挂在别的分类里时才留；咪咕把它从影视撤掉，就照常按省归组
-const MIGU_LOCAL_KEEP_IN_CATEGORY = new Set(['吉林影视频道'])
-
 // 官方模块没有、要放进别的分组的地方台（不按台名认省份）
 export const MIGU_LOCAL_REASSIGNMENTS = Object.freeze({
   '财富天下': '江苏',
@@ -141,13 +137,14 @@ export const MIGU_LOCAL_SUPPLEMENTS = Object.freeze({
 //           体育/少儿/教育组归并时也按它认同台（channelMerger.consolidateLocalChannels）。
 //           官方模块关着或没出这台时排在组尾，那时内容组里由咪咕这条顶上
 // 台名保持咪咕原样，不改成官方台名（作者 12-06 定）。
-// 吉林影视频道不在此列：它也在咪咕「影视」分类里，留在影视组（作者 12-06 定保持原样）。
 export const MIGU_LOCAL_DUPLICATES = Object.freeze({
   // 吉林广电（jlntv）
   '吉林都市频道': { group: '吉林', sameAs: '吉林都市' },
   '吉林生活频道': { group: '吉林', sameAs: '吉林生活' },
   '吉林乡村频道': { group: '吉林', sameAs: '吉林乡村' },
   '吉林综艺文化频道': { group: '吉林', sameAs: '吉林综艺文化' },
+  // 也挂在咪咕「影视」分类里，和其余四台一样只进吉林组，影视组不另出一份（作者 12-06 定对齐）
+  '吉林影视频道': { group: '吉林', sameAs: '吉林影视' },
   // 海南广电（hnntv）
   '海南广播电视总台自贸频道': { group: '海南', sameAs: '海南自贸' },
   '海南广播电视总台新闻频道': { group: '海南', sameAs: '海南新闻' },
@@ -205,8 +202,6 @@ export function redistributeMiguLocalChannels(groups) {
   // 「地方」分类里的台不管在哪个分类遇到都按地方台处理：江苏市县新闻综合也挂在「新闻」里，
   // 不能因为咪咕调整分类顺序就跑进新闻组
   const localPids = pidsOf(input.filter(group => group?.name === '地方'))
-  // 也挂在其它会输出的分类里的台（给 MIGU_LOCAL_KEEP_IN_CATEGORY 用）
-  const listedElsewhere = pidsOf(input.filter(group => !['地方', '综艺', '熊猫'].includes(group?.name)))
 
   const output = []
   const append = (name, channels) => {
@@ -242,8 +237,7 @@ export function redistributeMiguLocalChannels(groups) {
         continue
       }
       if (MIGU_CHANNEL_EXCLUSIONS.has(name)) continue
-      const keepInCategory = MIGU_LOCAL_KEEP_IN_CATEGORY.has(name) && listedElsewhere.has(pid)
-      if (localPids.has(pid) && !keepInCategory) {
+      if (localPids.has(pid)) {
         appendLocal(name, channel)
         continue
       }

@@ -160,8 +160,9 @@ check('★ 同台备用线路不论在咪咕哪个分类都只进官方分组，
   assert.deepEqual(out.find(group => group.name === '海南').dataList, [dup('8', '海南广播电视总台少儿频道', '海南少儿')])
 })
 
-// 作者 12-06 定：吉林影视频道台名、位置都保持原样（咪咕影视组），不并进吉林组
-check('吉林影视频道留在影视组，其余吉林四台作备用线路进吉林组', () => {
+// 作者 12-06 定：吉林影视频道与吉林台官方「吉林影视」对齐，和其余四台一样作备用线路进吉林组，
+// 它同时挂在咪咕「影视」分类里，影视组不再另出一份
+check('吉林五台（含也在影视分类的吉林影视频道）都作备用线路进吉林组', () => {
   const out = dedupeAcrossGroups(redistributeMiguLocalChannels([
     { name: '地方', dataList: [
       { pID: '133', name: '吉林生活频道' },
@@ -174,20 +175,23 @@ check('吉林影视频道留在影视组，其余吉林四台作备用线路进�
     { name: '综艺', dataList: [{ pID: '163', name: '吉林综艺文化频道' }] },
   ]))
   assert.deepEqual(shape(out), [
-    ['吉林', ['133', '163', '176', '190']],
-    ['影视', ['952383261', '184']],
+    ['吉林', ['133', '163', '176', '184', '190']],
+    ['影视', ['952383261']],
   ])
-  assert.deepEqual(out[0].dataList.map(channel => [channel.name, channel.sameAs]), [
-    ['吉林生活频道', '吉林生活'],
-    ['吉林综艺文化频道', '吉林综艺文化'],
-    ['吉林乡村频道', '吉林乡村'],
-    ['吉林都市频道', '吉林都市'],
+  assert.deepEqual(out[0].dataList.map(channel => [channel.name, channel.sameAs, channel.supplement]), [
+    ['吉林生活频道', '吉林生活', true],
+    ['吉林综艺文化频道', '吉林综艺文化', true],
+    ['吉林乡村频道', '吉林乡村', true],
+    ['吉林影视频道', '吉林影视', true],
+    ['吉林都市频道', '吉林都市', true],
   ])
-  assert.equal(out[1].dataList[1].supplement, undefined)
 
-  // 咪咕哪天把它从影视撤掉，就照常按省归进吉林，不会凭空消失
-  const onlyLocal = redistributeMiguLocalChannels([{ name: '地方', dataList: [{ pID: '184', name: '吉林影视频道' }] }])
-  assert.deepEqual(onlyLocal, [{ name: '吉林', dataList: [byName('184', '吉林影视频道')] }])
+  // 咪咕哪天先列影视、后列地方，也照样只进吉林组
+  const reordered = dedupeAcrossGroups(redistributeMiguLocalChannels([
+    { name: '影视', dataList: [{ pID: '184', name: '吉林影视频道' }] },
+    { name: '地方', dataList: [{ pID: '184', name: '吉林影视频道' }] },
+  ]))
+  assert.deepEqual(shape(reordered), [['吉林', ['184']]])
 })
 
 // issue #146：看看新闻对没有网络版权的节目（主要是电视剧）暂停直播，咪咕同一时段照常出画面

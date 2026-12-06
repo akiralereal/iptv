@@ -241,11 +241,13 @@ services:
 docker compose up -d
 ```
 
-升级时进到 `docker-compose.yml` 所在的文件夹执行（不在这个文件夹会报 `no configuration file provided: not found`）：
+升级时进到 `docker-compose.yml` 所在的文件夹执行（不在这个文件夹会报 `no configuration file provided: not found`，旧版报 `Can't find a suitable configuration file`）：
 
 ```bash
 docker compose pull && docker compose up -d
 ```
+
+先执行了 `sudo -i` 切到 root 的，会被带到 root 自己的主目录（提示符变成 `~`），要再 `cd` 回那个文件夹。
 
 用 NAS 图形界面建的 Compose 项目，配置文件在建项目时选的文件夹里；不记得在哪，可以先执行 `docker compose ls -a`，看 iptv 那一行最后一列的路径。
 
@@ -253,6 +255,12 @@ docker compose pull && docker compose up -d
 
 ```bash
 sudo docker-compose pull && sudo docker-compose up -d
+```
+
+带横杠的旧版（1.x）没有 `ls` 命令，用这条找配置文件所在的文件夹（`iptv` 是容器名）：
+
+```bash
+sudo docker inspect iptv --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}'
 ```
 
 ### 3. 打开管理后台

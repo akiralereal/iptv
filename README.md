@@ -241,11 +241,13 @@ services:
 docker compose up -d
 ```
 
-升级时执行：
+升级时进到 `docker-compose.yml` 所在的文件夹执行（不在这个文件夹会报 `no configuration file provided: not found`）：
 
 ```bash
 docker compose pull && docker compose up -d
 ```
+
+用 NAS 图形界面建的 Compose 项目，配置文件在建项目时选的文件夹里；不记得在哪，可以先执行 `docker compose ls -a`，看 iptv 那一行最后一列的路径。
 
 ### 3. 打开管理后台
 

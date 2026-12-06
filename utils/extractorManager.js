@@ -1466,10 +1466,18 @@ class ExtractorManager {
    * 刻意**不**按 isModuleEnabled 过滤：这份清单是「配置档 ↔ 源」的绑定用的，
    * 与模块此刻开没开无关——关掉的模块不出频道，但绑定行要留在矩阵里，
    * 开回来才不用重设（app.js /api/source-profiles 的注释是同一句话）。
+   * category / county 给配置档的「选源」弹窗按源管理的分类分节；enabled 只用来在那里标「未开启」。
    */
   listSourceIds() {
     return listModules()
-      .map(module => ({ id: module.sourceId || sourceIdOf(module.id), name: module.name, type: 'extractor' }))
+      .map(module => ({
+        id: module.sourceId || sourceIdOf(module.id),
+        name: module.name,
+        type: 'extractor',
+        category: module.category || 'standard',
+        county: module.county === true,
+        enabled: this.isModuleEnabled(module),
+      }))
   }
 }
 

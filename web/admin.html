@@ -4197,7 +4197,8 @@
         }
         /* 批量开关弹窗：标题、快捷操作和页脚固定，只有中间的清单滚动——七十多个模块在手机上
            很长，「应用」和改动摘要不能跟着滚出视野。 */
-        #extractorBulkModal .modal-content {
+        #extractorBulkModal .modal-content,
+        #profileSourcesModal .modal-content {
             display: flex;
             flex-direction: column;
             width: min(680px, calc(100% - 32px)) !important;
@@ -4250,6 +4251,17 @@
         .extractor-bulk-item[data-change="on"]::after { content: '将启用'; color: var(--ui-accent); }
         .extractor-bulk-item[data-change="off"]::after { content: '将关闭'; color: var(--ui-muted); }
         .extractor-bulk-note { margin-top: 10px; color: var(--ui-muted); font-size: 12px; line-height: 1.7; }
+        /* 配置档「选源」弹窗：框架同批量开关，宽一点放得下「未开启」和改动标记；改动标记说的是这一档显不显示 */
+        #profileSourcesModal .modal-content { width: min(760px, calc(100% - 32px)) !important; }
+        #profileSourcesModal .extractor-bulk-item[data-change="on"]::after { content: '将显示'; }
+        #profileSourcesModal .extractor-bulk-item[data-change="off"]::after { content: '不再显示'; }
+        .profile-src-off { flex: 0 0 auto; padding: 0 5px; border-radius: 4px; background: var(--ui-surface-soft); color: var(--ui-muted); font-size: 11px; line-height: 18px; white-space: nowrap; }
+        /* 名字不拆行（手机上两列，「WebSports」会被拆成两截）；放不下时「未开启」和改动标记整个换到下一行 */
+        #profileSourcesModal .extractor-bulk-item { flex-wrap: wrap; row-gap: 2px; }
+        #profileSourcesModal .extractor-bulk-name { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        /* 「未开启」靠右；同时有改动标记时两者挨着排在右边 */
+        #profileSourcesModal .profile-src-off { margin-left: auto; }
+        #profileSourcesModal .extractor-bulk-item:has(.profile-src-off)::after { margin-left: 0; }
         .extractor-bulk-foot { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 14px 24px; border-top: 1px solid var(--ui-line); background: var(--ui-surface-soft); }
         .extractor-bulk-status { display: flex; flex: 1 1 220px; flex-direction: column; gap: 2px; min-width: 0; font-size: 13px; line-height: 1.6; }
         .extractor-bulk-summary { color: var(--ui-text); font-weight: 600; }
@@ -4257,7 +4269,8 @@
         .extractor-bulk-corrupt { color: var(--ui-danger); font-size: 12px; }
         .extractor-bulk-foot .modal-actions { margin-left: auto; }
         @media (max-width: 560px) {
-            #extractorBulkModal .modal-content { width: calc(100% - 20px) !important; max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); }
+            #extractorBulkModal .modal-content,
+            #profileSourcesModal .modal-content { width: calc(100% - 20px) !important; max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); }
             .extractor-bulk-head { padding: 20px 18px 12px; }
             .extractor-bulk-body { padding: 2px 18px 12px; }
             .extractor-bulk-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
@@ -4441,6 +4454,34 @@
             <div class="modal-actions" style="justify-content: space-between;">
                 <button class="btn btn-primary" onclick="closeProfileModal(); createProfilePrompt();" title="复制当前档为新的一档">➕ 新建配置档</button>
                 <button class="btn btn-success" onclick="closeProfileModal()">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 配置档「选源」：一次勾好这一档显示哪些来源，点「保存」一起写（/api/source-profiles 的 set 写法）。
+         仍是黑名单：没勾的记进这一档的 disabledSources；清单和摘要由 renderProfileSources / paintProfileSources 填 -->
+    <div class="modal" id="profileSourcesModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="profileSourcesTitle">
+        <div class="modal-content">
+            <button type="button" class="extractor-modal-close" onclick="closeProfileSources()" aria-label="关闭选择来源">×</button>
+            <div class="extractor-bulk-head">
+                <h3 id="profileSourcesTitle">显示哪些来源</h3>
+                <div class="extractor-bulk-hint">取消勾选＝该来源的频道不在这一档出现；同一个频道有多个来源时，只要还有一个勾着就保留。以后新增的源默认会在这一档显示。</div>
+                <div class="extractor-bulk-tools" role="group" aria-label="批量勾选">
+                    <button type="button" class="extractor-filter-btn" onclick="setProfileSourcesAll(true)">全选</button>
+                    <button type="button" class="extractor-filter-btn" onclick="setProfileSourcesAll(false)">全不选</button>
+                    <button type="button" class="extractor-filter-btn" onclick="resetProfileSources()" title="回到打开时的勾选">还原</button>
+                </div>
+            </div>
+            <div class="extractor-bulk-body" id="profileSourcesBody"></div>
+            <div class="extractor-bulk-foot">
+                <div class="extractor-bulk-status">
+                    <span class="extractor-bulk-summary" id="profileSourcesSummary" role="status" aria-live="polite"></span>
+                    <span class="extractor-bulk-warning" id="profileSourcesWarning" hidden></span>
+                </div>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeProfileSources()">取消</button>
+                    <button type="button" class="btn btn-primary" id="profileSourcesSave" onclick="saveProfileSources()" disabled>保存</button>
+                </div>
             </div>
         </div>
     </div>
@@ -12062,7 +12103,6 @@ if(success){
         // ===== 源 ↔ 配置档 绑定（issue #29/#68）=====
         // 数据：{ sources:[{id,name,type}], profiles:[{id,name}], disabled:{profileId:[sourceId]} }
         let sourceProfileData = null;
-        const expandedSourceRows = new Set();   // 档弹窗里展开了「源」面板的档 id
 
         async function loadSourceProfiles() {
             const res = await fetch(API_PREFIX + '/api/source-profiles');
@@ -12070,9 +12110,204 @@ if(success){
             if (p && p.success && p.data) sourceProfileData = p.data;
         }
 
-        function toggleProfileSourcesRow(pid) {
-            if (!expandedSourceRows.delete(pid)) expandedSourceRows.add(pid);
-            renderProfileList();
+        /** 这一档停用了清单里几个源（disabledSources 里已删掉的源不算）。 */
+        function profileDisabledCount(pid) {
+            if (!sourceProfileData) return 0;
+            const disabled = new Set(sourceProfileData.disabled[pid] || []);
+            return sourceProfileData.sources.filter(s => disabled.has(s.id)).length;
+        }
+
+        // ===== 配置档「选源」弹窗：一次勾好这一档显示哪些来源，点「保存」一起写 =====
+        // 一百多个源（光广播就三十多个）平铺在档列表里没法勾，所以单开弹窗，样式和分节照搬「批量开关」。
+        // 仍是黑名单：没勾的记进这一档的 disabledSources，以后新增的源默认在这一档显示。
+        // 保存只提交和打开时不一样的项（/api/source-profiles 的 set 写法），
+        // 弹窗开着时源表单里改了同一档的别的源，不会被这里整份盖掉。
+        let profileSourcesState = null;   // { pid, base: {源id: 勾没勾}, draft: 同形, busy }
+
+        /** 分节：订阅与自定义源、内置源，再按源管理的模块分类（extractorCategories，市县台紧跟免账号）。 */
+        function profileSourceSections(sources) {
+            const sections = [];
+            const push = (id, title, items) => { if (items.length) sections.push({ id, title, items }); };
+            push('__ext', '订阅与自定义源', sources.filter(s => s.type === 'external'));
+            push('__bi', '内置源', sources.filter(s => s.type === 'built-in'));
+            const modules = sources.filter(s => s.type === 'extractor');
+            const categories = extractorCategories();
+            const known = new Set(categories.map(c => c.id));
+            const categoryOf = m => m.county ? '__county' : known.has(m.category || 'standard') ? (m.category || 'standard') : '__other';
+            const order = categories.flatMap(c => c.id === 'standard' ? [c, { id: '__county', title: '市县台' }] : [c])
+                .concat([{ id: '__other', title: '其他' }]);
+            for (const c of order) push(c.id, c.title, modules.filter(m => categoryOf(m) === c.id));
+            return sections;
+        }
+
+        async function openProfileSources(pid) {
+            // 每次打开都重拉：模块开没开、订阅源增删，以清单为准
+            try { await loadSourceProfiles(); } catch (e) { /* 拉不到就用手上的 */ }
+            if (!sourceProfileData) { showStatus('来源清单加载失败，请稍后再试', 'error'); return; }
+            const modal = document.getElementById('profileSourcesModal');
+            if (!modal) return;
+            const disabled = new Set(sourceProfileData.disabled[pid] || []);
+            const base = {};
+            for (const s of sourceProfileData.sources) base[s.id] = !disabled.has(s.id);
+            profileSourcesState = { pid, base, draft: { ...base }, busy: false };
+            const profile = profileList.find(p => p.id === pid);
+            document.getElementById('profileSourcesTitle').textContent = `「${profile ? profile.name : pid}」显示哪些来源`;
+            renderProfileSources();
+            modal.style.display = 'block';
+            modal.setAttribute('aria-hidden', 'false');
+            document.getElementById('profileSourcesBody').scrollTop = 0;
+            setTimeout(() => {
+                const closeButton = modal.querySelector('.extractor-modal-close');
+                if (closeButton) closeButton.focus();
+            }, 0);
+        }
+
+        /** 关闭即放弃草稿：还没提交，不用确认。 */
+        function closeProfileSources() {
+            const modal = document.getElementById('profileSourcesModal');
+            if (!modal || modal.style.display !== 'block') return;
+            if (profileSourcesState && profileSourcesState.busy) return;
+            modal.style.display = 'none';
+            modal.setAttribute('aria-hidden', 'true');
+            profileSourcesState = null;
+        }
+
+        /** 正文按节列出复选框，打开时建一次；勾选变化走 paintProfileSources。 */
+        function renderProfileSources() {
+            const box = document.getElementById('profileSourcesBody');
+            if (!box || !profileSourcesState || !sourceProfileData) return;
+            const sections = profileSourceSections(sourceProfileData.sources);
+            const anyOff = sourceProfileData.sources.some(s => s.sourceEnabled === false);
+            // id 和名字都走 escapeHtml 放进 data-* / 文本，事件里只读 dataset，不往 JS 字符串里拼
+            box.innerHTML = sections.map(section => `
+                <section class="extractor-bulk-section" data-src-section="${escapeHtml(section.id)}" aria-label="${escapeHtml(section.title)}">
+                    <div class="extractor-bulk-section-head">
+                        <strong>${escapeHtml(section.title)}</strong>
+                        <span class="extractor-filter-count" data-src-count></span>
+                        <span class="extractor-bulk-section-actions">
+                            <button type="button" class="extractor-bulk-link" aria-label="${escapeHtml(section.title)}：全选"
+                                    onclick="setProfileSourcesSection(this, true)">全选</button>
+                            <button type="button" class="extractor-bulk-link" aria-label="${escapeHtml(section.title)}：全不选"
+                                    onclick="setProfileSourcesSection(this, false)">全不选</button>
+                        </span>
+                    </div>
+                    <div class="extractor-bulk-grid">${section.items.map(s => `
+                        <label class="extractor-bulk-item">
+                            <input type="checkbox" data-src-id="${escapeHtml(s.id)}" onchange="toggleProfileSourcesItem(this)">
+                            <span class="extractor-bulk-name">${escapeHtml(s.name)}</span>
+                            ${s.sourceEnabled === false ? '<span class="profile-src-off" title="这个源本身没开，勾着也没有频道；到「源管理」打开后才会出现">未开启</span>' : ''}
+                        </label>`).join('')}
+                    </div>
+                </section>`).join('')
+                + (anyOff ? '<div class="extractor-bulk-note">标「未开启」的源本身是关着的，这里勾不勾都没有频道；到「源管理」打开后，按这里的勾选决定在不在这一档出现。</div>' : '');
+            paintProfileSources();
+        }
+
+        /** 草稿同步到界面：复选框、改动标记、各节「已选 x/y」、页脚摘要和「保存」按钮。 */
+        function paintProfileSources() {
+            const modal = document.getElementById('profileSourcesModal');
+            const st = profileSourcesState;
+            if (!modal || !st) return;
+            modal.querySelectorAll('[data-src-section]').forEach(section => {
+                const inputs = Array.from(section.querySelectorAll('input[data-src-id]'));
+                let checked = 0;
+                for (const input of inputs) {
+                    const id = input.dataset.srcId;
+                    const on = !!st.draft[id];
+                    input.checked = on;
+                    input.disabled = st.busy;
+                    if (on) checked++;
+                    const item = input.closest('.extractor-bulk-item');
+                    if (item) item.dataset.change = on === !!st.base[id] ? '' : (on ? 'on' : 'off');
+                }
+                const count = section.querySelector('[data-src-count]');
+                if (count) count.textContent = `已选 ${checked}/${inputs.length}`;
+            });
+            modal.querySelectorAll('.extractor-bulk-tools button, .extractor-bulk-section-actions button')
+                .forEach(button => { button.disabled = st.busy; });
+            const changes = profileSourcesChanges();
+            const show = Object.values(changes).filter(Boolean).length;
+            const hide = Object.keys(changes).length - show;
+            const parts = [];
+            if (show) parts.push(`显示 ${show} 个`);
+            if (hide) parts.push(`不再显示 ${hide} 个`);
+            document.getElementById('profileSourcesSummary').textContent = parts.length ? '将' + parts.join('、') : '没有改动';
+            const warning = document.getElementById('profileSourcesWarning');
+            const noneLeft = !Object.values(st.draft).some(Boolean);
+            warning.textContent = noneLeft ? '一个来源都没勾，这一档将没有频道。' : '';
+            warning.hidden = !noneLeft;
+            const save = document.getElementById('profileSourcesSave');
+            save.disabled = st.busy || !parts.length;
+            save.textContent = st.busy ? '保存中…' : '保存';
+        }
+
+        /** 和打开时不一样的项：{ 源id: true=显示 / false=不显示 }。 */
+        function profileSourcesChanges() {
+            const st = profileSourcesState;
+            const out = {};
+            if (!st) return out;
+            for (const [id, on] of Object.entries(st.draft)) if (on !== st.base[id]) out[id] = on;
+            return out;
+        }
+
+        function toggleProfileSourcesItem(input) {
+            if (!profileSourcesState || profileSourcesState.busy) return;
+            profileSourcesState.draft[input.dataset.srcId] = input.checked;
+            paintProfileSources();
+        }
+
+        function setProfileSourcesSection(button, on) {
+            if (!profileSourcesState || profileSourcesState.busy) return;
+            const section = button.closest('[data-src-section]');
+            if (!section) return;
+            section.querySelectorAll('input[data-src-id]').forEach(input => { profileSourcesState.draft[input.dataset.srcId] = !!on; });
+            paintProfileSources();
+        }
+
+        function setProfileSourcesAll(on) {
+            if (!profileSourcesState || profileSourcesState.busy) return;
+            for (const id of Object.keys(profileSourcesState.draft)) profileSourcesState.draft[id] = !!on;
+            paintProfileSources();
+        }
+
+        function resetProfileSources() {
+            if (!profileSourcesState || profileSourcesState.busy) return;
+            profileSourcesState.draft = { ...profileSourcesState.base };
+            paintProfileSources();
+        }
+
+        async function saveProfileSources() {
+            const st = profileSourcesState;
+            if (!st || st.busy) return;
+            const set = profileSourcesChanges();
+            if (!Object.keys(set).length) return;
+            st.busy = true;
+            paintProfileSources();
+            try {
+                const res = await fetch(API_PREFIX + '/api/source-profiles', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ profileId: st.pid, set })
+                });
+                const r = await readJsonResponse(res);
+                if (!r.success) throw new Error(r.message || '保存失败');
+                if (sourceProfileData) sourceProfileData.disabled[st.pid] = r.data.disabledSources;
+                // 同步本地整份配置副本：避免「我的频道」后续整份保存把刚设置的禁源带回旧值（同 toggleProfileSource）
+                if (st.pid === activeProfile && typeof myPlaylistConfig === 'object' && myPlaylistConfig) {
+                    myPlaylistConfig.disabledSources = r.data.disabledSources;
+                }
+                const summary = document.getElementById('profileSourcesSummary').textContent.replace(/^将/, '已保存：');
+                st.busy = false;
+                closeProfileSources();
+                const modal = document.getElementById('profileModal');
+                if (modal && modal.style.display === 'block') renderProfileList();
+                showStatus(summary, 'success');
+                // 动的是当前档 → 即时重载「我的频道」体现增减
+                if (st.pid === activeProfile) { try { await loadMyPlaylist(false); } catch (e) {} }
+            } catch (e) {
+                st.busy = false;
+                paintProfileSources();
+                showStatus('保存失败: ' + e.message, 'error');
+            }
         }
 
         // 勾/取消某档的某个源（v1 档弹窗与 v2 源表单共用）。enabled=false → 加入该档 disabledSources
@@ -12122,21 +12357,11 @@ if(success){
                 // 改名按钮紧跟档名右侧（默认档不可改名）
                 const renameBtn = isDefault ? '' :
                     ` <button class="btn btn-sm" onclick="renameProfilePrompt('${p.id}')" title="重命名该档" style="padding:2px 8px; font-size:12px;">改名</button>`;
-                // 「源」按钮（issue #29）：选择本档启用哪些源；有禁用时按钮上带数量提示
-                const disCount = sourceProfileData ? (sourceProfileData.disabled[p.id] || []).length : 0;
+                // 「源」按钮（issue #29）：打开「选源」弹窗勾这一档显示哪些来源；有停用时按钮上带数量提示。
+                // 只数清单里还在的源——删掉的订阅源留在 disabledSources 里的旧 id 不算
+                const disCount = sourceProfileData ? profileDisabledCount(p.id) : 0;
                 const srcBtn = sourceProfileData ?
-                    ` <button class="btn btn-sm" onclick="toggleProfileSourcesRow('${p.id}')" title="选择本档启用哪些源" style="padding:2px 8px; font-size:12px;">源${disCount ? `（禁${disCount}）` : ''}</button>` : '';
-                // 展开的源勾选面板：取消勾选＝该源频道不在本档出现
-                const srcPanel = (sourceProfileData && expandedSourceRows.has(p.id)) ?
-                    `<div style="margin-top:6px; padding:8px 10px; background:var(--ui-surface-soft); border:1px solid var(--ui-line); border-radius:6px; font-size:13px;">
-                        ${sourceProfileData.sources.map(s => {
-                            const dis = (sourceProfileData.disabled[p.id] || []).includes(s.id);
-                            const sEsc = s.id.replace(/'/g, "\\'");
-                            const pEsc2 = p.id.replace(/'/g, "\\'");
-                            return `<label style="display:inline-flex; align-items:center; gap:4px; margin-right:12px; margin-bottom:4px; cursor:pointer;"><input type="checkbox" ${dis ? '' : 'checked'} onchange="toggleProfileSource('${pEsc2}', '${sEsc}', this.checked)">${escapeHtml(s.name)}</label>`;
-                        }).join('')}
-                        <div class="form-hint" style="margin:4px 0 0;">取消勾选＝该源频道不在本档出现（多源提供的同一频道，只要还有一个来源勾选就保留）。改动即时保存。</div>
-                    </div>` : '';
+                    ` <button class="btn btn-sm" onclick="openProfileSources('${p.id}')" title="选择这一档显示哪些来源" style="padding:2px 8px; font-size:12px;">源${disCount ? `（禁${disCount}）` : ''}</button>` : '';
                 // 右侧竖排：当前档=重置，其它档=切换；非默认档另有删除
                 const left = isActive
                     ? '<button class="btn btn-sm btn-warning" onclick="closeProfileModal(); resetMyPlaylist();" title="重置本档：重命名 / 隐藏 / 排序 / 频道移动">重置</button>'
@@ -12147,7 +12372,6 @@ if(success){
                     <div style="flex:1; min-width:0;">
                         <div style="font-weight:600; display:flex; align-items:center; flex-wrap:wrap; gap:6px;">${escapeHtml(p.name)}${slugHtml}${renameBtn}${srcBtn}</div>
                         <div class="profile-url"><code>${escapeHtml(url)}</code><button class="btn btn-sm" onclick="copyToClipboard('${url}', '播放地址')">复制</button><button class="btn btn-sm" onclick="copyToClipboard('${compatUrl}', '兼容版播放地址')" title="播放一直转圈/失败？极空间极影视、部分老电视盒不跟随跳转——用兼容版">兼容版</button><button class="btn btn-sm" onclick="copyToClipboard('${proxyUrl}', '全代理版播放地址')" title="兼容版仍播不了再用它：连视频分片也经服务器转发（占服务器带宽），给极空间极影视这类「清单里的绝对地址取不动」的播放器（issue #98）">全代理版</button></div>
-                        ${srcPanel}
                     </div>
                     <div class="profile-row-actions">${left}${del}</div>
                 </div>`;
@@ -15720,6 +15944,15 @@ if(success){
         document.addEventListener('keydown', function(event) {
             const modal = document.getElementById('alertCenterModal');
             if (event.key === 'Escape' && modal && modal.style.display === 'block') closeAlertCenter();
+        });
+
+        // 配置档「选源」：点遮罩或按 Esc 关闭，同批量开关（草稿关掉即放弃）
+        document.addEventListener('click', function(event) {
+            if (event.target === document.getElementById('profileSourcesModal')) closeProfileSources();
+        });
+        document.addEventListener('keydown', function(event) {
+            const modal = document.getElementById('profileSourcesModal');
+            if (event.key === 'Escape' && modal && modal.style.display === 'block') closeProfileSources();
         });
 
         // 批量开关：点遮罩或按 Esc 关闭。勾选只是草稿、还没提交，关掉即放弃，不需要确认

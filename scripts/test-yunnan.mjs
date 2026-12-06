@@ -13,6 +13,7 @@ import {
   officialAssetUrl,
   parseCatalogResponse,
   parseProgrammeResponse,
+  parseTvRoomResponse,
   resolveChannel,
   upstreamHeadersFor,
 } from '../extractors/yunnan/api.js'
@@ -37,6 +38,49 @@ const catalog = (room = '临沧综合', stream = 'https://hwapi.yntv.cn/6tt654/1
   code: 0,
   data: { results: [{ roomName: room, liveStatus: 'live', lives: [{ isShow: true, cameraPositionStatus: 'live', stream }] }] },
 })
+
+// 七彩云端「电视」目录：房间名是空格，只能按直播间 ID 认；都市、康旅之外的房间不该被认走
+const URBAN_ROOM = '677b92b1e4b043c7c6a7171b'
+const TRAVEL_ROOM = '677b91e5e4b095eadd68df91'
+const tvCatalog = (rooms = [
+  [URBAN_ROOM, 'https://hwapi.yntv.cn/62hdvf/rjwt14.m3u8'],
+  [TRAVEL_ROOM, 'https://hwapi.yntv.cn/62hdvf/227q43.m3u8'],
+  ['677b9304e4b095eadd68df99', 'https://hwapi.yntv.cn/62hdvf/41hse3.m3u8'],
+], status = 'live') => ({
+  code: 0,
+  data: {
+    results: rooms.map(([liveRoomId, stream]) => ({
+      liveRoomId, roomName: ' ', liveStatus: status,
+      lives: [{ isShow: true, cameraPositionStatus: 'live', stream }],
+    })),
+  },
+})
+const HLS = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:2.0,\nrjwt14-1.ts\n'
+const hls = (body = HLS, status = 200) => new Response(body, { status, headers: { 'content-type': 'application/vnd.apple.mpegurl' } })
+
+/** 按地址分派的假上游：电视目录、hwapi 清单、云视网 getRq 各自可换成失败响应。 */
+function urbanUpstream({ catalogResponse, manifestResponse, programmeResponse } = {}) {
+  const calls = []
+  const fetchImpl = async url => {
+    const href = String(url)
+    if (href.includes('queryLivePage')) {
+      calls.push('catalog')
+      assert.match(href, /labelName=%E7%94%B5%E8%A7%86/, '都市、康旅查的是「电视」标签')
+      return catalogResponse ? catalogResponse() : response(tvCatalog())
+    }
+    if (href.startsWith('https://hwapi.yntv.cn/')) {
+      calls.push('probe')
+      return manifestResponse ? manifestResponse() : hls()
+    }
+    if (href.includes('getRq')) {
+      calls.push('programme')
+      assert.match(href, /name=yunnandushi$/)
+      return programmeResponse ? programmeResponse() : response(programme('yunnandushi'))
+    }
+    throw new Error(`不应请求 ${href}`)
+  }
+  return { calls, fetchImpl }
+}
 
 console.log('云南广电模块测试')
 
@@ -93,6 +137,18 @@ check('地方目录按房间名取当前在线机位，停播不糊弄', () => {
   assert.match(buildCatalogUrl(), /labelName=%E5%9C%B0%E6%96%B9%E5%8F%B0/)
 })
 
+check('电视目录按直播间 ID 认都市、康旅，停播的房间不认', () => {
+  const [, urban, travel] = CHANNELS
+  assert.equal(urban.qicaiRoom, URBAN_ROOM)
+  assert.equal(travel.qicaiRoom, TRAVEL_ROOM)
+  assert.equal(CHANNELS.filter(channel => channel.qicaiRoom).length, 2, '卫视要 tk、澜湄没有房间，只有这两套有第二条线路')
+  assert.equal(parseTvRoomResponse(tvCatalog(), urban), 'https://hwapi.yntv.cn/62hdvf/rjwt14.m3u8')
+  assert.equal(parseTvRoomResponse(tvCatalog(), travel), 'https://hwapi.yntv.cn/62hdvf/227q43.m3u8')
+  assert.throws(() => parseTvRoomResponse(tvCatalog(undefined, 'end'), urban), /当前没有在线机位/)
+  assert.throws(() => parseTvRoomResponse(tvCatalog([[URBAN_ROOM, 'https://evil.test/x.m3u8']]), urban), /非官方媒体地址/)
+  assert.match(buildCatalogUrl('电视'), /labelName=%E7%94%B5%E8%A7%86/)
+})
+
 check('媒体白名单分别限定两家主机的目录', () => {
   assert.match(officialAssetUrl('https://tvlive.yntv.cn/live/yunnanweishi/dvr_v_p528_1.ts'), /\.ts$/)
   assert.match(officialAssetUrl('https://hwapi.yntv.cn/6tt654/1i495z-1789266780000.ts'), /\.ts$/)
@@ -118,6 +174,14 @@ check('回源请求头按目标主机分发，不把云视网来源头漏给七�
   assert.throws(() => upstreamHeadersFor('https://evil.test/x.m3u8'), /非官方媒体地址/)
 })
 
+check('云视网把请求转去 192.0.0.1 时报的是线路被拒，不是「非官方地址」', () => {
+  // 代理层跟随 302 时每一跳先调 upstreamHeadersFor，这里抛的就是日志里那句原因
+  for (const blackhole of ['https://192.0.0.1', 'https://192.0.0.1/', 'http://192.0.0.1/x.m3u8']) {
+    assert.throws(() => upstreamHeadersFor(blackhole), /云南台官网线路拒绝了这台服务器所在的网络（被转去空地址 192\.0\.0\.1）/)
+    assert.throws(() => officialAssetUrl(blackhole), /拒绝了这台服务器所在的网络/)
+  }
+})
+
 await checkAsync('播放时换取当前地址，30 秒内复用、节目切换后重取', async () => {
   clearCache()
   const channel = CHANNELS[0]
@@ -137,8 +201,64 @@ await checkAsync('播放时换取当前地址，30 秒内复用、节目切换�
   assert.equal(requests, 2)
   assert.match(rolled.url, /chunks_dvr_range-1789267020-3660/, '节目换档后拿到新窗口')
   assert.equal(typeof rolled.upstreamHeaders, 'function')
+  assert.equal(rolled.proxyHls, true, '云视网线路取不到清单时不能 302 给播放器')
   assert.equal(rolled.upstreamUrlTransform('https://tvlive.yntv.cn/live/yunnanweishi/dvr_v_p528_1.ts'),
     'https://tvlive.yntv.cn/live/yunnanweishi/dvr_v_p528_1.ts')
+})
+
+await checkAsync('都市优先走七彩云端，先探清单再用，30 秒内不重复探', async () => {
+  clearCache()
+  const { calls, fetchImpl } = urbanUpstream()
+  const first = await resolveChannel('yunnan-urban', { fetchImpl, now: 1000 })
+  assert.equal(first.url, 'https://hwapi.yntv.cn/62hdvf/rjwt14.m3u8')
+  assert.equal(first.proxyHls, undefined, '七彩云端裸请求能取，保留 302 回退')
+  assert.deepEqual(first.upstreamHeaders(first.url), {}, '不把云视网来源头带给七彩云端')
+  assert.deepEqual(calls, ['catalog', 'probe'])
+  await resolveChannel('yunnan-urban', { fetchImpl, now: 20_000 })
+  assert.deepEqual(calls, ['catalog', 'probe'], '30 秒内复用，不随播放器轮询探清单')
+})
+
+await checkAsync('七彩云端机位不给清单（如要 tk）就退回云视网签名线路', async () => {
+  clearCache()
+  const { calls, fetchImpl } = urbanUpstream({ manifestResponse: () => hls('tk is null', 403) })
+  const fallback = await resolveChannel('yunnan-urban', { fetchImpl, now: 1000 })
+  assert.match(fallback.url, /^https:\/\/tvlive\.yntv\.cn\/live\/yunnandushi\/chunks_dvr_range-/)
+  assert.equal(fallback.proxyHls, true)
+  assert.deepEqual(calls, ['catalog', 'probe', 'programme'])
+
+  clearCache()
+  const notHls = urbanUpstream({ manifestResponse: () => hls('tk is null') })
+  assert.match((await resolveChannel('yunnan-urban', { fetchImpl: notHls.fetchImpl, now: 1000 })).url, /tvlive\.yntv\.cn/,
+    '200 但不是清单也算取不到')
+
+  clearCache()
+  const noRoom = urbanUpstream({ catalogResponse: () => response(tvCatalog([])) })
+  assert.match((await resolveChannel('yunnan-urban', { fetchImpl: noRoom.fetchImpl, now: 1000 })).url, /tvlive\.yntv\.cn/)
+  assert.deepEqual(noRoom.calls, ['catalog', 'programme'], '房间不在就不探清单')
+})
+
+await checkAsync('两条线路都取不到时把两边原因都写进说明', async () => {
+  clearCache()
+  const { fetchImpl } = urbanUpstream({
+    catalogResponse: () => response('boom', 500),
+    programmeResponse: () => response('boom', 502),
+  })
+  const failed = await resolveChannel('yunnan-urban', { fetchImpl, now: 1000 })
+  assert.equal(failed.url, '')
+  assert.match(failed.desc, /七彩云端线路：云南广电电视目录 HTTP 500；云视网线路：云南广电节目接口 HTTP 502/)
+})
+
+await checkAsync('地方台走七彩云端，不声明必须经服务器转发', async () => {
+  clearCache()
+  const local = await resolveChannel('yunnan-lincang', {
+    fetchImpl: async url => {
+      assert.match(String(url), /labelName=%E5%9C%B0%E6%96%B9%E5%8F%B0/)
+      return response(catalog())
+    },
+    now: 1000,
+  })
+  assert.equal(local.url, 'https://hwapi.yntv.cn/6tt654/1i495z.m3u8')
+  assert.equal(local.proxyHls, undefined)
 })
 
 await checkAsync('接口抖动沿用上次成功地址并退避，硬过期后照实报错', async () => {

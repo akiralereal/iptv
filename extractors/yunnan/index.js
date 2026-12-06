@@ -12,7 +12,7 @@ export default {
   channelHlsMode: 'proxy',
   defaultRefreshMinutes: 1440,
   refreshConfigurable: false,
-  refreshDescription: '自动管理：7 路固定频道表随模块版本更新；省级频道按官网接口逐档节目换取签名地址，地方频道按七彩云端目录取当前机位，清单与分片均由本机全代理。',
+  refreshDescription: '自动管理：7 路固定频道表随模块版本更新；云南卫视、澜湄国际按官网接口逐档节目换取签名地址，云南都市、云南康旅优先取七彩云端机位、取不到再换官网签名地址，地方频道按七彩云端目录取当前机位，清单与分片均由本机全代理。',
 
   configSchema: [],
 

@@ -9,6 +9,11 @@
  * 台标都是七彩云端目录（queryLivePage）里直播间的 listImg 频道卡。云视网直播页只有文字
  * 频道名、没有台标，省级三套取自同一目录「电视」标签下的直播间：那几间房间名是空的，
  * 只能按图认台，所以写死而不在运行时按名字查。
+ *
+ * qicaiRoom 是「电视」标签里同一个台的直播间 ID（liveRoomId）。都市、康旅两间的机位在
+ * 七彩云端 hwapi 上、不签名，取流时优先走它，取不到再回云视网签名线路（issue #268：
+ * tvlive.yntv.cn 对部分网络把请求转去 192.0.0.1）。卫视那间的机位要 tk 才给清单，
+ * 另两间当前是版权垫片，澜湄国际没有房间，所以只有这两套写了。
  */
 const QICAI_LOGO = 'https://cdnproduce.yntv.cn/ysxw/HDZB_FABU/'
 
@@ -18,11 +23,11 @@ export const CHANNELS = Object.freeze([
     logo: `${QICAI_LOGO}E1951D62616149C4A00E5BCB34643EE9/6BC8335DE8BB4BB18004E863CA296325.png`,
   }),
   Object.freeze({
-    ref: 'yunnan-urban', name: '云南都市', kind: 'yntv', webName: 'yunnandushi',
+    ref: 'yunnan-urban', name: '云南都市', kind: 'yntv', webName: 'yunnandushi', qicaiRoom: '677b92b1e4b043c7c6a7171b',
     logo: `${QICAI_LOGO}E1951D62616149C4A00E5BCB34643EE9/FF511558690C490191B6A38048BE847B.png`,
   }),
   Object.freeze({
-    ref: 'yunnan-travel', name: '云南康旅', kind: 'yntv', webName: 'yunnangonggong',
+    ref: 'yunnan-travel', name: '云南康旅', kind: 'yntv', webName: 'yunnangonggong', qicaiRoom: '677b91e5e4b095eadd68df91',
     logo: `${QICAI_LOGO}E1951D62616149C4A00E5BCB34643EE9/52EB99B986EF4F97851FA553ED2B4E37.png`,
   }),
   // 澜湄国际没有官方台标可用：七彩云端「电视」「地方台」「广播」三个标签都没有这台，云视网

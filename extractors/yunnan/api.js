@@ -8,10 +8,16 @@
  *   签的：拿本轮签名去请求下一档节目的路径直接 403，所以不能预取、也不能把地址写死，
  *   只能每次播放请求前重新问一次接口。节目切换时下一次解析自然拿到新窗口。
  *   官网播放器自己反倒不换——它的换台代码是注释掉的，一档节目放完就停在那儿。
+ *   这家 CDN 对部分网络整条拒绝：同一条签名地址、同一时刻，大陆 15 个有回应的探针里
+ *   5 个被 302 到 https://192.0.0.1（issue #268），换请求头没用。
  *
  * 地方（hwapi.yntv.cn）——七彩云端 queryLivePage 目录按房间名下发当前机位地址，
  *   不带签名。目录里还有十几个其它地方台名字，但它们当前全部复用同一条 HLS，
  *   实验台核过，因此只收这三个互不重复的。
+ *
+ * 都市、康旅两套省级频道在同一目录的「电视」标签里也有机位（按 channels.js 的 qicaiRoom
+ *   认房间），同样落在 hwapi、上面那 16 个探针全通，所以这两套优先走七彩云端，取不到
+ *   再回云视网签名线路。卫视、澜湄国际没有可用的第二条线路，仍只走云视网。
  *
  * 回源请求头也不同：省级两跳（清单与分片）都必须带官网 Referer，缺了连接直接被断；
  * 地方那条裸请求就能取。upstreamHeaders 用函数形态按目标主机分别给，别把一家的
@@ -28,6 +34,10 @@ export const YNTV_MEDIA_ORIGIN = 'https://tvlive.yntv.cn'
 
 const PROVINCIAL_HOST = 'tvlive.yntv.cn'
 const LOCAL_HOST = 'hwapi.yntv.cn'
+// 云视网 CDN 拒绝某个网络时把请求 302 到这个保留地址（issue #268）
+const PROVINCIAL_BLACKHOLE = '192.0.0.1'
+const LOCAL_CATALOG_LABEL = '地方台'
+const TV_CATALOG_LABEL = '电视'
 // 实测本轮签名五分钟后仍可用；30 秒刷新是为了跟住节目窗口切换，不是怕签名过期
 const STREAM_REFRESH_MS = 30 * 1000
 const STREAM_RETRY_MS = 5 * 1000
@@ -54,6 +64,11 @@ function safeUrl(raw, label) {
 /** 全代理登记清单与分片前统一校验：两家媒体主机各自的目录，其余一律拒绝。 */
 export function officialAssetUrl(raw) {
   const url = safeUrl(raw, '媒体')
+  // 清单或分片被重定向到这里时，代理层每跳都先过这道校验；单独说清楚是线路被拒，
+  // 免得日志里一句「非官方媒体地址」让人以为是我们拼错了地址
+  if (url.hostname === PROVINCIAL_BLACKHOLE) {
+    throw new Error(`云南台官网线路拒绝了这台服务器所在的网络（被转去空地址 ${PROVINCIAL_BLACKHOLE}）`)
+  }
   const ok = url.protocol === 'https:' && !url.username && !url.password
     && ['', '443'].includes(url.port) && !url.hash
     && !/%2f|%5c/i.test(url.pathname)
@@ -117,21 +132,36 @@ export function parseProgrammeResponse(payload, channel) {
   return officialAssetUrl(url.href)
 }
 
-/** 七彩云端目录：按房间名挑当前在播、且有 HLS 机位的那一条。 */
-export function parseCatalogResponse(payload, channel) {
-  const data = typeof payload === 'string' ? parseJson(payload, '地方台目录') : payload
+function catalogResults(payload, label) {
+  const data = typeof payload === 'string' ? parseJson(payload, `${label}目录`) : payload
   const results = data?.data?.results
   if (data?.code !== 0 || !Array.isArray(results)) {
     throw new Error(data?.message || '七彩云端目录格式异常')
   }
-  const room = results.find(item => item?.roomName === channel.room && item?.liveStatus === 'live')
+  return results
+}
+
+/** 直播间里挑当前在播、且有 HLS 机位的那一条。 */
+function liveStreamOf(room, channel) {
   const live = room?.lives?.find(item => item?.isShow !== false && item?.cameraPositionStatus === 'live' && item?.stream)
     || room?.lives?.find(item => item?.isShow !== false && item?.stream)
   if (!live?.stream) throw new Error(`${channel.name}当前没有在线机位`)
   return officialAssetUrl(live.stream)
 }
 
-export function buildCatalogUrl() {
+/** 七彩云端「地方台」目录：按房间名认台。 */
+export function parseCatalogResponse(payload, channel) {
+  const results = catalogResults(payload, LOCAL_CATALOG_LABEL)
+  return liveStreamOf(results.find(item => item?.roomName === channel.room && item?.liveStatus === 'live'), channel)
+}
+
+/** 七彩云端「电视」目录：房间名是空的，按 channels.js 写死的直播间 ID 认台。 */
+export function parseTvRoomResponse(payload, channel) {
+  const results = catalogResults(payload, TV_CATALOG_LABEL)
+  return liveStreamOf(results.find(item => item?.liveRoomId === channel.qicaiRoom && item?.liveStatus === 'live'), channel)
+}
+
+export function buildCatalogUrl(labelName = LOCAL_CATALOG_LABEL) {
   const url = new URL(QICAI_CATALOG_API)
   for (const [name, value] of Object.entries({
     appCode: 'FABU_YUNSHI',
@@ -139,7 +169,7 @@ export function buildCatalogUrl() {
     userId: 'anonymous',
     productId: '7F9A1B14E41B4259A34223A7D744C0DB',
     serviceCode: 'NEWUGC_YUNSHI',
-    labelName: '地方台',
+    labelName,
     currentPage: '1',
     pageNum: '100',
   })) url.searchParams.set(name, value)
@@ -167,21 +197,43 @@ async function requestProgramme(channel, { timeoutMs = 15000, fetchImpl = proxyA
   }
 }
 
-let catalogCache = { text: '', refreshAt: 0 }
+// 按目录标签分别缓存：「地方台」给地方三套，「电视」给都市、康旅
+const catalogCache = new Map()
 
-async function requestCatalogText({ timeoutMs = 15000, fetchImpl = proxyAwareFetch, now = Date.now() } = {}) {
-  if (catalogCache.text && catalogCache.refreshAt > now) return catalogCache.text
+async function requestCatalogText(label, { timeoutMs = 15000, fetchImpl = proxyAwareFetch, now = Date.now() } = {}) {
+  const cached = catalogCache.get(label)
+  if (cached?.text && cached.refreshAt > now) return cached.text
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const response = await fetchImpl(buildCatalogUrl(), {
+    const response = await fetchImpl(buildCatalogUrl(label), {
       redirect: 'manual',
       signal: controller.signal,
       headers: { Accept: 'application/json', 'User-Agent': UA },
     })
-    const text = await readText(response, '地方台目录')
-    catalogCache = { text, refreshAt: now + CATALOG_REFRESH_MS }
+    const text = await readText(response, `${label}目录`)
+    catalogCache.set(label, { text, refreshAt: now + CATALOG_REFRESH_MS })
     return text
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * 七彩云端机位先取一次清单再采用：目录说在播、机位却不给清单时（卫视那间就回「tk is null」），
+ * 要能退回云视网，而不是交给代理层后只剩 502。每 30 秒随地址刷新探一次，不随播放器轮询。
+ */
+async function probeManifest(url, channel, { timeoutMs = 15000, fetchImpl = proxyAwareFetch } = {}) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetchImpl(url, {
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: { 'User-Agent': UA },
+    })
+    const text = await readText(response, '七彩云端清单')
+    if (!text.trimStart().startsWith('#EXTM3U')) throw new Error(`七彩云端${channel.name}机位没有返回直播清单`)
   } finally {
     clearTimeout(timer)
   }
@@ -189,11 +241,31 @@ async function requestCatalogText({ timeoutMs = 15000, fetchImpl = proxyAwareFet
 
 const streamCache = new Map()
 const streamPending = new Map()
+// 七彩云端一跳一般半秒内回；单跳封顶 5 秒，两跳都超时再退回云视网也不至于让播放器干等太久
+const QICAI_STEP_TIMEOUT_MS = 5000
+
+function failureReason(error) {
+  return error?.name === 'AbortError' ? '超时' : (error?.message || String(error))
+}
 
 async function requestStream(channel, options) {
-  return channel.kind === 'yntv'
-    ? requestProgramme(channel, options)
-    : parseCatalogResponse(await requestCatalogText(options), channel)
+  if (channel.kind !== 'yntv') {
+    return parseCatalogResponse(await requestCatalogText(LOCAL_CATALOG_LABEL, options), channel)
+  }
+  if (!channel.qicaiRoom) return requestProgramme(channel, options)
+
+  const qicaiOptions = { ...options, timeoutMs: Math.min(options.timeoutMs || 15000, QICAI_STEP_TIMEOUT_MS) }
+  try {
+    const url = parseTvRoomResponse(await requestCatalogText(TV_CATALOG_LABEL, qicaiOptions), channel)
+    await probeManifest(url, channel, qicaiOptions)
+    return url
+  } catch (qicaiError) {
+    try {
+      return await requestProgramme(channel, options)
+    } catch (provincialError) {
+      throw new Error(`七彩云端线路：${failureReason(qicaiError)}；云视网线路：${failureReason(provincialError)}`)
+    }
+  }
 }
 
 async function cachedStream(channel, options = {}) {
@@ -259,6 +331,9 @@ export async function resolveChannel(ref, ctx = {}) {
       desc: `${channel.name}当前直播地址获取成功`,
       upstreamHeaders: upstreamHeadersFor,
       upstreamUrlTransform: officialAssetUrl,
+      // 云视网线路要官网来源头，服务器取不到清单时 302 给播放器直连也播不了；声明必须经服务器
+      // 转发，外壳就回 502 和中文说明（issue #268）。七彩云端裸请求能取，保留 302 回退
+      ...(new URL(url).hostname === PROVINCIAL_HOST ? { proxyHls: true } : {}),
     }
   } catch (error) {
     streamCache.delete(channel.ref)
@@ -272,5 +347,5 @@ export async function resolveChannel(ref, ctx = {}) {
 export function clearCache() {
   streamCache.clear()
   streamPending.clear()
-  catalogCache = { text: '', refreshAt: 0 }
+  catalogCache.clear()
 }

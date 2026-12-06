@@ -425,4 +425,31 @@ console.log('ROUNDTRIP_OK')
   }
 })
 
+// 2026-12-06：与地方官方同台的咪咕频道作备用线路进官方分组（extractors/migu 的 MIGU_LOCAL_DUPLICATES），
+// 台名保持咪咕原样，靠 sameAs 认同台
+check('同台备用线路按 sameAs 认同台：只复制官方线路进内容组；官方没出这台时由备用线路顶上', () => {
+  const sameAsLine = (name, sameAs, pID) => ({ name, pID, sameAs, supplement: true })
+  const output = consolidateLocalSportsChannels([
+    { name: '体育', dataList: [{ name: 'CCTV5体育', pID: 'm1' }] },
+    { name: '江苏', dataList: [
+      { name: '江苏体育休闲', sourceId: 'xt:jstv' },
+      sameAsLine('体育休闲频道', '江苏体育休闲', 'm2'),   // 自己的名字认不出是江苏体育休闲
+    ] },
+    { name: '河南', dataList: [sameAsLine('武术世界', '武术世界', 'm3')] },  // 河南官方模块关着
+  ])
+  assert.deepEqual(labels(output, '体育'), ['CCTV5体育|migu', '江苏体育休闲|xt:jstv', '武术世界|migu'])
+  assert.deepEqual(labels(output, '江苏'), ['江苏体育休闲|xt:jstv', '体育休闲频道|migu'], '地方组两条都留')
+  assert.deepEqual(labels(output, '河南'), ['武术世界|migu'])
+
+  const kids = consolidateLocalKidsChannels([
+    { name: '少儿', dataList: [{ name: '金鹰卡通', sourceId: 'xt:mgtv' }] },
+    { name: '海南', dataList: [
+      { name: '海南少儿', sourceId: 'xt:hnntv' },
+      sameAsLine('海南广播电视总台少儿频道', '海南少儿', 'm4'),
+    ] },
+  ])
+  assert.deepEqual(labels(kids, '少儿'), ['金鹰卡通|xt:mgtv', '海南少儿|xt:hnntv'])
+  assert.deepEqual(labels(kids, '海南'), ['海南少儿|xt:hnntv', '海南广播电视总台少儿频道|migu'])
+})
+
 console.log(`\n全部通过：${passed}/${passed} ✅`)

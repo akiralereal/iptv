@@ -165,7 +165,12 @@ function isUserConfiguredChannel(channel) {
  * 用户自配的同台线路不替换不删除：内容组里的紧跟在官方线路后面，其它分组里的原地保留。
  * 返回新分组，不修改输入。
  */
-function consolidateLocalChannels(groups, { targetGroup, matches, keyOf }) {
+function consolidateLocalChannels(groups, { targetGroup, matches: matchesName, keyOf: keyOfName }) {
+  // 标了 sameAs 的备用线路（咪咕与地方官方同台，见 extractors/migu 的 MIGU_LOCAL_DUPLICATES）按同台
+  // 官方频道的台名认：「体育休闲频道」要认成「江苏体育休闲」，否则会被当成另一台复制进体育组
+  const asOfficial = channel => channel?.sameAs ? { ...channel, name: channel.sameAs } : channel
+  const matches = channel => matchesName(asOfficial(channel))
+  const keyOf = channel => keyOfName(asOfficial(channel))
   const output = (Array.isArray(groups) ? groups : []).map(group => ({
     ...group,
     dataList: [...(Array.isArray(group?.dataList) ? group.dataList : [])],

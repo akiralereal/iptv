@@ -9,9 +9,10 @@
  * 隐藏一次只隐藏一份。
  *
  * 规则：同一个 pID 只留在**最先出现**的分组里，CCTV5 / CCTV5+
- * 例外地同时保留在体育和央视；同时咪咕「地方」不直接输出，
- * 只把明确保留的独有频道并入对应地区（目前只剩财富天下并入江苏），外加并入「上海」
- * 的补充频道（新闻综合、第一财经给看看新闻作源2，东方影视是看看新闻没有的台）。
+ * 例外地同时保留在体育和央视。咪咕「地方」分类的台（不论还挂在哪个分类）按省归组（2026-12-06）：
+ * 与地方官方模块同台的进官方模块的分组当备用线路；财富天下并入江苏；上海三台给看看新闻作补充
+ * （新闻综合、第一财经作源2，东方影视是看看新闻没有的台）；其余按台名认省份，认不出的进「地方」组。
+ * 咪咕「熊猫」放进 iPanda 组；「综艺」整组不输出，只捞出最强综艺趴放进娱乐时尚。
  *
  * 这是条纯数据整形规则，改错了**不会报错** —— 频道只是悄悄跑到别的分组、
  * 或者又开始到处重复。所以把它钉在这里。
@@ -87,31 +88,106 @@ check('空输入 / 空分组不炸', () => {
   assert.deepEqual(dedupeAcrossGroups([{ name: '体育', dataList: [] }]), [])
 })
 
-check('咪咕地方组只保留指定独有频道和补充频道，归入江苏 / 上海；陕西四路已由官方模块覆盖', () => {
+// 同台备用线路的形状：打 supplement，带同台官方频道的台名 sameAs，台名保持咪咕原样
+const dup = (pID, name, sameAs) => ({ pID, name, sameAs, supplement: true })
+
+// 按台名认出省份、排在该省官方频道之后的地方台
+const byName = (pID, name) => ({ pID, name, supplement: true })
+
+check('★ 咪咕地方组按省归组：同台作备用线路、名单里的照名单，其余按台名认省份，认不出的进「地方」', () => {
   const local = {
     name: '地方',
     dataList: [
       { pID: '1', name: '上海新闻综合' },          // 看看新闻被版权屏蔽时的源2：见下面的用例
       { pID: '2', name: '上视东方影视' },          // 看看新闻没有：补进上海
-      { pID: '3', name: '南京新闻综合频道' },      // 南京官方模块已有：丢弃
-      { pID: '4', name: '盐城新闻综合' },          // 江苏地市频道：丢弃
-      { pID: '5', name: '陕西银龄频道' },          // 陕西官方模块已有：丢弃
-      { pID: '6', name: '陕西都市青春频道' },      // 陕西官方模块已有：丢弃
-      { pID: '7', name: '陕西秦腔频道' },          // 陕西官方模块已有：丢弃
-      { pID: '8', name: '陕西新闻资讯频道' },      // 陕西官方模块已有：丢弃
+      { pID: '3', name: '南京新闻综合频道' },      // 南京官方模块已有：备用线路进江苏
+      { pID: '4', name: '盐城新闻综合' },          // 台名认出江苏
+      { pID: '5', name: '陕西银龄频道' },          // 陕西官方模块已有：备用线路进陕西
+      { pID: '6', name: '陕西都市青春频道' },
+      { pID: '7', name: '陕西秦腔频道' },
+      { pID: '8', name: '陕西新闻资讯频道' },
       { pID: '9', name: '财富天下' },              // 江苏：保留
-      { pID: '10', name: '广东珠江频道' },         // 广东官方模块已有：丢弃
+      { pID: '10', name: '广东珠江频道' },         // 广东官方模块已有：备用线路进广东
+      { pID: '11', name: '泰州新闻综合' },         // 台名认出江苏
+      { pID: '12', name: '湖北经视' },             // 咪咕以后新上的台：认出湖北，自动建组
+      { pID: '13', name: '宜兴新闻综合' },         // 县级市也认得出
+      { pID: '14', name: '星空卫视' },             // 认不出省份：进「地方」
     ],
   }
   const out = redistributeMiguLocalChannels([g('体育', 100), local, g('影视', 200)])
-  assert.deepEqual(out.map(group => group.name), ['体育', '上海', '江苏', '影视'])
+  assert.deepEqual(out.map(group => group.name), ['体育', '上海', '江苏', '陕西', '广东', '湖北', '地方', '影视'])
   assert.deepEqual(shape(out), [
     ['体育', ['100']],
     ['上海', ['1', '2']],
-    ['江苏', ['9']],
+    ['江苏', ['3', '4', '9', '11', '13']],
+    ['陕西', ['5', '6', '7', '8']],
+    ['广东', ['10']],
+    ['湖北', ['12']],
+    ['地方', ['14']],
     ['影视', ['200']],
   ])
-  assert.equal(out.some(group => group.name === '地方'), false)
+  assert.deepEqual(out.find(group => group.name === '江苏').dataList, [
+    dup('3', '南京新闻综合频道', '南京新闻综合'),
+    byName('4', '盐城新闻综合'),
+    { pID: '9', name: '财富天下' },
+    byName('11', '泰州新闻综合'),
+    byName('13', '宜兴新闻综合'),
+  ], '财富天下是官方模块没有的台，照旧不打 supplement')
+  assert.deepEqual(out.find(group => group.name === '地方').dataList, [byName('14', '星空卫视')])
+  assert.deepEqual(out.find(group => group.name === '广东').dataList, [dup('10', '广东珠江频道', '广东珠江')])
+})
+
+check('★ 同台备用线路不论在咪咕哪个分类都只进官方分组，不在内容组另出一份', () => {
+  const out = dedupeAcrossGroups(redistributeMiguLocalChannels([
+    { name: '体育', dataList: [{ pID: '1', name: 'CCTV5体育' }, { pID: '2', name: '武术世界' }, { pID: '3', name: '陕西体育休闲频道' }] },
+    { name: '地方', dataList: [{ pID: '3', name: '陕西体育休闲频道' }, { pID: '4', name: '江苏教育' }, { pID: '5', name: '优漫卡通频道' }] },
+    { name: '教育', dataList: [{ pID: '4', name: '江苏教育' }, { pID: '6', name: 'CETV1' }] },
+    { name: '少儿', dataList: [{ pID: '5', name: '优漫卡通频道' }, { pID: '7', name: '嘉佳卡通' }, { pID: '8', name: '海南广播电视总台少儿频道' }] },
+  ]))
+  assert.deepEqual(shape(out), [
+    ['体育', ['1']],
+    ['河南', ['2']],
+    ['陕西', ['3']],
+    ['江苏', ['4', '5']],
+    ['教育', ['6']],
+    ['广东', ['7']],
+    ['海南', ['8']],
+  ])
+  assert.deepEqual(out.find(group => group.name === '江苏').dataList, [
+    dup('4', '江苏教育', '江苏教育'),
+    dup('5', '优漫卡通频道', '优漫卡通'),
+  ])
+  assert.deepEqual(out.find(group => group.name === '海南').dataList, [dup('8', '海南广播电视总台少儿频道', '海南少儿')])
+})
+
+// 作者 12-06 定：吉林影视频道台名、位置都保持原样（咪咕影视组），不并进吉林组
+check('吉林影视频道留在影视组，其余吉林四台作备用线路进吉林组', () => {
+  const out = dedupeAcrossGroups(redistributeMiguLocalChannels([
+    { name: '地方', dataList: [
+      { pID: '133', name: '吉林生活频道' },
+      { pID: '163', name: '吉林综艺文化频道' },
+      { pID: '176', name: '吉林乡村频道' },
+      { pID: '184', name: '吉林影视频道' },
+      { pID: '190', name: '吉林都市频道' },
+    ] },
+    { name: '影视', dataList: [{ pID: '952383261', name: 'CHC影迷电影' }, { pID: '184', name: '吉林影视频道' }] },
+    { name: '综艺', dataList: [{ pID: '163', name: '吉林综艺文化频道' }] },
+  ]))
+  assert.deepEqual(shape(out), [
+    ['吉林', ['133', '163', '176', '190']],
+    ['影视', ['952383261', '184']],
+  ])
+  assert.deepEqual(out[0].dataList.map(channel => [channel.name, channel.sameAs]), [
+    ['吉林生活频道', '吉林生活'],
+    ['吉林综艺文化频道', '吉林综艺文化'],
+    ['吉林乡村频道', '吉林乡村'],
+    ['吉林都市频道', '吉林都市'],
+  ])
+  assert.equal(out[1].dataList[1].supplement, undefined)
+
+  // 咪咕哪天把它从影视撤掉，就照常按省归进吉林，不会凭空消失
+  const onlyLocal = redistributeMiguLocalChannels([{ name: '地方', dataList: [{ pID: '184', name: '吉林影视频道' }] }])
+  assert.deepEqual(onlyLocal, [{ name: '吉林', dataList: [byName('184', '吉林影视频道')] }])
 })
 
 // issue #146：看看新闻对没有网络版权的节目（主要是电视剧）暂停直播，咪咕同一时段照常出画面
@@ -152,7 +228,7 @@ check('补充频道只从「地方」取：别的分类里同名频道不并入'
   assert.equal(out[0].dataList[0].supplement, undefined)
 })
 
-check('咪咕新闻频道全部剔除，去掉空的新闻分组', () => {
+check('咪咕新闻组：地方台按省归组（不管新闻排在地方前面还是后面），去掉空的新闻分组', () => {
   const news = {
     name: '新闻',
     dataList: [
@@ -168,10 +244,24 @@ check('咪咕新闻频道全部剔除，去掉空的新闻分组', () => {
       { pID: '10', name: '溧水新闻综合' },
       { pID: '11', name: '镇江新闻综合' },
       { pID: '12', name: '海南广播电视总台新闻频道' },
-      { pID: '13', name: '陕西新闻资讯频道' },       // 陕西官方模块已有；只撤并入名单时会在新闻组冒出来
+      { pID: '13', name: '陕西新闻资讯频道' },       // 陕西官方模块已有：不能在新闻组单独冒出来
     ],
   }
-  assert.deepEqual(redistributeMiguLocalChannels([news]), [])
+  // 真实数据里这些市县台同时挂在「地方」和「新闻」
+  const localGroup = { name: '地方', dataList: news.dataList.filter(channel => Number(channel.pID) >= 3 && Number(channel.pID) <= 11) }
+  const expected = [
+    { name: '江苏', dataList: [
+      dup('2', '公共新闻频道', '江苏新闻'),
+      byName('3', '淮安新闻综合'), byName('4', '宿迁新闻综合'), byName('5', '徐州新闻综合'),
+      byName('6', '盐城新闻综合'), byName('7', '江阴新闻综合'), byName('8', '南通新闻综合'),
+      byName('9', '宜兴新闻综合'), byName('10', '溧水新闻综合'), byName('11', '镇江新闻综合'),
+    ] },
+    { name: '海南', dataList: [dup('12', '海南广播电视总台新闻频道', '海南新闻')] },
+    { name: '陕西', dataList: [dup('13', '陕西新闻资讯频道', '陕西新闻资讯频道')] },
+  ]
+  assert.deepEqual(dedupeAcrossGroups(redistributeMiguLocalChannels([news, localGroup])), expected, '新闻在前')
+  assert.deepEqual(dedupeAcrossGroups(redistributeMiguLocalChannels([localGroup, news])).map(group => group.name),
+    ['江苏', '海南', '陕西'], '地方在前')
 })
 
 // 09-06 因取不到流全局剔除，09-28 复测游客、登录都能播，撤出剔除名单
@@ -183,7 +273,7 @@ check('上视东方影视不再剔除：从地方补进上海', () => {
   assert.deepEqual(shape(redistributeMiguLocalChannels(input)), [['上海', ['1']], ['影视', ['2']]])
 })
 
-check('咪咕熊猫分组整组移除（iPanda 官方模块已覆盖）', () => {
+check('咪咕熊猫分组放进 iPanda 组作补充，排在官方机位之后', () => {
   const input = [
     g('央视', 1),
     { name: '熊猫', dataList: [
@@ -192,28 +282,41 @@ check('咪咕熊猫分组整组移除（iPanda 官方模块已覆盖）', () => 
     ] },
     g('少儿', 4),
   ]
-  assert.deepEqual(shape(redistributeMiguLocalChannels(input)), [
+  const out = redistributeMiguLocalChannels(input)
+  assert.deepEqual(shape(out), [
     ['央视', ['1']],
+    ['iPanda', ['2', '3']],
     ['少儿', ['4']],
   ])
+  assert.deepEqual(out[1].dataList, [
+    { pID: '2', name: '熊猫频道01高清', supplement: true },
+    { pID: '3', name: '熊猫频道1', supplement: true },
+  ], '机位名和官方对不上，不标 sameAs')
 })
 
-check('咪咕综艺分组整组移除', () => {
+check('咪咕综艺分组不输出：最强综艺趴捞进娱乐时尚，江苏综艺频道作备用线路进江苏', () => {
   const input = [
     g('体育', 1),
+    g('影视', 5),
     { name: '综艺', dataList: [
+      { pID: '6', name: 'CCTV3综艺' },             // 央视组已有，综艺这份不输出
       { pID: '2', name: '最强综艺趴' },
       { pID: '3', name: '江苏综艺频道' },
     ] },
     g('少儿', 4),
   ]
-  assert.deepEqual(shape(redistributeMiguLocalChannels(input)), [
+  const out = redistributeMiguLocalChannels(input)
+  assert.deepEqual(shape(out), [
     ['体育', ['1']],
+    ['影视', ['5']],
+    ['娱乐时尚', ['2']],
+    ['江苏', ['3']],
     ['少儿', ['4']],
   ])
+  assert.equal(out[2].dataList[0].supplement, undefined, '娱乐时尚组里它就是普通频道')
 })
 
-check('文旅精简会剔除专题轮播和已有地方官方源的副本', () => {
+check('文旅精简会剔除专题轮播，已有地方官方源的副本进官方分组', () => {
   const documentary = {
     name: '纪实',
     dataList: [
@@ -227,6 +330,8 @@ check('文旅精简会剔除专题轮播和已有地方官方源的副本', () =
   }
   assert.deepEqual(shape(redistributeMiguLocalChannels([documentary])), [
     ['纪实', ['2', '3']],
+    ['河南', ['4']],
+    ['海南', ['5', '6']],
   ])
 })
 

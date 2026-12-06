@@ -1741,6 +1741,44 @@ try {
     assert.deepEqual(fallback[2].dataList.map(channel => channel.deferredRef), ['651632657', '617290047'])
   })
 
+  // 2026-12-06：与地方官方同台的咪咕频道作备用线路，紧跟同台官方频道（台名不改，靠 sameAs 认）
+  check('输出：补充频道紧跟同台官方频道（按 sameAs 或完全同名认），组里没有同台的就排组尾', () => {
+    const manager = newManager()
+    manager.cache.modules.migu = {
+      groups: [{ name: '江苏', dataList: [
+        { name: '财富天下', deferredRef: '956923159' },
+        { name: '江苏城市频道', deferredRef: '626064714', supplement: true, sameAs: '江苏城市' },
+        { name: '体育休闲频道', deferredRef: '626064707', supplement: true, sameAs: '江苏体育休闲' },
+        { name: '南京十八频道', deferredRef: '838151753', supplement: true, sameAs: '南京十八·生活' },
+        { name: '江苏教育', deferredRef: '628008321', supplement: true },     // 没标 sameAs、同名
+        { name: '泰州新闻综合', deferredRef: '639731818', supplement: true }, // 官方没有
+      ] }],
+      health: { status: 'ok' },
+    }
+    manager.cache.modules.jstv = {
+      groups: [{ name: '江苏', dataList: [
+        { name: '江苏卫视', deferredRef: 'jstv-1' },
+        { name: '江苏城市', deferredRef: 'jstv-2' },
+        { name: '江苏体育休闲', deferredRef: 'jstv-3' },
+        { name: '江苏教育', deferredRef: 'jstv-4' },
+      ] }],
+      health: { status: 'ok' },
+    }
+    const jiangsu = manager.getValidChannels().find(group => group.name === '江苏').dataList
+    assert.deepEqual(jiangsu.map(channel => `${channel.name}|${channel.sourceId}`), [
+      '财富天下|migu',
+      '江苏卫视|xt:jstv',
+      '江苏城市|xt:jstv',
+      '江苏城市频道|migu',
+      '江苏体育休闲|xt:jstv',
+      '体育休闲频道|migu',
+      '江苏教育|xt:jstv',
+      '江苏教育|migu',
+      '南京十八频道|migu',
+      '泰州新闻综合|migu',
+    ], '南京官方模块没开：南京十八频道排组尾')
+  })
+
   check('输出：打头频道排到同组模块频道最前，多个时保持原顺序，不改变分组位置', () => {
     const manager = newManager()
     manager.setModuleEnabled('shandong-counties', true)

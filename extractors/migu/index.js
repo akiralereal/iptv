@@ -35,6 +35,7 @@ import { enableMigu } from "../../config.js"
 import { setSystemFlagAPI } from "../../utils/systemConfigAPI.js"
 import { checkAccount, credentialRejected } from "./account.js"
 import danmaku from "./danmaku.js"
+import { mainlandRegion, mainlandRegions } from "../radio/provinces.js"
 
 /**
  * 跨分组去重：同一个 pID 只留在**最先出现**的那个分组里；
@@ -87,12 +88,31 @@ export function dedupeAcrossGroups(groups) {
   return out
 }
 
-// 咪咕「地方」分组与免登录的地方官方模块大量重复，而且咪咕高画质
-// 受账号/VIP 限制。最终播放列表不再输出「地方」，只保留官方模块
-// 尚未覆盖且用户明确要保留的频道，并直接并入对应地区。精确白名单刻意
-// 不自动接纳咪咕后续新增的地方频道，避免重复项刷新后悄悄复活。
+// 咪咕「地方」分类的台（不管它还挂在哪个分类里）一律按省归组，2026-12-06 作者定：
+//   1. 与地方官方模块同台的：进官方模块的分组，紧跟同台官方频道当备用线路（MIGU_LOCAL_DUPLICATES）
+//   2. 下面两张名单里的：按名单放（财富天下进江苏、上海三台给看看新闻作备用线路）
+//   3. 其余按台名认省份（台名开头的省名或城市名，对照表与广播模块共用），排在该省分组的官方频道之后；
+//      认不出省份的放进「地方」组。咪咕以后新上的地方台照此自动归组，不用改名单
+// 08-30 起曾只收名单里的几台、其余（江苏市县新闻综合等）全部丢弃，12-06 改成上面的规则。
 // 「上视东方影视」曾在此列并入上海，09-06 因取不到流剔除，09-28 复测能播，改走下方的补充名单。
-// 陕西银龄、都市青春、秦腔、新闻资讯四路曾在此并入陕西，陕西官方模块上线后已覆盖，撤掉。
+export const MIGU_LOCAL_FALLBACK_GROUP = '地方'
+const PROVINCE_GROUPS = new Set(Object.keys(mainlandRegions))
+
+/** 咪咕地方台按台名归到哪个省的分组；认不出省份的归「地方」。 */
+export function miguLocalGroupOf(name) {
+  const text = String(name || '').trim()
+  // 广播模块的对照表只有大陆省份
+  const hmt = ['香港', '澳门', '台湾'].find(prefix => text.startsWith(prefix))
+  if (hmt) return hmt
+  const region = mainlandRegion(text)
+  return PROVINCE_GROUPS.has(region) && region !== '全国' && region !== '大陆其他' ? region : MIGU_LOCAL_FALLBACK_GROUP
+}
+
+// 吉林影视频道也在咪咕「影视」分类里，作者 12-06 定台名、位置都保持原样，留在影视组。
+// 只有它同时挂在别的分类里时才留；咪咕把它从影视撤掉，就照常按省归组
+const MIGU_LOCAL_KEEP_IN_CATEGORY = new Set(['吉林影视频道'])
+
+// 官方模块没有、要放进别的分组的地方台（不按台名认省份）
 export const MIGU_LOCAL_REASSIGNMENTS = Object.freeze({
   '财富天下': '江苏',
 })
@@ -113,35 +133,81 @@ export const MIGU_LOCAL_SUPPLEMENTS = Object.freeze({
   '上视东方影视': { group: '上海' },
 })
 
-// 这些地方频道还会出现在「新闻」等分类里，因此需要在
-// 所有咪咕分类中全局剔除，避免删掉「地方」组后又从别组复活。
+// 与地方官方模块同台的咪咕频道：放进官方模块的分组当备用线路，紧跟同台官方频道。
+// 以前这些直接丢掉（官方模块免登录、画质不差），2026-12-06 作者定两条都留。
+// 不管出现在咪咕哪个分类（体育、少儿、新闻…）都只进这里，不会再在内容组里另出一份。
+//   group   官方模块的输出分组
+//   sameAs  同台官方频道的台名：输出时紧跟它（extractorManager.getValidChannels），
+//           体育/少儿/教育组归并时也按它认同台（channelMerger.consolidateLocalChannels）。
+//           官方模块关着或没出这台时排在组尾，那时内容组里由咪咕这条顶上
+// 台名保持咪咕原样，不改成官方台名（作者 12-06 定）。
+// 吉林影视频道不在此列：它也在咪咕「影视」分类里，留在影视组（作者 12-06 定保持原样）。
+export const MIGU_LOCAL_DUPLICATES = Object.freeze({
+  // 吉林广电（jlntv）
+  '吉林都市频道': { group: '吉林', sameAs: '吉林都市' },
+  '吉林生活频道': { group: '吉林', sameAs: '吉林生活' },
+  '吉林乡村频道': { group: '吉林', sameAs: '吉林乡村' },
+  '吉林综艺文化频道': { group: '吉林', sameAs: '吉林综艺文化' },
+  // 海南广电（hnntv）
+  '海南广播电视总台自贸频道': { group: '海南', sameAs: '海南自贸' },
+  '海南广播电视总台新闻频道': { group: '海南', sameAs: '海南新闻' },
+  '海南广播电视总台社会与法频道': { group: '海南', sameAs: '海南社会与法' },
+  '海南广播电视总台文旅频道': { group: '海南', sameAs: '海南文旅' },
+  '海南广播电视总台少儿频道': { group: '海南', sameAs: '海南少儿' },
+  // 陕西广电（shaanxi），台名与官方一致
+  '陕西新闻资讯频道': { group: '陕西', sameAs: '陕西新闻资讯频道' },
+  '陕西都市青春频道': { group: '陕西', sameAs: '陕西都市青春频道' },
+  '陕西银龄频道': { group: '陕西', sameAs: '陕西银龄频道' },
+  '陕西秦腔频道': { group: '陕西', sameAs: '陕西秦腔频道' },
+  '陕西体育休闲频道': { group: '陕西', sameAs: '陕西体育休闲频道' },
+  // 河南广电（hntv）
+  '梨园频道': { group: '河南', sameAs: '梨园频道' },
+  '武术世界': { group: '河南', sameAs: '武术世界' },
+  // 广东广电（gdtv）
+  '广东珠江频道': { group: '广东', sameAs: '广东珠江' },
+  '嘉佳卡通': { group: '广东', sameAs: '嘉佳卡通' },
+  // 江苏广电（jstv）。「公共新闻频道」就是江苏新闻频道：节目单是新闻眼、江苏新时空（12-06 核对）
+  '江苏城市频道': { group: '江苏', sameAs: '江苏城市' },
+  '江苏综艺频道': { group: '江苏', sameAs: '江苏综艺' },
+  '江苏影视频道': { group: '江苏', sameAs: '江苏影视' },
+  '公共新闻频道': { group: '江苏', sameAs: '江苏新闻' },
+  '江苏教育': { group: '江苏', sameAs: '江苏教育' },
+  '体育休闲频道': { group: '江苏', sameAs: '江苏体育休闲' },
+  '优漫卡通频道': { group: '江苏', sameAs: '优漫卡通' },
+  '江苏国际': { group: '江苏', sameAs: '江苏国际' },
+  // 南京广电（njtv），输出在「江苏」组
+  '南京新闻综合频道': { group: '江苏', sameAs: '南京新闻综合' },
+  '南京教科频道': { group: '江苏', sameAs: '南京教育科技' },
+  '南京十八频道': { group: '江苏', sameAs: '南京十八·生活' },
+})
+
+// 咪咕「熊猫」11 路放进 iPanda 模块的分组，排在官方 22 路之后。机位名和官方对不上，不标 sameAs。
+const MIGU_PANDA_GROUP = 'iPanda'
+
+// 咪咕「综艺」整组不输出（其余几台在央视、卫视等组已有），只把这几台捞出来放进指定分组。
+// 最强综艺趴是《等着我》《星光大道》等节目的轮播台，放进「娱乐时尚」（作者 12-06 定）。
+// 娱乐时尚在默认分组顺序里，此外只有海外频道模块（默认关）往里放台，排在它后面。
+export const MIGU_VARIETY_RESCUES = Object.freeze({
+  '最强综艺趴': '娱乐时尚',
+})
+
+// 不输出的咪咕频道，所有分类里都剔除。江苏市县新闻综合 08-30 起在此，12-06 撤出、按省归进江苏。
 export const MIGU_CHANNEL_EXCLUSIONS = new Set([
   '中国天气',
-  '公共新闻频道',
-  '新动力量创一流',
-  '梨园频道',
-  '海南广播电视总台社会与法频道',
-  '海南广播电视总台文旅频道',
-  '淮安新闻综合',
-  '宿迁新闻综合',
-  '徐州新闻综合',
-  '盐城新闻综合',
-  '江阴新闻综合',
-  '南通新闻综合',
-  '宜兴新闻综合',
-  '溧水新闻综合',
-  '镇江新闻综合',
-  '海南广播电视总台新闻频道',
-  // 陕西官方模块已覆盖；咪咕「新闻」分类里也挂着新闻资讯这一路，
-  // 只撤出上面的并入名单会让它换到「新闻」组单独冒出来
-  '陕西银龄频道',
-  '陕西都市青春频道',
-  '陕西秦腔频道',
-  '陕西新闻资讯频道',
+  '新动力量创一流',   // 宣传专题轮播
 ])
 
-/** 清理咪咕地方重复源，并把少数保留频道和补充频道合并进地区分组。 */
+/** 咪咕地方台按省归组（同台备用线路、名单里的、按台名认省份），熊猫进 iPanda，综艺只捞名单里的。 */
 export function redistributeMiguLocalChannels(groups) {
+  const input = Array.isArray(groups) ? groups : []
+  const channelsOf = group => (Array.isArray(group?.dataList) ? group.dataList : [])
+  const pidsOf = list => new Set(list.flatMap(group => channelsOf(group).map(channel => String(channel?.pID))))
+  // 「地方」分类里的台不管在哪个分类遇到都按地方台处理：江苏市县新闻综合也挂在「新闻」里，
+  // 不能因为咪咕调整分类顺序就跑进新闻组
+  const localPids = pidsOf(input.filter(group => group?.name === '地方'))
+  // 也挂在其它会输出的分类里的台（给 MIGU_LOCAL_KEEP_IN_CATEGORY 用）
+  const listedElsewhere = pidsOf(input.filter(group => !['地方', '综艺', '熊猫'].includes(group?.name)))
+
   const output = []
   const append = (name, channels) => {
     if (!channels.length) return
@@ -149,31 +215,49 @@ export function redistributeMiguLocalChannels(groups) {
     if (existing) existing.dataList.push(...channels)
     else output.push({ name, dataList: [...channels] })
   }
-
-  for (const group of Array.isArray(groups) ? groups : []) {
-    // 咪咕「综艺」只有一条专题轮播和一条已由江苏官方模块
-    // 提供的重复频道，单独保留该分组意义不大，整组不输出。
-    // 「熊猫」11 路已由 iPanda 官方模块免登录提供，咪咕这份是画质更差的重复，整组不输出。
-    if (group?.name === '综艺' || group?.name === '熊猫') continue
-    const channels = (Array.isArray(group?.dataList) ? group.dataList : [])
-      .filter(channel => !MIGU_CHANNEL_EXCLUSIONS.has(String(channel?.name || '').trim()))
-    if (group?.name !== '地方') {
-      append(group?.name, channels)
-      continue
+  const appendLocal = (name, channel) => {
+    const supplement = MIGU_LOCAL_SUPPLEMENTS[name]
+    if (supplement) {
+      append(supplement.group, [{
+        ...channel,
+        ...(supplement.name ? { name: supplement.name } : {}),
+        ...(supplement.officialEpg ? { wantsPlayback: false } : {}),
+        supplement: true,
+      }])
+      return
     }
-    for (const channel of channels) {
+    const target = MIGU_LOCAL_REASSIGNMENTS[name]
+    if (target) append(target, [channel])
+    else append(miguLocalGroupOf(name), [{ ...channel, supplement: true }])
+  }
+
+  for (const group of input) {
+    const groupName = group?.name
+    for (const channel of channelsOf(group)) {
       const name = String(channel?.name || '').trim()
-      const target = MIGU_LOCAL_REASSIGNMENTS[name]
-      if (target) append(target, [channel])
-      const supplement = MIGU_LOCAL_SUPPLEMENTS[name]
-      if (supplement) {
-        append(supplement.group, [{
-          ...channel,
-          ...(supplement.name ? { name: supplement.name } : {}),
-          ...(supplement.officialEpg ? { wantsPlayback: false } : {}),
-          supplement: true,
-        }])
+      const pid = String(channel?.pID)
+      const duplicate = MIGU_LOCAL_DUPLICATES[name]
+      if (duplicate) {
+        append(duplicate.group, [{ ...channel, sameAs: duplicate.sameAs, supplement: true }])
+        continue
       }
+      if (MIGU_CHANNEL_EXCLUSIONS.has(name)) continue
+      const keepInCategory = MIGU_LOCAL_KEEP_IN_CATEGORY.has(name) && listedElsewhere.has(pid)
+      if (localPids.has(pid) && !keepInCategory) {
+        appendLocal(name, channel)
+        continue
+      }
+      if (groupName === '地方') continue
+      if (groupName === '熊猫') {
+        append(MIGU_PANDA_GROUP, [{ ...channel, supplement: true }])
+        continue
+      }
+      if (groupName === '综艺') {
+        const target = MIGU_VARIETY_RESCUES[name]
+        if (target) append(target, [channel])
+        continue
+      }
+      append(groupName, [channel])
     }
   }
   return output

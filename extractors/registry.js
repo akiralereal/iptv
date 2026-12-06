@@ -200,8 +200,10 @@
  *              之后（extractors/overseas）
  *   leading    可选 true，打头频道：排到所在分组的模块频道最前（多个时保持原顺序）。给并进
  *              别的模块先建好的分组、又该排第一的台用（市县台并进「山东-淄博」的淄博新闻综合）
- *   supplement 可选 true，补充频道：追加在同组所有模块频道之后，不决定分组位置
- *              （咪咕并进地区分组的频道，见 extractors/migu 的 MIGU_LOCAL_SUPPLEMENTS）
+ *   supplement 可选 true，补充频道：紧跟同组同名（或 sameAs 指的）模块频道，没有就追加在同组
+ *              所有模块频道之后，不决定分组位置（咪咕并进地区分组的频道，见 extractors/migu）
+ *   sameAs     可选，同组另一模块里同台频道的台名（只配 supplement 用）：紧跟那台输出，体育/少儿/
+ *              教育组归并时也按它认同台（咪咕与地方官方同台的备用线路，见 MIGU_LOCAL_DUPLICATES）
  *   supersedesFeatured 可选 true，模块接手了精选频道（IPTV.m3u）里的这台：同组同名的精选频道条目
  *              在输出时收掉（精选列表的条目留给没升级的部署；channelMerger.dropSupersededFeatured）
  *

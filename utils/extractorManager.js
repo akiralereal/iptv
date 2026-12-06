@@ -1419,7 +1419,13 @@ class ExtractorManager {
     }
     for (const { name, entry } of supplements) {
       if (!groupMap.has(name)) groupMap.set(name, { name, dataList: [] })
-      groupMap.get(name).dataList.push(entry)
+      const list = groupMap.get(name).dataList
+      // 补充频道紧跟同台官方频道（同台已有备用线路时排在它们后面）：同台按 sameAs 认（咪咕与地方官方
+      // 同台、台名不同的备用线路），没标 sameAs 的按台名完全相同认。组里没有同台的就照常排组尾
+      const sameStation = entry.sameAs || entry.name
+      const anchor = list.findLastIndex(channel => channel.name === sameStation || channel.sameAs === sameStation)
+      if (anchor >= 0) list.splice(anchor + 1, 0, entry)
+      else list.push(entry)
     }
     // 打头频道（channel.leading，如市县台并进「山东-淄博」的淄博新闻综合）排到组内最前：
     // 地市分组由区县台模块先建好（定地市顺序），市台却来自后面的模块，照常追加会落到组尾

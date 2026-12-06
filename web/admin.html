@@ -4393,12 +4393,13 @@
 
             <div style="border-top: 1px solid var(--ui-line); padding-top: 14px;">
                 <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                    <input type="text" id="hiddenRuleValue" placeholder="频道名或关键字，例如：购物" oninput="previewHiddenRule()" style="flex: 1; min-width: 200px; padding: 7px 10px; border: 1px solid var(--ui-line-strong); border-radius: 4px;">
-                    <select id="hiddenRuleMode" onchange="previewHiddenRule()" style="padding: 7px 10px; border: 1px solid var(--ui-line-strong); border-radius: 4px;">
+                    <!-- .modal-content input 全局带 margin-bottom: 15px，这一行里得清掉，否则输入框比右边高出半截 -->
+                    <input type="text" id="hiddenRuleValue" placeholder="频道名或关键字，例如：购物" oninput="previewHiddenRule()" style="flex: 1; min-width: 200px; margin: 0;">
+                    <select id="hiddenRuleMode" onchange="previewHiddenRule()" style="margin: 0;">
                         <option value="contains">名字包含</option>
                         <option value="exact">整名相同</option>
                     </select>
-                    <button class="btn btn-primary" onclick="addHiddenRule()">添加</button>
+                    <button class="btn btn-primary" onclick="addHiddenRule()" style="min-height: 42px;">添加</button>
                 </div>
                 <div id="hiddenRulePreview" style="font-size: 12px; color: var(--ui-subtle); margin-top: 8px; min-height: 18px;"></div>
             </div>

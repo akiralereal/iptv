@@ -249,6 +249,12 @@ docker compose pull && docker compose up -d
 
 用 NAS 图形界面建的 Compose 项目，配置文件在建项目时选的文件夹里；不记得在哪，可以先执行 `docker compose ls -a`，看 iptv 那一行最后一列的路径。
 
+报 `docker: 'compose' is not a docker command`（群晖等 NAS 常见）：把上面命令里的 `docker compose` 都换成带横杠的 `sudo docker-compose`，例如：
+
+```bash
+sudo docker-compose pull && sudo docker-compose up -d
+```
+
 ### 3. 打开管理后台
 
 部署完即可访问：

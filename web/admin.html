@@ -117,8 +117,8 @@
 
         .restart-btn {
             padding: 8px 16px;
-            background: #52c41a;
-            color: white;
+            background: var(--ui-ink);
+            color: var(--ui-on-ink);
             border: none;
             border-radius: 4px;
             cursor: pointer;
@@ -128,7 +128,7 @@
         }
 
         .restart-btn:hover {
-            background: #73d13d;
+            background: var(--ui-ink-hover);
         }
 
         .tab {
@@ -178,12 +178,12 @@
         }
 
         .btn-success {
-            background: #52c41a;
-            color: white;
+            background: var(--ui-ink);
+            color: var(--ui-on-ink);
         }
 
         .btn-success:hover {
-            background: #73d13d;
+            background: var(--ui-ink-hover);
         }
 
         .btn-danger {
@@ -469,8 +469,8 @@
 
         .status.success {
             background: var(--ui-success-soft);
-            border: 1px solid #52c41a;
-            color: #52c41a;
+            border: 1px solid var(--ui-success-line);
+            color: var(--ui-success);
         }
 
         .status.error {
@@ -809,7 +809,7 @@
         }
 
         .login-state-badge.on {
-            color: #52c41a;
+            color: var(--ui-success);
             background: var(--ui-success-soft);
             border: 1px solid var(--ui-success-line);
         }
@@ -1050,7 +1050,7 @@
 
         .external-mode-badge.direct {
             background: var(--ui-success-soft);
-            color: #52c41a;
+            color: var(--ui-success);
             border: 1px solid var(--ui-success-line);
         }
 
@@ -1143,7 +1143,7 @@
             padding: 0 6px;
             font-size: 11px;
             font-weight: 500;
-            color: #52c41a;
+            color: var(--ui-success);
             background: var(--ui-success-soft);
             border: 1px solid var(--ui-success-line);
             border-radius: 3px;
@@ -1223,7 +1223,7 @@
 
         .status-badge.enabled {
             background: var(--ui-success-soft);
-            color: #52c41a;
+            color: var(--ui-success);
             border: 1px solid var(--ui-success-line);
         }
 
@@ -1246,7 +1246,7 @@
 
         .mode-badge.mode-direct {
             background: var(--ui-success-soft);
-            color: #52c41a;
+            color: var(--ui-success);
             border: 1px solid var(--ui-success-line);
         }
 
@@ -2138,18 +2138,18 @@
             border-color: #1890ff;
         }
 
-        /* 刚编辑过的频道临时高亮（issue #50）：小清新绿色描边 + 一次性脉冲，约 4s 后由 JS 移除。
-           复用项目成功提示的 Ant 绿（#f6ffed/#52c41a）。
-           background/border-color 须 !important，否则 :hover 的浅蓝背景会盖掉高亮。 */
+        /* 刚编辑过的频道临时高亮（issue #50）：墨色描边 + 一次性灰色脉冲，约 4s 后由 JS 移除。
+           后台只用黑白灰（12-06 去掉了原来的绿色）。
+           background/border-color 须 !important，否则 :hover 的背景会盖掉高亮。 */
         .my-playlist-channel.recently-edited {
             background: var(--ui-success-soft) !important;
-            border-color: #52c41a !important;
-            box-shadow: 0 0 0 2px rgba(82, 196, 26, 0.35);
+            border-color: var(--ui-ink) !important;
+            box-shadow: 0 0 0 2px var(--ui-accent-line);
             animation: editPulse 1.2s ease-out;
         }
         @keyframes editPulse {
-            0% { box-shadow: 0 0 0 0 rgba(82, 196, 26, 0.6); }
-            100% { box-shadow: 0 0 0 2px rgba(82, 196, 26, 0.35); }
+            0% { box-shadow: 0 0 0 0 var(--ui-line-strong); }
+            100% { box-shadow: 0 0 0 2px var(--ui-accent-line); }
         }
 
         .my-playlist-channel-name {
@@ -2253,11 +2253,11 @@
             background: var(--ui-surface-soft);
         }
 
-        /* 频道列表「配对状态」双圆点（issue #62）：左=节目单 右=台标，绿=已匹配 红=未匹配。
+        /* 频道列表「配对状态」双圆点（issue #62）：左=节目单 右=台标，灰=已匹配 红=未匹配。
            常驻图例（下方 .ch-status-legend）说明含义，避免「光放图标看不懂」。 */
         .ch-status { flex: 0 0 auto; margin-right: 9px; display: inline-flex; gap: 4px; align-items: center; }
         .ch-status .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
-        .dot.ok { background: #3cb95a; }
+        .dot.ok { background: var(--ui-text-secondary); }
         .dot.no { background: #f0676a; }
         /* 配对状态图例：常驻在频道列表上方 */
         .ch-status-legend {
@@ -2316,8 +2316,9 @@
             --ui-selected-text: #fff;
             --ui-selected-muted: #d7ddd8;
             --ui-selected-badge: rgba(255,255,255,.16);
-            /* 强调色也走墨色和灰：勾选框、焦点框、「全选」这类链接、开关打开、「关闭」按钮都是黑白灰，
-               不再用绿色（作者 12-06：整个后台是黑白的，绿色突兀）。状态色（--ui-success 等）不在此列 */
+            /* 后台只用黑白灰，不用绿色（作者 12-06：整个后台是黑白的，绿色突兀）。
+               强调色（勾选框、焦点框、「全选」这类链接、开关打开、「关闭」按钮）和成功色（已启用、正常、已保存）
+               都走墨色和灰；警告橙、出错红照旧，只有异常才带颜色 */
             --ui-accent: var(--ui-ink);
             --ui-accent-hover: var(--ui-ink-hover);
             --ui-accent-soft: #f0f1ee;
@@ -2328,18 +2329,15 @@
             --ui-heading-bg: var(--ui-surface-soft);
             --ui-heading-text: var(--ui-text);
             --ui-heading-muted: var(--ui-text-secondary);
-            --ui-cyan: #087e86;
-            --ui-cyan-soft: #ecf9fa;
-            --ui-cyan-line: #e0f0f1;
             --ui-violet: #6d47c7;
             --ui-violet-soft: #f4f0ff;
             --ui-violet-line: #eae4fa;
             --ui-pink: #c43d70;
             --ui-pink-soft: #fff0f6;
             --ui-pink-line: #f8e3ec;
-            --ui-success: #147b58;
-            --ui-success-soft: #eaf9f2;
-            --ui-success-line: #def1e7;
+            --ui-success: var(--ui-ink);
+            --ui-success-soft: #f0f1ee;
+            --ui-success-line: var(--ui-line-strong);
             --ui-warning: #a26708;
             --ui-warning-soft: #fff7e8;
             --ui-warning-line: #faecd4;
@@ -2358,8 +2356,8 @@
             --ui-shadow-card: none;
             --ui-shadow-control: none;
             --ui-shadow-header: none;
-            --ui-shadow-float: 0 24px 70px -24px rgba(20, 30, 22, .25);
-            --ui-ring: 0 0 0 3px rgba(40, 113, 79, .16);
+            --ui-shadow-float: 0 24px 70px -24px rgba(20, 22, 20, .25);
+            --ui-ring: 0 0 0 3px rgba(25, 27, 25, .12);
             /* 墨色 / 彩色实底上的字、两档浅灰说明字、链接蓝、提示蓝底、台标底板、弹窗遮罩 */
             --ui-on-ink: #fff;
             --ui-on-solid: #fff;
@@ -2401,18 +2399,15 @@
             --ui-accent-line: rgba(230, 233, 229, .22);
             --ui-accent-fill: rgba(230, 233, 229, .12);
             --ui-accent-fill-hover: rgba(230, 233, 229, .18);
-            --ui-cyan: #3fbdc5;
-            --ui-cyan-soft: rgba(63, 189, 197, .12);
-            --ui-cyan-line: rgba(63, 189, 197, .28);
             --ui-violet: #a68cf2;
             --ui-violet-soft: rgba(166, 140, 242, .13);
             --ui-violet-line: rgba(166, 140, 242, .3);
             --ui-pink: #ec7ba6;
             --ui-pink-soft: rgba(236, 123, 166, .13);
             --ui-pink-line: rgba(236, 123, 166, .3);
-            --ui-success: #46c090;
-            --ui-success-soft: rgba(70, 192, 144, .12);
-            --ui-success-line: rgba(70, 192, 144, .28);
+            --ui-success: var(--ui-ink);
+            --ui-success-soft: rgba(230, 233, 229, .08);
+            --ui-success-line: rgba(230, 233, 229, .22);
             --ui-warning: #e3a640;
             --ui-warning-soft: rgba(227, 166, 64, .12);
             --ui-warning-line: rgba(227, 166, 64, .3);
@@ -2423,7 +2418,7 @@
             --ui-attention-line: #f06b76;
             --ui-attention-text: #ff9ea6;
             --ui-shadow-float: 0 24px 70px -24px rgba(0, 0, 0, .75);
-            --ui-ring: 0 0 0 3px rgba(79, 184, 134, .3);
+            --ui-ring: 0 0 0 3px rgba(230, 233, 229, .22);
             --ui-on-solid: #131513;
             --ui-faint: #626963;
             --ui-link: #7aa9ff;
@@ -3098,7 +3093,7 @@
         .ch-status-legend b { color: var(--ui-text-secondary); }
         .ch-status-legend .seg { max-width: 100%; gap: 4px; }
         .ch-status-legend .dot { width: 6px; height: 6px; flex-shrink: 0; }
-        .dot.ok { background: #2e9c70; }
+        .dot.ok { background: var(--ui-text-secondary); }
         .dot.no { background: #d46a70; }
         .my-playlist-groups { gap: 18px; padding: 0 3px 4px 0; scrollbar-width: thin; scrollbar-color: var(--ui-line-strong) transparent; }
         .my-playlist-group, .group { padding: 18px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius-card); background: var(--ui-surface); box-shadow: none; }
@@ -3444,9 +3439,6 @@
         .status-badge.disabled, .login-state-badge.off { color: var(--ui-muted); border-color: var(--ui-line); background: var(--ui-surface-strong); }
         .external-order-btn { min-width: 25px; min-height: 24px; color: var(--ui-muted); border: 1px solid var(--ui-line); border-radius: 5px; background: var(--ui-surface); }
         .external-order-btn:hover:not(:disabled) { color: var(--ui-text); border-color: var(--ui-line-strong); background: var(--ui-surface-soft); }
-        .source-card-foot [style*="#52c41a"],
-        .external-nav-meta > [style*="#52c41a"],
-        .external-detail .form-hint[style*="#52c41a"] { color: var(--ui-success) !important; }
         .source-card-foot [style*="#faad14"] { color: var(--ui-warning) !important; }
         .source-card-foot [style*="#ff4d4f"] { color: var(--ui-danger) !important; }
 
@@ -3615,7 +3607,6 @@
         }
         #aliasList strong, #groupRuleList strong, #epgSourceList strong, #userList strong { color: var(--ui-text); font-size: 13px; font-weight: 600; }
         #aliasList, #groupRuleList, #epgSourceList { scrollbar-width: thin; scrollbar-color: var(--ui-line-strong) transparent; }
-        #epgSourceList [style*="#52c41a"] { color: var(--ui-success) !important; }
         #epgSourceList [style*="#ff4d4f"] { color: var(--ui-danger) !important; }
         #epgSourceList [style*="#d46b08"] { color: var(--ui-warning) !important; }
         #epgSourceList input[type="number"], #userList select { min-height: 32px; padding-block: 5px; font-size: 12px; background-color: var(--ui-surface); }
@@ -3631,17 +3622,19 @@
         .content-switches-header .cs-tip { color: var(--ui-text-secondary); }
         .content-switch-item { padding: 15px 18px; border-bottom-color: var(--ui-danger-line); }
         .content-switch-item > label { color: var(--ui-text); }
+        /* 书签小工具（获取咪咕账号 / 四川 Token 等）：原来是青色，12-06 改成黑白灰——拖拽按钮墨色实底，
+           问号按钮白底细边；按钮字色跟 --ui-on-ink 走，深色主题下按钮是浅底，写死白字会看不见 */
         .bookmarklet-section {
             padding: 18px;
-            border: 1px solid var(--ui-cyan-line);
+            border: 1px solid var(--ui-line-strong);
             border-radius: var(--ui-radius-card);
-            background: var(--ui-cyan-soft);
+            background: var(--ui-surface-soft);
         }
-        .bookmarklet-title, .bookmarklet-steps strong { color: var(--ui-cyan); }
-        .bookmarklet-link { border: 1px solid var(--ui-cyan); border-radius: var(--ui-radius-control); background: var(--ui-cyan); }
-        .bookmarklet-link:hover { border-color: #076c73; background: #076c73; box-shadow: none; transform: none; }
-        .bookmarklet-help-btn { border-color: var(--ui-cyan); color: var(--ui-cyan); }
-        .bookmarklet-help-btn:hover { border-color: var(--ui-cyan); background: var(--ui-cyan); box-shadow: none; transform: none; }
+        .bookmarklet-title, .bookmarklet-steps strong { color: var(--ui-text); }
+        .bookmarklet-link { color: var(--ui-on-ink); border: 1px solid var(--ui-ink); border-radius: var(--ui-radius-control); background: var(--ui-ink); }
+        .bookmarklet-link:hover { color: var(--ui-on-ink); border-color: var(--ui-ink-hover); background: var(--ui-ink-hover); box-shadow: none; transform: none; }
+        .bookmarklet-help-btn { border-color: var(--ui-line-strong); color: var(--ui-text); }
+        .bookmarklet-help-btn:hover { color: var(--ui-on-ink); border-color: var(--ui-ink); background: var(--ui-ink); box-shadow: none; transform: none; }
 
         /* 全局通知与状态 */
         .group-merge-notice { border-radius: 12px; border-left-width: 1px; }
@@ -4895,7 +4888,7 @@
                                 <div class="ch-status-legend" style="display: none;">
                                     <b>配对状态</b>
                                     <span class="seg"><span class="dot ok"></span><span class="dot ok"></span> 左=节目单　右=台标</span>
-                                    <span class="seg"><span class="dot ok"></span> 绿 已匹配</span>
+                                    <span class="seg"><span class="dot ok"></span> 灰 已匹配</span>
                                     <span class="seg"><span class="dot no"></span> 红 未匹配（点开频道详情可设别名修正）</span>
                                 </div>
                             </div>
@@ -4943,7 +4936,7 @@
                         <div class="external-usage-side">
                             <h4>使用说明</h4>
                             <div style="background: var(--ui-success-soft); padding: 12px; border-radius: 4px; margin-bottom: 15px;">
-                                <strong style="color: #52c41a;">自定义源配置</strong>
+                                <strong style="color: var(--ui-text);">自定义源配置</strong>
                                 <ol style="margin: 8px 0 0 0; padding-left: 20px; font-size: 13px; color: var(--ui-text-secondary); line-height: 1.8;">
                                     <li>点击"添加自定义源"选择模式：<strong>直连模式</strong>、<strong>抓取模式</strong>或<strong>订阅模式</strong></li>
                                     <li>想加回港澳台等网络第三方频道：点「添加「网络分享」列表」，再点"导入并保存"</li>
@@ -5537,7 +5530,7 @@
 
         function extractorHealthHtml(h) {
             const map = {
-                ok:     ['#52c41a', '正常'],
+                ok:     ['var(--ui-success)', '正常'],
                 empty:  ['#faad14', '无频道'],
                 failed: ['#ff4d4f', '失败'],
                 risk:   ['#ff4d4f', '被风控'],
@@ -6145,7 +6138,7 @@
                 return `<div class="bookmarklet-section" style="margin:0 0 12px;">
                     <div class="bookmarklet-title">
                         <span>咪咕账号</span>
-                        <span class="login-state-badge ${miguLoggedIn && !miguRejected ? 'on' : 'off'}">${miguRejected ? '⚠️ Token 已失效（已按游客播放，最高 540p，请重新获取）' : (miguLoggedIn ? '✅ 已登录（按账号档位解锁画质）' : '未登录（游客最高 540p）')}</span>
+                        <span class="login-state-badge ${miguLoggedIn && !miguRejected ? 'on' : 'off'}">${miguRejected ? '⚠️ Token 已失效（已按游客播放，最高 540p，请重新获取）' : (miguLoggedIn ? '✓ 已登录（按账号档位解锁画质）' : '未登录（游客最高 540p）')}</span>
                     </div>
                     <div class="bookmarklet-actions">
                         <a id="miguBookmarklet" class="bookmarklet-link" draggable="true">获取咪咕账号</a>
@@ -6165,7 +6158,7 @@
                 return `<div class="bookmarklet-section" style="margin:0 0 12px;">
                     <div class="bookmarklet-title">
                         <span>B 站登录态</span>
-                        <span id="biliLoginState" class="login-state-badge ${loggedIn && !rejected ? 'on' : 'off'}">${rejected ? '⚠️ 登录已失效（画质已降到超清，请重新扫码）' : (loggedIn ? '✅ 已登录（画质可达原画）' : '未登录（画质封顶超清）')}</span>
+                        <span id="biliLoginState" class="login-state-badge ${loggedIn && !rejected ? 'on' : 'off'}">${rejected ? '⚠️ 登录已失效（画质已降到超清，请重新扫码）' : (loggedIn ? '✓ 已登录（画质可达原画）' : '未登录（画质封顶超清）')}</span>
                     </div>
                     <div class="bookmarklet-actions">
                         <button class="btn btn-sm btn-primary" onclick="openBiliQrLogin()">📱 ${loggedIn ? '重新扫码登录' : '扫码登录'}</button>
@@ -6205,7 +6198,7 @@
             if (key === 'beijing-cookie') {
                 const loggedIn = !!(secretsSet && secretsSet.cookie);
                 const rejected = loggedIn && !!(health && health.credentialRejected);
-                const badge = rejected ? '⚠️ Cookie 已失效（9 个电视台暂时播不了，请重新导入）' : (loggedIn ? '✅ 已导入 Cookie（启用 9 个电视台）' : '未登录（仍可看公开直播）');
+                const badge = rejected ? '⚠️ Cookie 已失效（9 个电视台暂时播不了，请重新导入）' : (loggedIn ? '✓ 已导入 Cookie（启用 9 个电视台）' : '未登录（仍可看公开直播）');
                 return `<div class="bookmarklet-section" style="margin:0 0 12px;">
                     <div class="bookmarklet-title">
                         <span>北京时间登录态</span>
@@ -6227,7 +6220,7 @@
                 // 模块每轮刷新会拿 Token 试换一次签，官网不认时记进 health.credentialRejected；徽标跟着变，
                 // 否则失效的 Token 仍显示「已配置」，要等播放才报错（#150）。
                 const rejected = loggedIn && !!(health && health.credentialRejected);
-                const badge = rejected ? '⚠️ Token 已失效（请重新获取）' : (loggedIn ? '✅ 已配置 Token（启用 9 个频道）' : '未登录（频道暂不加入）');
+                const badge = rejected ? '⚠️ Token 已失效（请重新获取）' : (loggedIn ? '✓ 已配置 Token（启用 9 个频道）' : '未登录（频道暂不加入）');
                 return `<div class="bookmarklet-section" style="margin:0 0 12px;">
                     <div class="bookmarklet-title">
                         <span>四川广电登录态</span>
@@ -6267,7 +6260,7 @@
         /** 模块卡片上那一行状态：● 正常 · 175 频道 · 2 分钟前。详细报错留给展开区。 */
         function extractorCardStatus(h) {
             const map = {
-                ok:     ['#52c41a', '正常'],
+                ok:     ['var(--ui-success)', '正常'],
                 empty:  ['#faad14', '无频道'],
                 failed: ['#ff4d4f', '失败'],
                 risk:   ['#ff4d4f', '被风控'],
@@ -7457,7 +7450,7 @@
             if (active) {
                 label = data.status === 'restoring' ? '正在恢复后台会话…' : '等待官网登录…';
             } else if (authenticated && account.vip) {
-                label = `✅ ${account.nickname || '已登录'} · VIP 有效`;
+                label = `✓ ${account.nickname || '已登录'} · VIP 有效`;
                 className = 'login-state-badge on';
             } else if (authenticated) {
                 label = `⚠️ ${account.nickname || '已登录'} · 未识别 VIP`;
@@ -7689,8 +7682,8 @@
             const st = r.data.status;
             if (st === 'ok') {
                 stopBiliQrPolling();
-                status.textContent = '✅ ' + (r.data.message || '登录成功');
-                status.style.color = '#52c41a';
+                status.textContent = '✓ ' + (r.data.message || '登录成功');
+                status.style.color = 'var(--ui-success)';
                 // 整份状态已随响应回来，重渲染让 SESSDATA 的「已设置」立刻反映出来
                 extractorsState = r.data;
                 renderExtractors();
@@ -7699,7 +7692,7 @@
                 // 不能因为表单脏就显示成旧的。
                 const stateEl = document.getElementById('biliLoginState');
                 if (stateEl) {
-                    stateEl.textContent = '✅ 已登录（画质可达原画）';
+                    stateEl.textContent = '✓ 已登录（画质可达原画）';
                     stateEl.className = 'login-state-badge on';
                 }
                 setTimeout(closeBiliQrLogin, 1200);
@@ -7770,7 +7763,7 @@
 
         function epgStatusHtml(s) {
             let color = 'var(--ui-subtle)', text = '未抓取';
-            if (s.lastStatus === 'ok') { color = '#52c41a'; text = '正常'; }
+            if (s.lastStatus === 'ok') { color = 'var(--ui-success)'; text = '正常'; }
             else if (typeof s.lastStatus === 'string' && s.lastStatus.indexOf('失败') >= 0) { color = '#ff4d4f'; text = s.lastStatus; }
             const when = s.lastUpdated ? new Date(s.lastUpdated).toLocaleString() : '从未';
             return `<span style="color:${color};">● ${escapeHtml(text)}</span>` +
@@ -7860,7 +7853,7 @@
                 epgConfig = r.data;
                 // 必须重渲染：服务端会 clamp（epgSourcesAPI.js 的 clampInt —— 间隔夹到
                 // [10, 100000]、优先级夹到 [0, 9999]）。不重渲染的话输入框还显示用户敲的
-                // 那个越界值，而落盘的是夹过的值，两边对不上；再叠上「已保存」的绿色提示，
+                // 那个越界值，而落盘的是夹过的值，两边对不上；再叠上「已保存」的成功提示，
                 // 等于替一个界面上根本不存在的值背书。这两个字段是 onchange（失焦才触发），
                 // 重渲染不会打断输入。
                 renderEpgSources();
@@ -8916,7 +8909,7 @@
                 box.textContent = `勾选的来源共 ${stats.total} 个频道。还没有规则，暂不生效——添加第一条后，这些来源只保留命中的频道。`;
                 return;
             }
-            box.style.color = stats.excluded.length ? '#fa8c16' : '#52c41a';
+            box.style.color = stats.excluded.length ? '#fa8c16' : 'var(--ui-success)';
             box.textContent = `勾选的来源共 ${stats.total} 个频道：保留 ${stats.kept.length} 个，排除 ${stats.excluded.length} 个`
                 + (stats.excluded.length ? `。排除的有：${channelListText(stats.excluded, 12, '，')}` : '');
         }
@@ -8942,7 +8935,7 @@
                             <span style="color:var(--ui-faint);font-size:12px;margin-right:6px;">${i + 1}.</span>
                             <strong style="word-break:break-all;">${escapeHtml(r.value)}</strong>
                             <span style="font-size:12px;color:var(--ui-subtle);margin-left:6px;">${label}</span>
-                            <span style="font-size:12px;color:${hits.length ? '#52c41a' : 'var(--ui-faint)'};margin-left:6px;">保留 ${hits.length} 个</span>
+                            <span style="font-size:12px;color:${hits.length ? 'var(--ui-success)' : 'var(--ui-faint)'};margin-left:6px;">保留 ${hits.length} 个</span>
                         </div>
                         <button class="btn btn-sm btn-danger" style="flex-shrink:0;" onclick="removeHiddenRule(${i})">删除</button>
                     </div>
@@ -9030,7 +9023,7 @@
                 }
                 const hits = channelsKeptByRule({ value, mode }, scope);
                 const after = keepStats([...keepRulesOf(), { value, mode }], scope);
-                box.style.color = hits.length ? '#52c41a' : 'var(--ui-subtle)';
+                box.style.color = hits.length ? 'var(--ui-success)' : 'var(--ui-subtle)';
                 box.textContent = (hits.length
                     ? `勾选的来源里命中 ${hits.length} 个：${channelListText(hits, 6, '，')}`
                     : '勾选的来源里当前没有频道命中（以后出现同名频道会保留）')
@@ -9604,7 +9597,7 @@
                     <div class="external-nav-meta">
                         <span class="external-mode-badge ${modeClass}">${modeText}</span>
                         ${isBuiltInSubscription(source) ? '<span class="source-badge builtin">内置</span>' : ''}
-                        <span style="color: ${on ? '#52c41a' : 'var(--ui-subtle)'};" ${suppressedByBuiltIn ? 'title="「内置源 → 内置订阅源」的开关是关的，本源不进播放列表"' : ''}>${
+                        <span style="color: ${on ? 'var(--ui-success)' : 'var(--ui-subtle)'};" ${suppressedByBuiltIn ? 'title="「内置源 → 内置订阅源」的开关是关的，本源不进播放列表"' : ''}>${
                             suppressedByBuiltIn ? '⊘ 被「内置源」关闭' : (on ? '✓ 已启用' : '× 已停用')
                         }</span>
                     </div>
@@ -9791,11 +9784,11 @@
             let html = `
                 <div style="margin-bottom:12px;">
                     <div style="display:flex; justify-content:space-between; font-size:13px; color:var(--ui-text-secondary); margin-bottom:6px;">
-                        <span>${d.state === 'running' ? '⏳ 检测中' : (d.cancelled ? '⏹ 已停止' : '✅ 检测完成')} ${d.done}/${d.total}</span>
-                        <span>✅ 存活 ${s.alive} · ❌ 失效 ${s.dead} · ⏭️ 跳过 ${s.skip}</span>
+                        <span>${d.state === 'running' ? '⏳ 检测中' : (d.cancelled ? '⏹ 已停止' : '✓ 检测完成')} ${d.done}/${d.total}</span>
+                        <span>✓ 存活 ${s.alive} · ❌ 失效 ${s.dead} · ⏭️ 跳过 ${s.skip}</span>
                     </div>
                     <div style="height:8px; background:var(--ui-surface-soft); border-radius:4px; overflow:hidden;">
-                        <div style="height:100%; width:${pct}%; background:#52c41a; transition:width .3s;"></div>
+                        <div style="height:100%; width:${pct}%; background:var(--ui-ink); transition:width .3s;"></div>
                     </div>
                 </div>`;
             if (d.state === 'done') {
@@ -9814,7 +9807,7 @@
                         </div>`).join('');
                     html += '</div>';
                 } else if (!d.cancelled) {
-                    html += '<div style="padding:16px; color:#52c41a;">没有检测到失效频道</div>';
+                    html += '<div style="padding:16px; color:var(--ui-success);">没有检测到失效频道</div>';
                 }
                 const skipList = d.skip || [];
                 if (skipList.length > 0) {
@@ -10106,7 +10099,7 @@
             } else if (mode === 'subscription') {
                 // 订阅模式：填写m3u播放列表URL，自动解析多频道
                 const channelCount = (source.parsedChannels && source.parsedChannels.length) || 0;
-                const channelInfo = channelCount > 0 ? `<div class="form-hint" style="color: #52c41a;">\u2714 已解析 ${channelCount} 个频道（上次更新: ${source.lastUpdated ? new Date(source.lastUpdated).toLocaleString() : '从未'}\uff09</div>` : '';
+                const channelInfo = channelCount > 0 ? `<div class="form-hint" style="color: var(--ui-success);">\u2714 已解析 ${channelCount} 个频道（上次更新: ${source.lastUpdated ? new Date(source.lastUpdated).toLocaleString() : '从未'}\uff09</div>` : '';
                 // 上次拉取失败了就说明原因和下次重试时间：「上次更新」只记成功，光看它不知道这个源已经拉不到了
                 const fetchFail = source.id ? externalFetchStatus[source.id] : null;
                 const fetchFailInfo = fetchFail ? `<div class="form-hint" style="color: #fa8c16;">\u26a0 上次拉取失败（第 ${fetchFail.failCount} 次）：${escapeHtml(String(fetchFail.lastError || '').slice(0, 200))}。${new Date(fetchFail.nextRetryAt).toLocaleTimeString()} 后自动重试</div>` : '';
@@ -11123,7 +11116,7 @@
         //
         // ⚠️ 挂起期间若出现过任何错误提示，本次「已保存」必须放弃。
         // 原实现无条件弹出，于是「改了两个值，第二个失败了」时，失败提示会在 800ms 后
-        // 被绿色的「已保存」盖掉——用户看到的是成功，实际没存上。这比不加提示更糟：
+        // 被「已保存」的成功提示盖掉——用户看到的是成功，实际没存上。这比不加提示更糟：
         // 它主动给错误的结果背书。用错误计数器判定，而不是判「当前显示的是不是错误」，
         // 因为错误提示可能已经自己淡出了。
         let savedToastTimer = null;
@@ -11349,7 +11342,7 @@ if(success){
             try {
                 const success = document.execCommand('copy');
                 if (success) {
-                    showStatus('✅ Bookmarklet 代码已复制！请在书签管理器中粘贴', 'success');
+                    showStatus('✓ Bookmarklet 代码已复制！请在书签管理器中粘贴', 'success');
                 } else {
                     showStatus('复制失败，请手动选择并复制', 'error');
                 }
@@ -11747,7 +11740,7 @@ if(success){
                     updateInfo.style.color = '#fa8c16';
                     updateInfo.innerHTML = `发现新版本 <strong>v${result.latestVersion}</strong>！请在宿主机执行 <code style="background:var(--ui-surface-soft);padding:2px 6px;border-radius:3px;">docker compose pull && docker compose up -d</code> 更新`;
                 } else {
-                    updateInfo.style.color = '#52c41a';
+                    updateInfo.style.color = 'var(--ui-success)';
                     updateInfo.textContent = '✔ 当前已是最新版本';
                 }
             } catch (error) {
@@ -12600,7 +12593,7 @@ if(success){
         window.addEventListener('resize', fitMyPlaylistHeight);
 
         // 频道列表「配对状态」双圆点（issue #62）：左=节目单(epgMatched) 右=台标。
-        // 台标点用真实图片加载结果判定（绿=能加载到 / 红=加载失败或无图），比单看 logoStatus 更准。
+        // 台标点用真实图片加载结果判定（灰=能加载到 / 红=加载失败或无图），比单看 logoStatus 更准。
         // 含义由上方常驻图例 + 每点 hover 文字说明；详情里仍有完整文字。
         function channelStatusDots(channel) {
             // 公告和教程是本地短片，不需要节目单/台标配对提示。
@@ -12612,7 +12605,7 @@ if(success){
             const logoTip = '台标：' + ({ local: '本地上传', source: '源自带', pack: '内置', auto: '公共库', none: '无' }[channel.logoStatus] || '未知');
             let logoDot;
             if (src) {
-                // 先按已匹配渲染绿点，再用隐藏 img 实测；加载失败则把点转红
+                // 先按已匹配渲染灰点，再用隐藏 img 实测；加载失败则把点转红
                 logoDot = `<span class="dot ok" title="${escapeHtml(logoTip)}"></span>`
                     + `<img src="${escapeHtml(src)}" alt="" loading="lazy" style="display:none" `
                     + `onload="this.remove()" onerror="this.previousElementSibling.className='dot no';this.previousElementSibling.title='台标：未匹配';this.remove()">`;

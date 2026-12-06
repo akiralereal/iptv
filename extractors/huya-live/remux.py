@@ -1,4 +1,4 @@
-"""Join successive HS FLV responses and publish one sliding HLS playlist per room."""
+"""Join successive HS (or TX) FLV responses and publish one sliding HLS playlist per room."""
 import json
 import math
 import os
@@ -18,37 +18,92 @@ STOP = threading.Event()
 WINDOW = 48
 MAX_BUFFER_SECONDS = 24
 HEADERS = {"User-Agent": "IPTV/1.0"}
+# 首选 HS；HS 不给的房间（有的房间 HS 一直回 403，issue #269）改走 TX
+LINES = ("HS", "TX")
+# 换线前隔这么久，别连着打
+SWITCH_DELAY = 1
+# 线路不给这个房间时回的状态码：遇到这几个就换下一条线路
+REFUSED = (403, 404)
+
+
+class RoomError(ValueError):
+    """原因确定、重试也不会马上好的状况（未开播、没有可用线路），直接告诉播放器。"""
 
 
 def room_source(room):
+    """各线路原画的 FLV 地址：{"HS": url, "TX": url}，只含房间列出的、地址正常的线路。"""
     query = urlencode({"m": "Live", "do": "profileRoom", "roomid": room})
     req = Request("https://mp.huya.com/cache.php?" + query, headers=HEADERS)
     with urlopen(req, timeout=8) as res:
         info = json.load(res)["data"]
     if info.get("realLiveStatus") != "ON":
-        raise ValueError("房间未开播")
+        raise RoomError("房间未开播")
+    urls = {}
     for row in info["stream"]["baseSteamInfoList"]:
-        if row.get("sCdnType") != "HS":
+        line = row.get("sCdnType")
+        if line not in LINES or line in urls:
             continue
         base = row["sFlvUrl"].rstrip("/")
         address = urlsplit(base)
         if address.scheme not in ("http", "https") or not (address.hostname or "").endswith(".huya.com"):
-            raise ValueError("HS 媒体地址无效")
-        return base + "/" + row["sStreamName"] + "." + row["sFlvUrlSuffix"] + "?" + row["sFlvAntiCode"]
-    raise ValueError("房间没有 HS 线路")
+            continue
+        urls[line] = base + "/" + row["sStreamName"] + "." + row["sFlvUrlSuffix"] + "?" + row["sFlvAntiCode"]
+    if not urls:
+        raise RoomError("房间没有 HS、TX 线路")
+    return urls
 
 
 class RoomSource:
+    """先走 HS；这次播放里 HS 还没取到过就被拒，换 TX。取到过的线路中途被拒按退避等，不换线。"""
+
     def __init__(self, room):
         self.room = room
         self.url = None
         self.fetched = 0
+        self.line = LINES[0]
+        self.worked = False
 
     def current(self):
         if self.url is None or time.monotonic() - self.fetched >= 1:
-            self.url = room_source(self.room)
+            urls = room_source(self.room)
+            if self.line not in urls:
+                # 这条线路这会儿没列出来：用房间列出的下一条，没有就从头
+                later = [line for line in LINES[LINES.index(self.line) + 1:] if line in urls]
+                self.line = (later or [line for line in LINES if line in urls])[0]
+            self.url = urls[self.line]
             self.fetched = time.monotonic()
         return self.url
+
+    def switch(self):
+        """换下一条线路；当前线路取到过、或已是最后一条时不换，返回 False。"""
+        later = LINES[LINES.index(self.line) + 1:]
+        if self.worked or not later:
+            return False
+        self.line = later[0]
+        self.url = None
+        return True
+
+    def restart(self):
+        """各线路都被拒：退避之后从 HS 重新试。"""
+        if not self.worked:
+            self.line = LINES[0]
+        self.url = None
+
+
+class Status:
+    """给网关看的当前状况（空 = 正常）。播放器还没拿到画面时，网关据此马上回 503 并说明原因，不干等。"""
+
+    def __init__(self, path="status.txt"):
+        self.path = Path(path)
+        self.text = ""
+
+    def set(self, text):
+        if text == self.text:
+            return
+        temp = self.path.with_suffix(".tmp")
+        temp.write_text(text)
+        os.replace(temp, self.path)
+        self.text = text
 
 
 class FlvJoiner:
@@ -112,28 +167,45 @@ def retry_after(reply):
         return 0
 
 
-def ingest(room, mux):
+def ingest(room, mux, status=None):
     joiner = FlvJoiner(mux.stdin)
     source = RoomSource(room)
-    denied = 0
+    status = status or Status()
+    denied = failed = 0
     while not STOP.is_set() and mux.poll() is None:
         try:
             url = source.current()
             req = Request(url, headers={**HEADERS, "Accept": "video/x-flv"})
             with urlopen(req, timeout=5) as media:
-                denied = 0
+                denied = failed = 0
+                source.worked = True
+                status.set("")
                 joiner.read(media)
         except HTTPError as error:
-            delay = (15, 30, 60, 120, 240, 300)[min(denied, 5)]
-            denied += 1
-            source.url = None
             with error:
-                delay = max(delay, retry_after(error))
-            print(f"HTTP {error.code}，{delay:g} 秒后重新查询房间", file=sys.stderr, flush=True)
+                wait = retry_after(error)
+            refused = source.line
+            if error.code in REFUSED and source.switch():
+                print(f"{refused} 线路不给这个房间的流（HTTP {error.code}），改走 {source.line} 线路", file=sys.stderr, flush=True)
+                STOP.wait(max(SWITCH_DELAY, wait))
+                continue
+            delay = max((15, 30, 60, 120, 240, 300)[min(denied, 5)], wait)
+            denied += 1
+            source.restart()
+            status.set(f"{refused} 线路拒绝取流（HTTP {error.code}），{delay:g} 秒后自动重试")
+            print(f"{refused} 线路 HTTP {error.code}，{delay:g} 秒后重新查询房间", file=sys.stderr, flush=True)
             STOP.wait(delay)
         except BrokenPipeError:
             return
+        except RoomError as error:
+            status.set(str(error))
+            print(f"未取得新媒体（{error}）", file=sys.stderr, flush=True)
+            STOP.wait(2)
         except (OSError, ValueError, KeyError, TypeError) as error:
+            # 网络抖一下常有，连着几次都不通再告诉播放器
+            failed += 1
+            if failed >= 3:
+                status.set(f"连不上虎牙（{type(error).__name__}），服务器在自动重试")
             print(f"未取得新媒体（{type(error).__name__}）", file=sys.stderr, flush=True)
             STOP.wait(2)
 

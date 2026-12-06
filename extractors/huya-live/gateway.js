@@ -23,9 +23,20 @@ function response(status, body = '', type = 'text/plain;charset=utf-8') {
   return { status, body, headers: { 'Content-Type': type, 'Cache-Control': 'no-store' } }
 }
 
+// 媒体进程写的当前状况（空 = 正常），见 remux.py 的 Status
+async function problemOf(session) {
+  try {
+    return (await readFile(join(session.dir, 'status.txt'), 'utf8')).trim()
+  } catch (error) {
+    if (error.code === 'ENOENT') return ''
+    throw error
+  }
+}
+
 function start(room) {
   const dir = mkdtempSync(join(tmpdir(), 'iptv-huya-'))
-  const child = spawn('python3', ['-u', worker, room], { cwd: dir, stdio: ['pipe', 'ignore', 'pipe'] })
+  // HUYA_REMUX_PYTHON：测试里换成假的媒体进程，不连虎牙
+  const child = spawn(process.env.HUYA_REMUX_PYTHON || 'python3', ['-u', worker, room], { cwd: dir, stdio: ['pipe', 'ignore', 'pipe'] })
   const session = { dir, child, key: randomUUID(), seen: Date.now(), closed: null, ended: false }
   rooms.set(room, session)
   const timer = setInterval(() => {
@@ -87,6 +98,10 @@ export async function handleLocalRequest({ path, method, accessPrefix = '', clie
       const body = await readFile(join(session.dir, 'live.m3u8'), 'utf8')
       return response(200, body.replace(/^seg\d+\.ts$/gm, name => `${mediaBase}/${session.key}/${name}`), mime)
     } catch (error) { if (error.code !== 'ENOENT') throw error }
+    // 还没有画面、媒体进程又已经知道取不到（房间不给流、未开播）：马上回原因，播放器能显示出来，
+    // 不挂着等到播放器自己超时（后台网页播放器约 30 秒放弃，只报 levelLoadTimeOut，issue #269）
+    const problem = await problemOf(session)
+    if (problem) return response(503, `虎牙 ${room}：${problem}`)
     await sleep(150)
   }
   return response(503, '虎牙 HS 暂无可用直播分片')

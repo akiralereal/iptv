@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import huya from '../extractors/huya-live/index.js'
 import { parseRoomList, topRoomsOfArea } from '../extractors/huya-live/catalog.js'
 import { localRequestHandlerFor, resolverFor } from '../extractors/registry.js'
@@ -29,5 +32,17 @@ for (const path of ['/account/token/huya-lpl', '/huya-media/333003.m3u8']) {
 const expiredSegment = '/huya-media/333003/00000000-0000-0000-0000-000000000000/seg000000001.ts'
 assert.equal((await huya.handleLocalRequest({ path: expiredSegment, method: 'GET' })).status, 404)
 assert.equal(huya.claimsLocalPath(expiredSegment.replace('seg000000001.ts', '../live.m3u8')), false)
+// 媒体进程已经知道取不到（HS、TX 都拒，或房间未开播）时马上回 503 和原因，不挂着等到播放器超时（issue #269）
+const fakeDir = mkdtempSync(join(tmpdir(), 'huya-fake-'))
+const fakePython = join(fakeDir, 'python')
+writeFileSync(fakePython, "#!/bin/sh\nprintf '房间未开播' > status.txt\nexec sleep 30\n", { mode: 0o755 })
+process.env.HUYA_REMUX_PYTHON = fakePython
+const asked = Date.now()
+const refused = await huya.handleLocalRequest({ path: '/huya-media/test269.m3u8', method: 'GET' })
+delete process.env.HUYA_REMUX_PYTHON
+assert.equal(refused.status, 503)
+assert.equal(refused.body, '虎牙 test269：房间未开播')
+assert.ok(Date.now() - asked < 5000, `等了 ${Date.now() - asked} 毫秒才回`)
 await huya.shutdown()
-console.log('虎牙频道引用、鉴权前缀及本地 HLS 路由检查通过')
+rmSync(fakeDir, { recursive: true, force: true })
+console.log('虎牙频道引用、鉴权前缀、本地 HLS 路由及取不到流时的 503 检查通过')

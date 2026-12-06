@@ -25,7 +25,8 @@ export const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 const PAGE_ORIGIN = 'https://live.douyin.com'
 const STREAM_HOSTS = ['.douyinliving.com', '.douyincdn.com']
 // 官方 FLV 入口实际会 302 到这些媒体 CDN；pipeFlv 每一跳都重新校验。
-const FLV_REDIRECT_HOSTS = ['.bytefcdnrd.com', '.jomodns.com', '.ksyungslb.com', '.smtcdns.net']
+// mobgslb.tbcache.com：阿里云线路（pull-h3/t3/q3）；ctcdn.com.cn：电信云线路（pull-flv-l95）。
+const FLV_REDIRECT_HOSTS = ['.bytefcdnrd.com', '.jomodns.com', '.ksyungslb.com', '.smtcdns.net', '.mobgslb.tbcache.com', '.ctcdn.com.cn']
 const REF_RE = /^douyin-([a-zA-Z0-9_-]{1,64})$/
 const RESOLVE_TTL_MS = 45_000
 const FAIL_TTL_MS = 10_000

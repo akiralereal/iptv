@@ -75,6 +75,14 @@ assert.deepEqual(diversifiedOrder(shuffled).map(row => row.id), ['1', '3', '2', 
 assert.equal(officialMediaUrl('http://pull-flv-l1.douyincdn.com/live/1.flv?sign=x'), 'https://pull-flv-l1.douyincdn.com/live/1.flv?sign=x')
 assert.throws(() => officialMediaUrl('https://edge.bytefcdnrd.com/live/1.flv'))
 assert.equal(officialMediaUrl('https://edge.bytefcdnrd.com/live/1.flv', 'flv', true), 'https://edge.bytefcdnrd.com/live/1.flv')
+// 阿里云、电信云线路的调度目标（12-06 群里报「官方调度跳到未放行的地址」）
+assert.equal(officialMediaUrl('http://v2dm7e5mltp9a2b3kh7gqyrl2djs5dmb.mobgslb.tbcache.com/pull-q3.douyincdn.com/thirdgame/stream-1_hd.flv?sign=x', 'flv', true),
+  'https://v2dm7e5mltp9a2b3kh7gqyrl2djs5dmb.mobgslb.tbcache.com/pull-q3.douyincdn.com/thirdgame/stream-1_hd.flv?sign=x')
+assert.equal(officialMediaUrl('https://bbghgehvgvhvju.ctcdn.com.cn/pull-flv-l95.douyincdn.com/stage/stream-1_hd.flv', 'flv', true),
+  'https://bbghgehvgvhvju.ctcdn.com.cn/pull-flv-l95.douyincdn.com/stage/stream-1_hd.flv')
+assert.throws(() => officialMediaUrl('https://x.mobgslb.tbcache.com/live/1.flv'))
+assert.throws(() => officialMediaUrl('https://cdn.tbcache.com/live/1.flv', 'flv', true))
+assert.throws(() => officialMediaUrl('https://x.mobgslb.tbcache.com/live/1.m3u8', 'hls', true))
 assert.throws(() => officialMediaUrl('https://pull-flv-l1.douyincdn.com.evil.test/live/1.flv'))
 assert.throws(() => officialMediaUrl('https://pull-flv-l1.douyincdn.com/live/1.m3u8'))
 assert.equal(selectStream(room('1').room.stream_url, 'FULL_HD1', 'flv').quality, 'HD1')

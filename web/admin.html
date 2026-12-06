@@ -2316,12 +2316,14 @@
             --ui-selected-text: #fff;
             --ui-selected-muted: #d7ddd8;
             --ui-selected-badge: rgba(255,255,255,.16);
-            --ui-accent: #28714f;
-            --ui-accent-hover: #205b40;
-            --ui-accent-soft: #e8f3ec;
-            --ui-accent-line: #d7e8dc;
-            --ui-accent-fill: #e0efe5;
-            --ui-accent-fill-hover: #d4e8db;
+            /* 强调色也走墨色和灰：勾选框、焦点框、「全选」这类链接、开关打开、「关闭」按钮都是黑白灰，
+               不再用绿色（作者 12-06：整个后台是黑白的，绿色突兀）。状态色（--ui-success 等）不在此列 */
+            --ui-accent: var(--ui-ink);
+            --ui-accent-hover: var(--ui-ink-hover);
+            --ui-accent-soft: #f0f1ee;
+            --ui-accent-line: var(--ui-line-strong);
+            --ui-accent-fill: var(--ui-surface-strong);
+            --ui-accent-fill-hover: #e4e6e2;
             --ui-accent-fill-line: transparent;
             --ui-heading-bg: var(--ui-surface-soft);
             --ui-heading-text: var(--ui-text);
@@ -2393,12 +2395,12 @@
             --ui-selected-text: #131513;
             --ui-selected-muted: #4c534d;
             --ui-selected-badge: rgba(0,0,0,.1);
-            --ui-accent: #4fb886;
-            --ui-accent-hover: #72cca0;
-            --ui-accent-soft: rgba(79, 184, 134, .12);
-            --ui-accent-line: rgba(79, 184, 134, .3);
-            --ui-accent-fill: rgba(79, 184, 134, .18);
-            --ui-accent-fill-hover: rgba(79, 184, 134, .26);
+            --ui-accent: var(--ui-ink);
+            --ui-accent-hover: var(--ui-ink-hover);
+            --ui-accent-soft: rgba(230, 233, 229, .08);
+            --ui-accent-line: rgba(230, 233, 229, .22);
+            --ui-accent-fill: rgba(230, 233, 229, .12);
+            --ui-accent-fill-hover: rgba(230, 233, 229, .18);
             --ui-cyan: #3fbdc5;
             --ui-cyan-soft: rgba(63, 189, 197, .12);
             --ui-cyan-line: rgba(63, 189, 197, .28);
@@ -3408,7 +3410,8 @@
             cursor: pointer;
             transition: background-color .18s ease, background-position .18s ease;
         }
-        .source-card-toggle .module-switch:checked { background-color: var(--ui-accent); background-position: right center; }
+        /* 打开时滑块用 --ui-on-ink：浅色下是白，深色下轨道是浅灰，白滑块会看不见，换成深色 */
+        .source-card-toggle .module-switch:checked { background-color: var(--ui-accent); background-image: radial-gradient(circle, var(--ui-on-ink) 0 7.5px, transparent 8px); background-position: right center; }
         .source-card-toggle .module-switch:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
         .source-card-toggle { gap: 6px; color: var(--ui-text-secondary); font-size: 11px; }
         .source-card-title, .external-nav-title { color: var(--ui-text); font-size: 15px; font-weight: 650; }

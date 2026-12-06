@@ -3654,6 +3654,10 @@
         .status.error { color: var(--ui-danger); border-color: var(--ui-danger-line); background: var(--ui-danger-soft); }
         .profile-row { padding: 15px; border-color: var(--ui-line); border-radius: 13px; }
         .profile-row.active { border-color: var(--ui-selected-bg); background: var(--ui-surface-strong); }
+        /* 档名旁的「选择来源」：不加颜色，和首页「屏蔽规则」「缺台标」同一路中性按钮，
+           只是白底、实一点的边框和深字，比旁边的「改名」显眼一点 */
+        .profile-row .btn.profile-src-btn { padding: 2px 10px; font-size: 12px; font-weight: 600; color: var(--ui-text); border-color: var(--ui-line-strong); background: var(--ui-surface); }
+        .profile-row .btn.profile-src-btn:hover:not(:disabled) { color: var(--ui-text); border-color: var(--ui-text-secondary); background: var(--ui-surface-strong); }
         .profile-url { color: var(--ui-muted); }
         .profile-url code { background: var(--ui-surface); }
         .btn.save-dirty { box-shadow: 0 0 0 3px rgba(214,139,19,.18); }
@@ -12357,11 +12361,12 @@ if(success){
                 // 改名按钮紧跟档名右侧（默认档不可改名）
                 const renameBtn = isDefault ? '' :
                     ` <button class="btn btn-sm" onclick="renameProfilePrompt('${p.id}')" title="重命名该档" style="padding:2px 8px; font-size:12px;">改名</button>`;
-                // 「源」按钮（issue #29）：打开「选源」弹窗勾这一档显示哪些来源；有停用时按钮上带数量提示。
+                // 「选择来源」按钮（issue #29）：打开选源弹窗勾这一档显示哪些来源；有停用时按钮上带数量。
+                // 原来只写一个「源」字，看不出能点开一整个设置，改成完整说法，样式见 .profile-src-btn。
                 // 只数清单里还在的源——删掉的订阅源留在 disabledSources 里的旧 id 不算
                 const disCount = sourceProfileData ? profileDisabledCount(p.id) : 0;
                 const srcBtn = sourceProfileData ?
-                    ` <button class="btn btn-sm" onclick="openProfileSources('${p.id}')" title="选择这一档显示哪些来源" style="padding:2px 8px; font-size:12px;">源${disCount ? `（禁${disCount}）` : ''}</button>` : '';
+                    ` <button class="btn btn-sm profile-src-btn" onclick="openProfileSources('${p.id}')" title="选择这一档显示哪些来源：可全选 / 全不选">选择来源${disCount ? `（停用 ${disCount}）` : ''}</button>` : '';
                 // 右侧竖排：当前档=重置，其它档=切换；非默认档另有删除
                 const left = isActive
                     ? '<button class="btn btn-sm btn-warning" onclick="closeProfileModal(); resetMyPlaylist();" title="重置本档：重命名 / 隐藏 / 排序 / 频道移动">重置</button>'

@@ -7,9 +7,12 @@
  *   2. 从 App「看电视」栏目接口的 132 电视组件读取当前 liveDomain / liveId，再签名；
  *   3. App 媒体域名使用内置 FFmpeg 的 Lavf 标识，旧官网媒体域名使用 Chrome。
  *      seclive 的 HTTPS 证书当前不匹配，仅该域名遇到此错误时改用同域 HTTP，不关闭 TLS 校验。
- *      清单与分片使用同一标识全代理，不附加 Referer / Origin。
+ *      清单与分片使用同一标识全代理，不附加 Origin。
  *      卫视的媒体主机随 App 栏目配置迁移，2026-11-25 栏目返回 dlbimve.ahsx.ahtv.cn。
  *      2026-11-20 seclive 也已拒绝 ijkplayer，与卫视另一域名统一使用 Lavf/58.12.100。
+ *   4. 2026-12-07 起 App 媒体域名加了 Referer 防盗链：配置接口的密钥配置新增 referer 字段
+ *      （当天为 https://aqlx.ahsx.IIIl.cn），清单与分片都要同时带它和 Lavf 标识，缺一个就 403。
+ *      Referer 照配置原样发送；配置没给时（官方 CDN 备用接口的旧副本）用最后一次见到的值。
  *
  * 官网旧接口还会返回 8 路地址，能取到清单和分片，但画面全是「网站直播已下线，请使用安徽视讯」
  * 的占位告示，所以只收 App 这条链路；/forbid/ 路径在媒体边界里显式拒绝。
@@ -30,6 +33,9 @@ export const MEDIA_HOSTS = Object.freeze([
   'live.ahsx.ahtv.cn', 'lives.ahsx.ahtv.cn', 'nrtapush.ahsx.ahtv.cn', ...APP_MEDIA_HOSTS,
 ])
 const APP_MEDIA_USER_AGENT = 'Lavf/58.12.100'
+// 2026-12-07 配置接口下发的 App 媒体 Referer。只在配置没给 referer 时兜底：官方 CDN 备用接口
+// 的副本停在 11-27，那时字段还是空的，主接口被 WAF 拦下时不能因此全部 403。
+export const LAST_KNOWN_MEDIA_REFERER = 'https://aqlx.ahsx.IIIl.cn'
 export const APP_TOKEN_LIFETIME_MS = 2 * 60 * 60 * 1000
 export const AUTH_KEY_TTL_MS = 15 * 60 * 1000
 export const STREAM_URL_TTL_MS = 30 * 60 * 1000
@@ -60,8 +66,9 @@ export const CHANNELS = Object.freeze([
     ref: 'anhui-ystv', articleId: '7364', liveId: 'ystv', rawName: '影视频道', name: '安徽影视',
     logo: `${LOGO_BASE}2023/12/27/1f29ff31c44d4dd7b3e2e72af2534380.png`,
   }),
+  // 2026-12-07 栏目里公共频道的条目 id 由 7365 换成 327303（liveId 仍是 ggtv）
   Object.freeze({
-    ref: 'anhui-ggtv', articleId: '7365', liveId: 'ggtv', rawName: '公共频道', name: '安徽公共',
+    ref: 'anhui-ggtv', articleId: '327303', liveId: 'ggtv', rawName: '公共频道', name: '安徽公共',
     logo: `${LOGO_BASE}2023/12/27/55025591656d4a079c8b9d0c18324830.png`,
   }),
   Object.freeze({
@@ -116,14 +123,29 @@ export function officialHlsUrl(raw, catalogHost) {
 }
 
 /**
- * 清单与分片回源统一使用各域名对应的客户端标识。刻意不带 Referer / Origin：实测同一 Chrome UA
+ * 清单与分片回源统一使用各域名对应的客户端标识。旧官网域名不带 Referer / Origin：实测同一 Chrome UA
  * 加上浏览器式的 Referer / Origin / Sec-Fetch 头后清单与分片全部 403。
- * 函数形态：代理层只对函数返回的 User-Agent 放行（见 utils/hlsProxy.js）。
+ * App 媒体域名带配置下发的 referer（2026-12-07 起不带就 403），从不带 Origin。
+ * 函数形态：代理层只对函数返回的 User-Agent 放行（见 utils/hlsProxy.js），其余请求头原样发出。
  */
-export function upstreamHeadersFor(raw, catalogHost) {
+export function upstreamHeadersFor(raw, catalogHost, referer = '') {
   const url = new URL(officialMediaUrl(raw, catalogHost))
   const appMedia = url.hostname === catalogHost || APP_MEDIA_HOSTS.includes(url.hostname)
-  return { 'User-Agent': appMedia ? APP_MEDIA_USER_AGENT : MEDIA_USER_AGENT }
+  if (!appMedia) return { 'User-Agent': MEDIA_USER_AGENT }
+  return referer ? { 'User-Agent': APP_MEDIA_USER_AGENT, Referer: referer } : { 'User-Agent': APP_MEDIA_USER_AGENT }
+}
+
+/** 配置里的 referer 只认不带账号、片段的 http(s) 地址；原样返回，不经 URL 规范化改大小写或补斜杠。 */
+export function mediaReferer(raw) {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  if (!value || value.length > 200 || /[\s"'<>\\]/.test(value)) return ''
+  try {
+    const url = new URL(value)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash) return ''
+  } catch {
+    return ''
+  }
+  return value
 }
 
 function parseObject(value, label) {
@@ -152,6 +174,11 @@ function decryptClientValue(value) {
 
 /** 从配置接口响应里解出直播鉴权密钥；兼容 is_encrypt=0 的明文形态。 */
 export function parseConfig(text) {
+  return parseLiveConfig(text).authKey
+}
+
+/** 解出直播鉴权密钥与媒体 Referer；配置没给可用的 referer 时用最后一次见到的值。 */
+export function parseLiveConfig(text) {
   let payload
   try {
     payload = JSON.parse(text)
@@ -166,7 +193,12 @@ export function parseConfig(text) {
   if (typeof authKey !== 'string' || !/^[\x21-\x7e]{16,128}$/.test(authKey)) {
     throw new Error('安徽视讯配置没有返回有效的直播鉴权密钥')
   }
-  return authKey
+  // 2026-12-07 的 referer 在解密后的密钥配置里是明文；万一改成和 tx_auth_key 一样再加密一层也认。
+  let referer = mediaReferer(keyConfig.referer)
+  if (!referer && encrypted && typeof keyConfig.referer === 'string' && keyConfig.referer) {
+    try { referer = mediaReferer(decryptClientValue(keyConfig.referer)) } catch {}
+  }
+  return { authKey, referer: referer || LAST_KNOWN_MEDIA_REFERER }
 }
 
 export function configUrl() {
@@ -208,24 +240,39 @@ export function parseTvCatalog(text) {
   const components = payload?.state === true ? payload.data?.components : null
   if (!Array.isArray(components)) throw new Error('安徽电视栏目没有返回组件列表')
   const knownIds = new Set(CHANNELS.map(channel => channel.articleId))
+  const knownTitles = new Set(CHANNELS.map(channel => channel.rawName))
   const records = []
   for (const component of components) {
     // Component132Holder 直接从 element 读取电视配置；不处理广播、纪录片或其它栏目内容。
     if (Number(component?.widget) !== 132) continue
     if (component.element == null) continue
     if (!Array.isArray(component.element)) throw new Error('安徽电视组件没有返回频道列表')
-    records.push(...component.element.filter(record => knownIds.has(String(record?.id))))
+    // 台名也留下：条目 id 换了（12-07 公共频道 7365→327303）时，按台名 + liveId 认回来
+    records.push(...component.element.filter(record => knownIds.has(String(record?.id)) || knownTitles.has(record?.title)))
   }
   if (!records.length) throw new Error('安徽电视栏目没有返回已收录的电视频道')
   return records
 }
 
+function recordLiveId(record) {
+  try {
+    const custom = parseObject(record?.AppCustomParams, '频道配置')
+    return String(parseObject(custom.movie, '直播配置').liveId || '')
+  } catch {
+    return ''
+  }
+}
+
 export function channelConfigFromCatalog(records, channel) {
-  const matches = records.filter(record => String(record?.id) === channel.articleId)
+  let matches = records.filter(record => String(record?.id) === channel.articleId)
+  // 条目 id 换了：台名与流 ID 都没变才认作同一台（卫视这类流 ID 会变的台仍靠 id）
+  if (!matches.length) {
+    matches = records.filter(record => record?.title === channel.rawName && recordLiveId(record) === channel.liveId)
+  }
   if (!matches.length) throw new Error(`安徽电视栏目缺少频道配置（${channel.rawName}）`)
   if (matches.length > 1) throw new Error(`安徽电视栏目存在重复频道（${channel.rawName}）`)
   const meta = matches[0]
-  if (!meta || String(meta.id) !== channel.articleId || meta.title !== channel.rawName) {
+  if (!meta || meta.title !== channel.rawName) {
     throw new Error('安徽电视栏目配置与请求频道不符')
   }
   // 官方栏目配置可能省略 status；缺少该字段不代表下架。仍拒绝明确的非发布状态，
@@ -332,7 +379,12 @@ async function requestApiText(url, label, {
 }
 
 export async function requestAuthKey(options = {}) {
-  return parseConfig(await requestApiText(configUrl(), '安徽视讯配置接口', options, 512 * 1024))
+  return (await requestLiveConfig(options)).authKey
+}
+
+/** 一次配置请求同时拿到签名密钥与媒体 Referer。 */
+export async function requestLiveConfig(options = {}) {
+  return parseLiveConfig(await requestApiText(configUrl(), '安徽视讯配置接口', options, 512 * 1024))
 }
 
 function hlsRefs(text, baseUrl) {
@@ -365,6 +417,7 @@ export function validateHls(text, baseUrl, catalogHost) {
  */
 export async function requestManifest(raw, {
   catalogHost,
+  referer = '',
   timeoutMs = 15000,
   fetchImpl = proxyAwareFetch,
 } = {}) {
@@ -376,7 +429,7 @@ export async function requestManifest(raw, {
       let response
       try {
         response = await fetchImpl(url, {
-          redirect: 'manual', signal: controller.signal, headers: upstreamHeadersFor(url, catalogHost),
+          redirect: 'manual', signal: controller.signal, headers: upstreamHeadersFor(url, catalogHost, referer),
         })
       } catch (error) {
         const target = new URL(url)
@@ -436,13 +489,14 @@ export function createResolver({ fetchImpl: defaultFetch = proxyAwareFetch } = {
     return state
   }
 
-  async function authKeyFor(options) {
+  // 密钥与 Referer 出自同一次配置请求，一起缓存：{ authKey, referer }
+  async function liveConfigFor(options) {
     const state = stateFor(options.fetchImpl)
     const now = Number(options.now ?? Date.now())
     if (state.authKey && state.authKey.expiresAt > now) return state.authKey.value
     if (!state.pendingAuth) {
       const requestGeneration = generation
-      const promise = requestAuthKey(options).then(value => {
+      const promise = requestLiveConfig(options).then(value => {
         if (requestGeneration === generation) state.authKey = { value, expiresAt: now + AUTH_KEY_TTL_MS }
         return value
       }).finally(() => {
@@ -476,10 +530,10 @@ export function createResolver({ fetchImpl: defaultFetch = proxyAwareFetch } = {
     const now = Number(options.now ?? Date.now())
     const cached = state.streams.get(channel.ref)
     if (cached && cached.expiresAt > now) return cached
-    const [authKey, records] = await Promise.all([authKeyFor(options), catalogFor(options)])
+    const [{ authKey, referer }, records] = await Promise.all([liveConfigFor(options), catalogFor(options)])
     const { liveId, liveDomain, catalogHost } = channelConfigFromCatalog(records, channel)
     const url = signedStreamUrl(liveId, authKey, now, liveDomain, catalogHost)
-    const stream = { url, catalogHost, expiresAt: now + STREAM_URL_TTL_MS }
+    const stream = { url, catalogHost, referer, expiresAt: now + STREAM_URL_TTL_MS }
     state.streams.set(channel.ref, stream)
     return stream
   }
@@ -503,24 +557,25 @@ export function createResolver({ fetchImpl: defaultFetch = proxyAwareFetch } = {
       let stream = await streamFor(channel, options)
       let manifest
       try {
-        manifest = await requestManifest(stream.url, { ...options, catalogHost: stream.catalogHost })
+        manifest = await requestManifest(stream.url, { ...options, catalogHost: stream.catalogHost, referer: stream.referer })
       } catch (error) {
-        // 密钥、域名或流 ID 变化都可能拒绝旧源：重新读配置并签名一次，再失败才放弃。
+        // 密钥、Referer、域名或流 ID 变化都可能拒绝旧源：重新读配置并签名一次，再失败才放弃。
         if (error?.name === 'AbortError') throw error
         invalidate(channel, options.fetchImpl)
         stream = await streamFor(channel, options)
-        manifest = await requestManifest(stream.url, { ...options, catalogHost: stream.catalogHost })
+        manifest = await requestManifest(stream.url, { ...options, catalogHost: stream.catalogHost, referer: stream.referer })
       }
       // 同域 HTTP 兼容或官方跳转成功后复用实际入口，避免每次轮询重复遇到同一证书错误。
       stream.url = manifest.url
-      const { catalogHost } = stream
+      const { catalogHost, referer } = stream
       return {
         url: manifest.url,
         desc: `${channel.name} 官方直播地址获取成功`,
         relayHls: true,
         manifestText: manifest.text,
         manifestUrl: manifest.url,
-        upstreamHeaders: catalogHost ? raw => upstreamHeadersFor(raw, catalogHost) : upstreamHeadersFor,
+        // 分片与清单同一套请求头：App 媒体域名都要带配置下发的 Referer
+        upstreamHeaders: raw => upstreamHeadersFor(raw, catalogHost, referer),
         upstreamUrlTransform: catalogHost ? raw => officialMediaUrl(raw, catalogHost) : officialMediaUrl,
       }
     } catch (error) {

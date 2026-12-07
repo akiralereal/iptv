@@ -4682,10 +4682,36 @@
                     <select id="userNewProfile" style="width:100%;"></select>
                     <div class="system-config-hint" style="margin:6px 0 0;">不选就是默认全量；选了某个档，这个人只看到那个档里的频道。</div>
                 </div>
+                <div>
+                    <label style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">令牌（选填，留空自动生成）</label>
+                    <input type="text" id="userNewToken" placeholder="留空自动生成" autocomplete="off" spellcheck="false" style="width:100%; margin-bottom:0; font-family:monospace;"
+                           onkeydown="submitOnEnter(event, addUser)">
+                    <div class="system-config-hint" style="margin:6px 0 0;">至少 16 位，只能用字母、数字、下划线 <code>_</code> 和短横线 <code>-</code>。重装后想让家人沿用旧链接，就把旧链接里 <code>/u/</code> 后面那段填进来。</div>
+                </div>
             </div>
             <div class="modal-actions" style="margin-top:18px;">
                 <button type="button" class="btn btn-sm" onclick="closeFormModal('userModal')">取消</button>
                 <button type="button" class="btn btn-sm btn-success" onclick="addUser()">新增用户</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 用户管理：修改令牌（手动指定） -->
+    <div class="modal form-modal" id="userTokenModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="userTokenModalTitle">
+        <div class="modal-content user-modal-content">
+            <button type="button" class="extractor-modal-close" onclick="closeFormModal('userTokenModal')" aria-label="关闭">×</button>
+            <h3 id="userTokenModalTitle">修改令牌</h3>
+            <div style="display:grid; gap:12px;">
+                <div>
+                    <label style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">新令牌（<span id="userTokenModalName"></span>）</label>
+                    <input type="text" id="userTokenInput" autocomplete="off" spellcheck="false" style="width:100%; margin-bottom:0; font-family:monospace;"
+                           onkeydown="submitOnEnter(event, saveUserToken)">
+                    <div class="system-config-hint" style="margin:6px 0 0;">至少 16 位，只能用字母、数字、下划线 <code>_</code> 和短横线 <code>-</code>。沿用旧链接就填旧链接里 <code>/u/</code> 后面那段。<strong>改后这个用户现在的链接立即失效</strong>，访问来源也会清空重新记，和「重置令牌」一样。</div>
+                </div>
+            </div>
+            <div class="modal-actions" style="margin-top:18px;">
+                <button type="button" class="btn btn-sm" onclick="closeFormModal('userTokenModal')">取消</button>
+                <button type="button" class="btn btn-sm btn-success" onclick="saveUserToken()">保存令牌</button>
             </div>
         </div>
     </div>
@@ -5171,7 +5197,8 @@
                         <div style="font-weight:600; color:var(--ui-text); margin:8px 0 4px;">注意</div>
                         <div>• 这是「<strong>可追溯 + 可单独吊销</strong>」，不是「漏了也用不了」——发现异常停掉即可；</div>
                         <div>• 你自己的<strong>站长密码不要外发</strong>（它能进后台）；发出去的只该是 <code>/u/&lt;令牌&gt;/…</code>；</div>
-                        <div>• 「绑定档」可给不同人不同频道，不选就是默认全量。</div>
+                        <div>• 「绑定档」可给不同人不同频道，不选就是默认全量；</div>
+                        <div>• 令牌存在数据目录 <code>users.json</code>：重装前保留 data 目录，或先到 <a href="javascript:void(0)" onclick="switchSettingsTab(6)">备份迁移</a> 导出配置；真丢了也能在新增用户时（或用「修改令牌」）把旧链接里 <code>/u/</code> 后面那段填回去，旧链接接着用。</div>
                     </div>
 
                     <div id="userList" style="margin-top:12px;"></div>
@@ -7974,6 +8001,7 @@
                             <strong>${escapeHtml(u.name || '未命名')}</strong>
                         </label>
                         <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button class="btn btn-sm" onclick="openUserTokenModal('${u.id}')" title="手动填令牌（如重装后填回旧链接里的令牌），旧链接立即失效">修改令牌</button>
                             <button class="btn btn-sm" onclick="regenUserToken('${u.id}')" title="生成新令牌，旧链接立即失效">重置令牌</button>
                             <button class="btn btn-sm btn-danger" onclick="deleteUser('${u.id}')">删除</button>
                         </div>
@@ -8335,6 +8363,7 @@
 
         function openUserModal() {
             document.getElementById('userNewName').value = '';
+            document.getElementById('userNewToken').value = '';
             fillUserProfileSelect(document.getElementById('userNewProfile'), '');
             openFormModal('userModal', 'userNewName');
         }
@@ -8342,7 +8371,8 @@
         async function addUser() {
             const name = document.getElementById('userNewName').value;
             const profile = document.getElementById('userNewProfile').value;
-            const r = await usersPost({ action: 'add', user: { name, profile } });
+            const token = document.getElementById('userNewToken').value.trim();
+            const r = await usersPost({ action: 'add', user: { name, profile, token } });
             if (r.success) {
                 usersConfig = r.data; renderUsers();
                 closeFormModal('userModal');
@@ -8375,6 +8405,29 @@
             const r = await usersPost({ action: 'regenToken', id });
             if (r.success) { usersConfig = r.data; renderUsers(); showStatus('已重置令牌，请把新地址重新发给对方', 'success'); }
             else showStatus(r.message || '操作失败', 'error');
+        }
+
+        let userTokenEditingId = null;
+
+        function openUserTokenModal(id) {
+            const u = (usersConfig.users || []).find(x => x.id === id);
+            if (!u) return;
+            userTokenEditingId = id;
+            document.getElementById('userTokenModalName').textContent = u.name || '未命名';
+            document.getElementById('userTokenInput').value = u.token || '';
+            openFormModal('userTokenModal', 'userTokenInput');
+            setTimeout(() => document.getElementById('userTokenInput').select(), 0);
+        }
+
+        async function saveUserToken() {
+            if (!userTokenEditingId) return;
+            const token = document.getElementById('userTokenInput').value.trim();
+            const r = await usersPost({ action: 'setToken', id: userTokenEditingId, token });
+            if (!r.success) { showStatus(r.message || '修改失败', 'error'); return; }
+            usersConfig = r.data; renderUsers();
+            closeFormModal('userTokenModal');
+            userTokenEditingId = null;
+            showStatus(r.unchanged ? '令牌没变' : '已修改令牌，旧链接已失效，请把新地址发给对方', 'success');
         }
 
         // ===== 频道别名（统一命名规则，issue #56）=====

@@ -32,7 +32,7 @@ import { getEpgSourcesAPI, setEpgEnabledAPI, addEpgSourceAPI, updateEpgSourceAPI
          removeEpgSourceAPI, expireEpgSourcesAPI } from "./utils/epgSourcesAPI.js";
 import { userManager, viewerIp } from "./utils/userManager.js";
 import { authFailLogLine } from "./utils/authFailLog.js";
-import { getUsersAPI, addUserAPI, updateUserAPI, removeUserAPI, regenUserTokenAPI } from "./utils/usersAPI.js";
+import { getUsersAPI, addUserAPI, updateUserAPI, removeUserAPI, regenUserTokenAPI, setUserTokenAPI } from "./utils/usersAPI.js";
 import { getAlertsAPI, getAlertTracker, postAlertsAPI } from "./utils/alerts.js";
 import { getNotifyAPI, postNotifyAPI, getNotifier } from "./utils/notify.js";
 import { getAliasesAPI, setAliasRuleAPI, removeAliasRuleAPI } from "./utils/aliasesAPI.js";
@@ -679,6 +679,7 @@ async function handleRequest(req, res) {
           case 'update': result = updateUserAPI(data.id, data.fields || {}); break
           case 'remove': result = removeUserAPI(data.id); break
           case 'regenToken': result = regenUserTokenAPI(data.id); break
+          case 'setToken': result = setUserTokenAPI(data.id, data.token); break
           default: result = { success: false, message: '未知操作' }
         }
         res.writeHead(result.success ? 200 : 500, { 'Content-Type': 'application/json;charset=UTF-8' });

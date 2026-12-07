@@ -37,6 +37,19 @@ function genToken() {
   return randomBytes(18).toString('base64url') // 24 字符
 }
 
+// 手动指定的令牌（重装后填回旧链接里的令牌）：字符集同路由，但至少 16 位——
+// 令牌是这个用户订阅的唯一凭据，不许 12345678 这种；以前自动生成的 24 位能原样填回去。
+const CUSTOM_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/
+
+function normalizeCustomToken(raw) {
+  const token = typeof raw === 'string' ? raw.trim() : ''
+  if (!token) return { token: '', message: '请填写令牌' }
+  if (token.length < 16) return { token, message: `令牌至少 16 位，现在只有 ${token.length} 位` }
+  if (token.length > 64) return { token, message: '令牌最多 64 位' }
+  if (!CUSTOM_TOKEN_RE.test(token)) return { token, message: '令牌只能用字母、数字、下划线 _ 和短横线 -' }
+  return { token, message: '' }
+}
+
 function genId() {
   return 'u_' + randomBytes(5).toString('hex')
 }
@@ -142,11 +155,28 @@ class UserManager {
 
   // ---- 管理操作（后台 API 调用，仅站长 pass 可达）----
 
-  addUser({ name, profile = '', expiresAt = null, note = '' } = {}) {
+  // 校验手动指定的令牌；selfId 是正在改令牌的那个用户（改成自己当前的令牌不算重复）
+  checkCustomToken(raw, selfId = null) {
+    const { token, message } = normalizeCustomToken(raw)
+    if (message) return { message }
+    const owner = this.index.get(token)
+    if (owner && owner.id !== selfId) return { message: `这个令牌已被用户「${owner.name}」使用` }
+    return { token }
+  }
+
+  // token 选填：留空自动生成；填了就按 checkCustomToken 校验（重装后沿用旧链接）
+  addUser({ name, profile = '', expiresAt = null, note = '', token: customToken = '' } = {}) {
     const nm = typeof name === 'string' ? name.trim() : ''
     if (!nm) return { success: false, message: '请填写用户名称' }
-    let token = genToken()
-    while (this.index.has(token)) token = genToken() // 极低概率重复，兜底
+    let token
+    if (typeof customToken === 'string' && customToken.trim()) {
+      const c = this.checkCustomToken(customToken)
+      if (c.message) return { success: false, message: c.message }
+      token = c.token
+    } else {
+      token = genToken()
+      while (this.index.has(token)) token = genToken() // 极低概率重复，兜底
+    }
     const user = {
       id: genId(),
       name: nm,
@@ -199,6 +229,19 @@ class UserManager {
     u.recentClients = []
     const r = this.save()
     return r.success ? { success: true, data: this.config, token } : r
+  }
+
+  // 手动指定令牌：行为同 regenToken（旧链接立即失效、访问来源清空），只是令牌由站长填
+  setToken(id, rawToken) {
+    const u = this.config.users.find(x => x.id === id)
+    if (!u) return { success: false, message: '用户不存在' }
+    const c = this.checkCustomToken(rawToken, u.id)
+    if (c.message) return { success: false, message: c.message }
+    if (c.token === u.token) return { success: true, data: this.config, token: u.token, unchanged: true }
+    u.token = c.token
+    u.recentClients = []
+    const r = this.save()
+    return r.success ? { success: true, data: this.config, token: u.token } : r
   }
 
   getConfig() {

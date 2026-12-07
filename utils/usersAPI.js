@@ -31,3 +31,8 @@ export function regenUserTokenAPI(id) {
   if (!id) return { success: false, message: '缺少用户 id' }
   return userManager.regenToken(id)
 }
+
+export function setUserTokenAPI(id, token) {
+  if (!id) return { success: false, message: '缺少用户 id' }
+  return userManager.setToken(id, token)
+}

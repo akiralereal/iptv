@@ -45,6 +45,16 @@ const SPORTS = { 1: 'football', 2: 'basketball' }
 // 开赛后过了这么久算已结束、不进列表。来源站没有开赛、结束状态，自己要留到开赛后五小时左右，只能按时间推。
 // 宁可晚删：足球留到加时、点球打完，篮球含加时，不知道是什么项目的按长的算
 const MATCH_MINUTES = { football: 165, basketball: 180, other: 180 }
+// 比赛多在开赛后两小时内打完，入口页却照样列着线路，只按上面的时长推要多挂近一小时
+// （12-08 22:00 实测 19:00–20:00 开赛的 11 场，9 场已经一条在播的线路都没有）。开赛满这么久起，每轮刷新查一次还在不在播
+const PROBE_AFTER_MINUTES = 100
+// 线路时通时断，一次全断不算数：隔开这么久以上、连续两次都查不到在播的线路才不列出
+const PROBE_GAP_MS = 5 * 60 * 1000
+const DEAD_CONFIRMATIONS = 2
+// 每轮同时查几场、最多等多久，没查完的在后台接着查、下一轮用上；模块一轮总超时 90 秒，开头读首页和列表用掉的要扣掉
+const PROBE_CONCURRENCY = 3
+const PROBE_WAIT_MS = 20 * 1000
+const DISCOVER_BUDGET_MS = 75 * 1000
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000
 
 /** 与广东体育赛事同一处理：比赛名会写进 EXTINF 属性，引号、逗号不能原样留着 */
@@ -95,6 +105,12 @@ export function kickoffOf(time, now) {
 export function hasEnded(match, now) {
   const kickoff = kickoffOf(match.time, now)
   return Number.isFinite(kickoff) && now > kickoff + (MATCH_MINUTES[match.sport] ?? MATCH_MINUTES.other) * 60 * 1000
+}
+
+/** 开赛满 PROBE_AFTER_MINUTES，可能已经打完，要查线路才知道 */
+export function mayHaveEnded(match, now) {
+  const kickoff = kickoffOf(match.time, now)
+  return Number.isFinite(kickoff) && now > kickoff + PROBE_AFTER_MINUTES * 60 * 1000
 }
 
 // 线路都是并行查、按实际分辨率选，顺序只决定分辨率相同时选谁，以及 MAX_LINES 截掉哪些。
@@ -167,6 +183,8 @@ export function createProvider({ fetchImpl = fetch, now = Date.now, decode = dec
   const failures = new Map() // 场次 id → { message, until }
   const avoided = new Map()  // 播放地址 → 避开到什么时候
   const pending = new Map()
+  const checks = new Map()   // 可能已打完的场次 id → { dead: 连续几次查到停播, at: 上次记下的时间 }
+  const checking = new Map() // 场次 id → 正在查的 Promise
 
   async function request(url, { referer, timeout = PAGE_TIMEOUT_MS } = {}) {
     const response = await fetchImpl(url, {
@@ -241,14 +259,15 @@ export function createProvider({ fetchImpl = fetch, now = Date.now, decode = dec
     return (site = { ...PLAY_PATH, home: pool.homeUrls[0], listUrl: pool.listUrl, hosts: [...new Set([...pool.playHosts, ...(site?.hosts || [])])] })
   }
 
-  async function lineStream(lineUrl, entryUrl) {
-    const player = wrappedPlayerUrl(await read(lineUrl, { referer: entryUrl }).catch(() => ''))
+  /** 线路页打不开时抛错，打开了但不在播返回 null；measure 为假时只看在不在播、不读分片量分辨率（查比赛是否打完用） */
+  async function lineStream(lineUrl, entryUrl, { measure = true } = {}) {
+    const player = wrappedPlayerUrl(await read(lineUrl, { referer: entryUrl }))
     if (!player) return null
     const { links } = await decode(player, { referer: lineUrl })
     for (const url of links.filter(isPublicUrl)) {
       if ((avoided.get(url) || 0) > now()) continue
       const manifest = await liveManifest(url)
-      if (manifest) return { url, ...manifest, height: await streamHeight(manifest.text, manifest.manifestUrl) }
+      if (manifest) return { url, ...manifest, height: measure ? await streamHeight(manifest.text, manifest.manifestUrl) : 0 }
     }
     return null
   }
@@ -336,6 +355,8 @@ export function createProvider({ fetchImpl = fetch, now = Date.now, decode = dec
         expiresAt: found.expiresAt ?? expiresAtOf(found.url), pickedAt: now(), usedAt: now(),
       })
       failures.delete(id)
+      // 查过一次停播的场次有人播成功了，说明那次是线路一时断开，从头算
+      if (checks.has(id)) record(id, true)
       const summary = found.candidates.map(stream => `${stream.line.split('?')[0]} ${heightLabel(stream.height)}`).join('、')
       printBlue(`WebSports ${id}：选 ${found.line.split('?')[0]} ${heightLabel(found.height)} → ${new URL(found.url).host}，用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒（可用：${summary}）`)
       return found
@@ -365,12 +386,68 @@ export function createProvider({ fetchImpl = fetch, now = Date.now, decode = dec
     return pending.get(id)
   }
 
+  /**
+   * 这场还有没有在播的线路：true 有；false 入口页列出了线路，但一条在播的都没有（12-08 实测打完的场次就是这样）；
+   * null 入口页、线路页都打不开或没列线路（被拦、改版），查不清不算数
+   */
+  async function stillLive(id) {
+    const watched = streams.get(id)
+    if (watched && now() - watched.usedAt < REENTRY_GAP_MS) return true
+    const { hosts, prefix, suffix, home } = site || await loadSite()
+    for (const host of new Set(hosts)) {
+      const url = `${host}${prefix}${id}${suffix}`
+      const paths = await read(url, { referer: home }).then(linePaths, () => [])
+      let opened = 0
+      // 一条条查、有一条在播就停：在播的场次一般第一条就有，不用每轮把每条线路都打一遍
+      for (const path of paths.slice(0, MAX_LINES)) {
+        const stream = await lineStream(new URL(path, url).href, url, { measure: false }).then(found => { opened++; return found }, () => null)
+        if (stream) return true
+      }
+      // 线路页一条都没打开（这个入口被拦）换下一个入口，和起播时一样
+      if (opened) return false
+    }
+    return null
+  }
+
+  function record(id, alive) {
+    const last = checks.get(id)
+    if (alive) checks.set(id, { dead: 0, at: now() })
+    else if (alive === false && (!last?.dead || now() - last.at >= PROBE_GAP_MS)) checks.set(id, { dead: (last?.dead || 0) + 1, at: now() })
+  }
+
+  const confirmedEnded = id => (checks.get(id)?.dead || 0) >= DEAD_CONFIRMATIONS
+
+  /** 查一遍可能已打完的场次：同时最多查 PROBE_CONCURRENCY 场、最多等 waitMs，没查完的在后台接着查 */
+  async function checkEnded(matches, waitMs) {
+    const due = matches.map(match => match.id).filter(id => {
+      const last = checks.get(id)
+      return !checking.has(id) && !confirmedEnded(id) && !(last && now() - last.at < PROBE_GAP_MS)
+    })
+    if (!due.length || waitMs <= 0) return
+    const probe = id => {
+      const run = stillLive(id).catch(() => null).then(alive => record(id, alive)).finally(() => checking.delete(id))
+      checking.set(id, run)
+      return run
+    }
+    const worker = async () => { while (due.length) await probe(due.shift()) }
+    let timer
+    await Promise.race([
+      Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, due.length) }, worker)),
+      new Promise(resolve => { timer = setTimeout(resolve, waitMs) }),
+    ]).finally(() => clearTimeout(timer))
+  }
+
   async function discover() {
+    const startedAt = Date.now()
     const { listUrl, home } = await loadSite()
     const matches = parseMatches(await read(listUrl, { referer: home, timeout: 15000 }))
     if (!matches.length) throw new Error('赛事列表为空或页面已改版')
+    const ids = new Set(matches.map(match => match.id))
+    for (const id of checks.keys()) if (!ids.has(id)) checks.delete(id)
     // 已结束的播不了，又按时间排在最前面，不列出来；还没开赛的照样列，播放器不常重拉列表，砍掉会漏后面的比赛
-    return matches.filter(match => !hasEnded(match, now()))
+    const listed = matches.filter(match => !hasEnded(match, now()))
+    await checkEnded(listed.filter(match => mayHaveEnded(match, now())), Math.min(PROBE_WAIT_MS, DISCOVER_BUDGET_MS - (Date.now() - startedAt)))
+    return listed.filter(match => !confirmedEnded(match.id))
   }
 
   return { discover, resolve }

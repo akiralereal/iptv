@@ -362,6 +362,11 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
       /\$\{replace\}\/([a-z][a-z0-9_-]{0,63})(?=[\s?]|$)/gm,
       (whole, ref) => resolverFor(ref)?.compatRelay === true ? `\${replace}/relay/${ref}.m3u8` : whole,
     )
+    // 标准版只转清单、兼容版和全代理版要服务器整条转发的模块（虎牙，issue #269）：两版都改成 /proxy/
+    result.content = `${result.content}`.replace(
+      /\$\{replace\}\/relay\/([a-z0-9][a-z0-9_-]{0,63})\.m3u8/gi,
+      (whole, ref) => resolverFor(ref)?.compatProxy === true ? `\${replace}/proxy/${ref}.m3u8` : whole,
+    )
     if (String(relay) === '2') {
       // 命名空间模块通常已经把地址写成 /relay/<ref>.m3u8。只有模块明确确认
       // 服务端也能拉取其分片时才升级，避免破坏央视频等拒绝服务端分片的 CDN。

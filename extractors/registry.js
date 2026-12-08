@@ -66,6 +66,9 @@
  *                                 302 的播放器；默认不改写（有的 CDN 不让服务器取清单）
  *   relayProxyCompatible boolean 可选；true 表示模块的 relay 频道可被 `?relay=2`
  *                                 安全升级为全代理；默认不升级，避免破坏拒绝服务端分片的 CDN
+ *   compatProxy          boolean 可选；true 表示模块的 relay 频道（/relay/<ref>.m3u8）在兼容版、全代理版订阅
+ *                                 （?relay=1/2）里都改写成 /proxy/<ref>.m3u8，由模块自己的本机路由接手
+ *                                 （虎牙：标准版播放器直连分片，另两版服务器转封装，issue #269）
  *   resolveBurstGuard     boolean 可选；true 表示播放请求经 utils/clientScanGuard.js 的客户端
  *                                 批量探测防护：同一客户端短时间连续请求多个不同频道（播放器
  *                                 刷新预览图 / 检测可用性 / 失败自动换台）时本地拒绝、不打上游。
@@ -452,6 +455,9 @@ export function validateModule(module) {
   }
   if (module.relayProxyCompatible != null && typeof module.relayProxyCompatible !== 'boolean') {
     throw new Error(`抓取模块 ${module.id} 的 relayProxyCompatible 必须是布尔值`)
+  }
+  if (module.compatProxy != null && typeof module.compatProxy !== 'boolean') {
+    throw new Error(`抓取模块 ${module.id} 的 compatProxy 必须是布尔值`)
   }
   if (module.resolveBurstGuard != null && typeof module.resolveBurstGuard !== 'boolean') {
     throw new Error(`抓取模块 ${module.id} 的 resolveBurstGuard 必须是布尔值`)

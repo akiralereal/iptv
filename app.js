@@ -1454,6 +1454,8 @@ async function handleRequest(req, res) {
       method,
       headers,
       accessPrefix,
+      // 入口带没带 /relay/（已在上面剥掉）：虎牙标准版订阅走 /relay/、要落到模块 resolve，不由本机路由接手
+      relay: relayMode,
       config: getModuleConfig(localMediaModule.id),
       selfBase: `${originOf(req)}${accessPrefix}`,
       // 客户端身份：模块在「要启动高成本本地会话」前过批量探测防护用，见 utils/clientScanGuard.js

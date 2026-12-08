@@ -240,6 +240,29 @@ check('斗鱼平时 302；兼容版订阅改回 /relay/ 清单直出，没声明
   }
 })
 
+check('虎牙标准版订阅只转清单；兼容版、全代理版改成 /proxy/ 由服务器转封装（issue #269）', () => {
+  writeFileSync(join(DATA_DIR, 'interface.txt'), [
+    '#EXTM3U x-tvg-url="${replace}/playback.xml"',
+    '#EXTINF:-1 tvg-id="虎牙测试" group-title="虎牙",虎牙测试',
+    '${replace}/relay/huya-333003.m3u8',
+    '#EXTINF:-1 tvg-id="虎牙画质" group-title="虎牙",虎牙画质',
+    '${replace}/relay/huya-825801.m3u8?quality=14000',
+    '#EXTINF:-1 tvg-id="B站" group-title="B站",B站',
+    '${replace}/relay/bili-6.m3u8',
+    '',
+  ].join('\n'))
+  const headers = { host: '192.168.3.37:1905' }
+  const plain = interfaceStr('/interface.m3u', headers, '', '', '', '', '').content.toString()
+  assert.ok(plain.includes('http://192.168.3.37:1905/relay/huya-333003.m3u8\n'), plain)
+  assert.ok(plain.includes('http://192.168.3.37:1905/relay/huya-825801.m3u8?quality=14000'), plain)
+  for (const relay of ['1', '2']) {
+    const out = interfaceStr('/interface.m3u', headers, '', '', '', '', relay).content.toString()
+    assert.ok(out.includes('http://192.168.3.37:1905/proxy/huya-333003.m3u8\n'), `relay=${relay} ${out}`)
+    assert.ok(out.includes('http://192.168.3.37:1905/proxy/huya-825801.m3u8?quality=14000'), `relay=${relay} ${out}`)
+    assert.ok(out.includes('http://192.168.3.37:1905/relay/bili-6.m3u8'), `relay=${relay} 没声明 compatProxy 的不动 ${out}`)
+  }
+})
+
 check('模块可直接写入命名空间全代理地址，replace 后保持单段安全 ref', () => {
   writeFileSync(join(DATA_DIR, 'interface.txt'), [
     '#EXTM3U x-tvg-url="${replace}/playback.xml"',

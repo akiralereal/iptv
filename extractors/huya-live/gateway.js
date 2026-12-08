@@ -59,8 +59,10 @@ function start(room) {
   return session
 }
 
-export async function handleLocalRequest({ path, method, accessPrefix = '', client }) {
+export async function handleLocalRequest({ path, method, accessPrefix = '', client, relay = false }) {
   const media = segment.exec(path)
+  // 标准版订阅的 /relay/huya-<房间>.m3u8 不在这里转封装：交回 app.js，由 index.js 的 resolve（relay.js）取官网清单
+  if (relay && entry.test(path)) return null
   const link = playlist.exec(path) || entry.exec(path)
   if (!media && !link) return null
   if (method === 'OPTIONS') return response(204)

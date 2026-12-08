@@ -371,6 +371,8 @@ check('relay 全代理兼容声明只接受布尔值', () => {
   validateModule({ ...base, relayProxyCompatible: false })
   assert.throws(() => validateModule({ ...base, compatRelay: 1 }), /compatRelay 必须是布尔值/)
   validateModule({ ...base, compatRelay: true })
+  assert.throws(() => validateModule({ ...base, compatProxy: 'yes' }), /compatProxy 必须是布尔值/)
+  validateModule({ ...base, compatProxy: true })
 })
 
 check('市县台声明（county）：只接受布尔值，声明了就得默认关、不带分类', () => {

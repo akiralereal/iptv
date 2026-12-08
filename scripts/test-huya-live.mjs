@@ -23,6 +23,11 @@ for (const prefix of ['', '/u/subscription', '/password']) {
   assert.ok(master.body.startsWith('#EXTM3U\n'))
   assert.equal(master.body.trim().split('\n').at(-1), prefix + '/huya-media/333003.m3u8')
 }
+// 标准版订阅的 /relay/huya-<房间>.m3u8 不在本机转封装，交回 app.js 由 resolve（relay.js）取官网清单（issue #269）
+for (const path of ['/huya-333003', '/account/token/huya-lpl']) {
+  assert.equal(await huya.handleLocalRequest({ path, method: 'GET', relay: true }), null)
+}
+assert.equal((await huya.handleLocalRequest({ path: '/huya-media/333003.m3u8', method: 'HEAD', relay: true })).status, 200)
 for (const path of ['/account/token/huya-lpl', '/huya-media/333003.m3u8']) {
   assert.equal(localRequestHandlerFor(path), huya)
   assert.equal((await huya.handleLocalRequest({ path, method: 'HEAD' })).status, 200)

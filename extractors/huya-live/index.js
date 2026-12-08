@@ -10,6 +10,7 @@ import {
   topRoomsOfArea,
 } from './catalog.js'
 import { claimsLocalPath, handleLocalRequest, shutdown } from './gateway.js'
+import { DEFAULT_QUALITY, QUALITY_OPTIONS, clearResolveCache, resolveRoom } from './relay.js'
 
 const CONCURRENCY = 3
 
@@ -47,7 +48,7 @@ function toChannel(room) {
     // 未开播的手动房间照样列出，播放时现查
     name: room.offline ? `${room.nick || `虎牙 ${room.roomId}`} · 未开播` : room.name || `虎牙 ${room.roomId}`,
     deferredRef: `huya-${room.roomId}`,
-    proxyHls: true,
+    relayHls: true,
     catchup: 'none',
     logo: room.logo || '',
     groupTitle: HUYA_GROUP,
@@ -57,11 +58,14 @@ function toChannel(room) {
 export default {
   id: 'huya-live',
   name: '虎牙直播',
-  description: '服务器读取虎牙 HS 直播流并封装为 HLS；订阅内的频道地址固定，播放器无需插件。',
+  description: '普通版订阅：服务器取虎牙官网的直播清单，视频由播放器直连虎牙，可选画质；兼容版、全代理版订阅：服务器读取虎牙 HS / TX 线路的原画并封装为 HLS，视频经服务器转发。',
   category: 'live',
   catalogVersion: 2,
   playbackRequiresEnabled: true,
-  channelHlsMode: 'proxy',
+  // 标准版订阅写成 /relay/huya-<房间>.m3u8：清单由服务器取（relay.js），分片由播放器直连虎牙（issue #269 报告人的建议）。
+  // 兼容版、全代理版订阅改写成 /proxy/，由 gateway.js 的服务器转封装接手，见 registry.js 的 compatProxy
+  channelHlsMode: 'relay',
+  compatProxy: true,
   capabilities: { cache: 'disk', resolve: true, epg: false, catchup: false },
   defaultRefreshMinutes: 30,
   minRefreshMinutes: 15,
@@ -111,6 +115,18 @@ export default {
       hint: '数字房间号和英文房间短名都支持。手填房间排在自动分类之前；没开播的也会列出，名字带「未开播」，主播开播后直接能播，名字等下次刷新更新。',
       default: '333003',
     },
+    {
+      key: 'quality',
+      section: '播放偏好',
+      label: '优先画质（普通版订阅）',
+      type: 'select',
+      options: QUALITY_OPTIONS,
+      default: DEFAULT_QUALITY,
+      hint: '只管普通版订阅（订阅地址旁「普通版」复制的那个）：房间没有目标档时选不高于目标的最接近档位，默认 2M 在清晰度和稳定性之间更均衡。'
+        + '「原画 / 最高画质」在赛事等有 4K、2K 的房间取最高档（4K 约 20M 码率，要播放设备的网络跟得上），没有 4K、2K 时就是原画。'
+        + '单个频道可在播放地址末尾加 ?quality= 覆盖：0 最高、20000 4K、14000 2K、4000 蓝光、2000 超清、500 流畅。'
+        + '兼容版、全代理版订阅由服务器转封装，固定是原画。',
+    },
   ],
 
   async fetch(config, ctx = {}) {
@@ -156,9 +172,9 @@ export default {
   },
 
   claimsRef: ref => /^huya-[a-z0-9_-]{1,64}$/i.test(String(ref || '')),
-  resolve: async (ref, { selfBase } = {}) => selfBase && /^huya-[a-z0-9_-]{1,64}$/i.test(ref)
-    ? { url: `${selfBase}/huya-media/${ref.slice(5)}.m3u8` }
-    : { url: '', desc: '虎牙直播需要本机 HLS 服务' },
+  // 标准版订阅（/relay/）的播放请求：gateway.js 不认领，落到这里取官网清单
+  resolve: resolveRoom,
+  clearResolveCache,
   claimsLocalPath,
   handleLocalRequest,
   shutdown,

@@ -40,7 +40,7 @@ export class HuyaOfflineError extends HuyaError {
   }
 }
 
-function decodeHtml(text) {
+export function decodeHtml(text) {
   return String(text || '')
     .replace(/<!--.*?-->/gs, '')
     .replace(/<[^>]*>/g, '')
@@ -55,7 +55,7 @@ function decodeHtml(text) {
     .trim()
 }
 
-function normalizeImage(raw) {
+export function normalizeImage(raw) {
   const value = decodeHtml(raw).trim()
   if (value.startsWith('//')) return `https:${value}`
   return value.replace(/^http:\/\//i, 'https://')
@@ -211,7 +211,7 @@ function selectTopRooms(rooms, limit, minHeat) {
     .slice(0, Math.max(0, Number(limit) || 0))
 }
 
-async function fetchText(url, { timeoutMs = 10000, fetchImpl = fetch, headers } = {}) {
+export async function fetchText(url, { timeoutMs = 10000, fetchImpl = fetch, headers } = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {

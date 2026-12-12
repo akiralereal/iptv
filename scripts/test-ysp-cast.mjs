@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { CAST_SLUGS, createCastGateway, routesRef, UHD_REFS } from '../extractors/yangshipin/cast/gateway.js'
+import { CAST_SLUGS, createCastGateway, DEFAULT_CAST_SOURCE, routesRef, UHD_REFS } from '../extractors/yangshipin/cast/gateway.js'
 import { CHANNEL_BY_REF } from '../extractors/yangshipin/channels.js'
 import { CastProcess, pythonFound } from '../extractors/yangshipin/cast/process.js'
 import { createAudioVividFilter, filtersResponse, mpegCrc32 } from '../extractors/yangshipin/cast/ts-audio-filter.js'
@@ -109,10 +109,14 @@ test('only three UHD entries, source is pinned, entry/HEAD do not resolve stream
       assert.equal((await f.gateway.handle({ path: '/ysp-cast/cast/' + ref + '.m3u8', method: 'HEAD' })).status, 200)
     }
     assert.deepEqual(f.counts(), { starts: 0, originals: 0, calls: 0, closed: 0 })
-    // Ordinary castable channels are claimed by path, but stay on the original route unless 'all'.
+    // Ordinary castable channels are claimed by path, but stay on the original route unless 'all'
+    // (the default when the setting was never saved).
+    assert.equal(DEFAULT_CAST_SOURCE, 'all')
     for (const ref of ['ysp-cctv1', 'ysp-cctv16']) {
       assert.equal(f.gateway.claims('/' + ref), true)
-      for (const config of [{}, { uhdSource: 'cast' }, { uhdSource: 'main' }]) {
+      assert.equal(routesRef(ref), true); assert.equal(routesRef(ref, {}), true)
+      assert((await f.gateway.handle({ path: '/' + ref + '.m3u8', config: {} })).body.includes('/ysp-cast/cast/' + ref + '.m3u8'))
+      for (const config of [{ uhdSource: 'cast' }, { uhdSource: 'main' }]) {
         assert.equal(await f.gateway.handle({ path: '/' + ref + '.m3u8', config }), null)
         assert.equal(await f.gateway.handle({ path: '/' + ref, method: 'HEAD', config }), null)
       }

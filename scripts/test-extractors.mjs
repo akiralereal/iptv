@@ -1038,7 +1038,7 @@ try {
     assert.equal(flvDefault.getState().modules.find(m => m.id === 'douyin-live').mediaForwarding.kind, 'all', '抖音默认 FLV 由本机转发')
   })
 
-  check('★ 央视频「占上行」按投屏设置数：会员频道总算，投屏台随设置，「不用投屏」时超高清三台不算', () => {
+  check('★ 央视频「占上行」按投屏设置数：会员频道总算，投屏台随设置（默认 26 台），「不用投屏」时超高清三台不算', () => {
     const ok = { status: 'ok', lastSuccessAt: Date.now(), consecutiveFailures: 0 }
     const forwardingFor = uhdSource => newManager(undefined, {
       enabled: true,
@@ -1047,8 +1047,8 @@ try {
     }, { modules: { yangshipin: { groups: [{ name: '央视频', dataList: yspChannels() }], health: ok } } })
       .getState().modules.find(m => m.id === 'yangshipin').mediaForwarding
     // 73 台 = 63 个公开 + 10 个会员
-    assert.deepEqual(forwardingFor(undefined), { kind: 'some', forwarded: 13, total: 73 }, '默认：超高清三台 + 会员十台')
-    assert.deepEqual(forwardingFor('cast'), { kind: 'some', forwarded: 13, total: 73 })
+    assert.deepEqual(forwardingFor(undefined), { kind: 'some', forwarded: 36, total: 73 }, '默认：26 台投屏 + 会员十台')
+    assert.deepEqual(forwardingFor('cast'), { kind: 'some', forwarded: 13, total: 73 }, '仅超高清三台 + 会员十台')
     assert.deepEqual(forwardingFor('all'), { kind: 'some', forwarded: 36, total: 73 }, '26 台投屏 + 会员十台')
     assert.deepEqual(forwardingFor('main'), { kind: 'some', forwarded: 10, total: 73 }, '不用投屏：只剩会员十台')
   })

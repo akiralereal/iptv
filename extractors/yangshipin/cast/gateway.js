@@ -17,8 +17,12 @@ export const CAST_SLUGS = Object.freeze(Object.fromEntries([
   ['ysp-cgtnxby', 'cgtnes'], ['ysp-cgtnwyjl', 'cgtndoc'],
 ]))
 const castable = ref => Object.hasOwn(CAST_SLUGS, ref)
+// 后台「投屏方案用于哪些频道」的默认档：all = CCTV、CGTN 共 26 台（2026-12-12 起，原为 cast 仅超高清三台）。
+// 只影响没存过这项设置的部署；存过的照旧用存下的值。
+export const DEFAULT_CAST_SOURCE = 'all'
+const castSource = config => config?.uhdSource || DEFAULT_CAST_SOURCE
 /** 这次开播是否交给本网关：超高清三台除「原方案」外都由这里固定来源；其他可投屏的台只在「全部走投屏」时接管。 */
-export const routesRef = (ref, config = {}) => UHD_REFS.includes(ref) || (castable(ref) && config.uhdSource === 'all')
+export const routesRef = (ref, config = {}) => UHD_REFS.includes(ref) || (castable(ref) && castSource(config) === 'all')
 const HEADERS = new Set(['accept', 'range', 'if-none-match', 'if-modified-since', 'user-agent'])
 const RESPONSE_HEADERS = new Set(['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified'])
 const MIME = 'application/vnd.apple.mpegurl'
@@ -163,9 +167,9 @@ export function createCastGateway({ worker = new CastProcess(), resolveMain,
       if (!route) {
         // Only the three UHD channels reach here under 'main' or while the cast source is
         // down (they fall back to the original 1080p source); the rest returned null above.
-        const down = config.uhdSource !== 'main' && castDown(ref)
+        const down = castSource(config) !== 'main' && castDown(ref)
         if (down) logFallback(ref)
-        const source = config.uhdSource === 'main' || down ? 'main' : 'cast'
+        const source = castSource(config) === 'main' || down ? 'main' : 'cast'
         const bandwidth = UHD_REFS.includes(ref) ? 40000000 : 15000000
         // A one-variant master pins this playback to its selected source, without a
         // redirect or a request to either source. Old subscriptions remain valid.

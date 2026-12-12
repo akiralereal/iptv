@@ -152,6 +152,10 @@ try {
   await check('三台超高清沿用鉴权和订阅入口，切换配置后只改变新主清单', async () => {
     const { getExtractorManager } = await import('../utils/extractorManager.js')
     const manager = getExtractorManager()
+    // 没存过这项设置：默认 CCTV、CGTN 共 26 台走投屏，普通台的订阅地址也给投屏主清单
+    assert.equal(manager.effectiveConfig((await import('../extractors/yangshipin/index.js')).default).uhdSource, 'all')
+    const byDefault = await request('/' + PASS + '/relay/ysp-cctv1.m3u8')
+    assert(byDefault.body.toString().includes('/' + PASS + '/ysp-cast/cast/ysp-cctv1.m3u8'))
     for (const ref of ['ysp-cctv4k', 'ysp-cctv164k', 'ysp-cctv8k']) {
       const head = await request('/' + PASS + '/relay/' + ref + '.m3u8', { method: 'HEAD' })
       assert.equal(head.status, 200)

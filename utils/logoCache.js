@@ -9,6 +9,7 @@
 // 全都坏了就留空让播放器出占位图。
 
 import { createHash } from 'node:crypto'
+import { readdir } from 'node:fs/promises'
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { lookup as dnsLookupCallback } from 'node:dns'
@@ -288,10 +289,23 @@ export function logoCacheKey(raw) {
 
 const fileNameFor = (key, ext) => `${createHash('sha1').update(key).digest('hex').slice(0, 20)}.${ext}`
 
+// 批量生成时按目录快照核对缓存，避免在挂载卷上逐台查文件。下载完成后重新取快照。
+export async function cachedLogoFiles() {
+  try {
+    return new Set(await readdir(CACHE_DIR))
+  } catch (error) {
+    return error.code === 'ENOENT' ? new Set() : null
+  }
+}
+
+function hasCachedFile(entry, files) {
+  return files ? files.has(entry.file) : existsSync(dataPath(`logo-cache/${entry.file}`))
+}
+
 /** 这一轮需要下载的：没下过、已托管但该重取了、坏掉的 / 局域网的到了重查时间、上次网络出错。 */
-function needsFetch(entry, now) {
+function needsFetch(entry, now, files) {
   if (!entry) return true
-  if (entry.status === 'ok') return now - (entry.fetchedAt || 0) >= REFRESH_MS || !existsSync(dataPath(`logo-cache/${entry.file}`))
+  if (entry.status === 'ok') return now - (entry.fetchedAt || 0) >= REFRESH_MS || !hasCachedFile(entry, files)
   if (entry.status === 'dead' || entry.status === 'local') return now - (entry.checkedAt || 0) >= RETRY_DEAD_MS
   return true
 }
@@ -366,11 +380,12 @@ export async function prefetchLogos(urls, {
 } = {}) {
   const entries = loadIndex().entries
   // 记账地址相同的（同一张图、签名不同）一轮只取一次，用先出现的地址
+  const files = await cachedLogoFiles()
   const byKey = new Map()
   for (const url of urls) {
     if (!hostableUrl(url)) continue
     const key = logoCacheKey(url)
-    if (!byKey.has(key) && needsFetch(entries[key], now)) byKey.set(key, url)
+    if (!byKey.has(key) && needsFetch(entries[key], now, files)) byKey.set(key, url)
   }
   const queue = [...byKey]
   if (!queue.length) return { fetched: 0, dead: 0, errors: 0, pending: 0 }
@@ -429,7 +444,7 @@ export async function prefetchLogos(urls, {
  * @param {{url: string, from: 'source'|'auto'}[]} candidates 按优先级排好的候选
  * @returns {string} 已托管的写本机地址；都没托管上时沿用第一个不确定坏掉的原地址；全坏了返回空串
  */
-export function hostedLogoUrl(candidates, { now = Date.now() } = {}) {
+export function hostedLogoUrl(candidates, { now = Date.now(), files } = {}) {
   const entries = loadIndex().entries
   let fallback = ''
   for (const { url, from } of candidates) {
@@ -438,7 +453,7 @@ export function hostedLogoUrl(candidates, { now = Date.now() } = {}) {
     if (!hostableUrl(url)) return url
     const entry = entries[logoCacheKey(url)]
     if (entry?.status === 'local') return url
-    if (entry?.status === 'ok' && existsSync(dataPath(`logo-cache/${entry.file}`))) {
+    if (entry?.status === 'ok' && hasCachedFile(entry, files)) {
       entry.usedAt = now
       return `\${replace}/logo-cache/${entry.file}?v=${Math.floor(entry.fetchedAt || 0)}&from=${from}`
     }

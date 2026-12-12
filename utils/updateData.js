@@ -1,3 +1,5 @@
+import { readdir, writeFile as writeBatch } from "node:fs/promises"
+import { setImmediate as yieldToIO } from "node:timers/promises"
 import { getAllChannels, updateExternalSources, updateBuiltInSources, updateExtractors, externalSourceManager } from "./channelMerger.js"
 import { getExtractorManager, getModuleConfig } from "./extractorManager.js"
 import { appendFile, appendFileSync, copyFileSync, renameFileSync, writeFile, writeFileSync } from "./fileUtil.js"
@@ -12,7 +14,7 @@ import { createCatchupRenderer, HEADER_CATCHUP, renderCatchupAttrs } from "./cha
 import { hasReplaceToken } from "./replaceToken.js"
 import { catchupForProxyEntry, claimsRef as claimsCustomProxyRef } from "./customSourceProxy.js"
 import { refreshToken as enableTokenRefresh, host, pass, enableMigu, externalLogoBase, enableLogoCache, cctvLogoStyle } from "../config.js"
-import { finishLogoCache, hostedLogoUrl, prefetchLogos } from "./logoCache.js"
+import { cachedLogoFiles, finishLogoCache, hostedLogoUrl, prefetchLogos } from "./logoCache.js"
 import { packBackedLogoUrl, packLogoUrl } from "./logoPack.js"
 import refreshToken from "./refreshToken.js"
 import { printGreen, printRed, printYellow, printBlue } from "./colorOut.js"
@@ -83,11 +85,30 @@ export function localLogosFingerprint() {
   }
 }
 
-// 本地上传的台标：显示名优先，台标匹配名兜底（issue #40：CCTV1高清（电信）→ CCTV1）
-function localLogo(name) {
-  const key = logoMatchName(name)
-  return findLocalLogo(name) || (key && key !== name ? findLocalLogo(key) : '')
+// 一轮只列一次目录。大小写和 Unicode 归一只用于排除不可能命中的名字，
+// 实际存在性、扩展名优先级和版本仍由文件系统决定。下一轮重新扫描，允许手动换图。
+async function createLocalLogoLookup() {
+  const key = name => String(name).normalize('NFC').toLowerCase()
+  let names
+  try {
+    const files = await readdir(dataPath('logos'))
+    names = new Set(files.map(file => key(file.replace(/\.[^.]+$/, ''))))
+  } catch (error) {
+    if (error.code === 'ENOENT') return () => ''
+    // 只有执行权限、不能列目录时，仍允许按已知文件名查找。
+  }
+  if (names?.size === 0) return () => ''
+  const lookup = name => names && !names.has(key(name)) ? '' : findLocalLogo(name)
+  return name => {
+    if (!name) return ''
+    const exact = lookup(name)
+    if (exact) return exact
+    const alias = logoMatchName(name)
+    return alias && alias !== name ? lookup(alias) : ''
+  }
 }
+
+const PLAYLIST_BATCH_SIZE = 256
 
 /**
  * 频道自己的台标（咪咕 pics / 模块官方 / m3u 手写）、仓库内置台标与台标库兜底，按优先级排好的候选。
@@ -216,8 +237,6 @@ async function updateTV(hours, options = {}) {
 
   const date = new Date()
   const start = date.getTime()
-  let interfacePath = ""
-  let interfaceTXTPath = ""
   
   // 检查是否需要跳过咪咕更新
   const externalConfig = externalSourceManager.sources
@@ -302,13 +321,18 @@ async function updateTV(hours, options = {}) {
     printYellow("咪咕已禁用，本次按空白 / 纯外部源处理（生成的播放列表可能为空）")
   }
 
-  interfacePath = dataPath('interface.txt.bak')
-  // txt
-  interfaceTXTPath = dataPath('interfaceTXT.txt.bak')
-  // 创建写入空内容
-  writeFileSync(interfacePath, "")
-  // txt
-  writeFileSync(interfaceTXTPath, "")
+  // 仍先写 .bak、成功后再替换。分批异步写，限制内存占用，让直播连接在批次之间继续收发。
+  const interfacePath = dataPath('interface.txt.bak')
+  const interfaceTXTPath = dataPath('interfaceTXT.txt.bak')
+  const m3u = []
+  const txt = []
+  let flag = 'w'
+  async function flushPlaylists() {
+    await writeBatch(interfacePath, m3u.join(''), { flag })
+    await writeBatch(interfaceTXTPath, txt.join(''), { flag })
+    flag = 'a'
+    m3u.length = txt.length = 0
+  }
 
   // 每 720 小时（一个月）刷新一次咪咕 token。refreshToken() 打的是
   // migu-app-umnb.miguvideo.com/login/token_refresh_migu_plus —— 带登录态的续期请求，
@@ -351,13 +375,13 @@ async function updateTV(hours, options = {}) {
       }
     }
   }
-  appendFileSync(interfacePath, `#EXTM3U x-tvg-url="\${replace}/playback.xml"${renderCatchupAttrs(HEADER_CATCHUP)}\n`)
+  m3u.push(`#EXTM3U x-tvg-url="\${replace}/playback.xml"${renderCatchupAttrs(HEADER_CATCHUP)}\n`)
   // 行内回看声明之后补写文件头那份，见 createCatchupRenderer
   const catchupAttrsFor = createCatchupRenderer()
   // 项目自有公告频道固定写在原始播放列表首位。它仍会进入「我的频道」配置链，
   // 因此用户可像普通频道一样隐藏、移动、重命名，不强塞给不需要的配置档。
-  appendFileSync(interfacePath, announcementM3uEntry())
-  appendFileSync(interfaceTXTPath, announcementTxtEntry())
+  m3u.push(announcementM3uEntry())
+  txt.push(announcementTxtEntry())
   printYellow("开始更新电视频道...")
   
   // 回放数据：regenerateOnly模式下跳过playback更新
@@ -372,12 +396,15 @@ async function updateTV(hours, options = {}) {
   // 分组列表
   const includeExternalInPlaylists = externalSourceManager.sources?.includeInPlaylists !== false
 
+  const localLogo = await createLocalLogoLookup()
   // 台标本机托管（utils/logoCache.js）：先把这一轮要用的候选台标下载好，写列表时挑已托管的。
   // 快速重生成不下载，只用已有的托管结果。
   if (enableLogoCache && !regenerateOnly) {
     const urls = []
+    let scanned = 0
     for (const group of datas) {
       for (const channelItem of group.dataList) {
+        if (++scanned % PLAYLIST_BATCH_SIZE === 0) await yieldToIO()
         const isExtractor = channelItem.source === 'extractor'
         const isExternal = !isExtractor && (channelItem.source === 'external' || !!channelItem.url)
         if ((isExternal && !includeExternalInPlaylists) || localLogo(channelItem.name)) continue
@@ -413,13 +440,17 @@ async function updateTV(hours, options = {}) {
   let lastPlaybackError = ''
   // 本轮写进 m3u 的频道数，快速重生成收尾时汇总成一行
   let writtenChannels = 0
+  let processed = 0
+  const hostedFiles = enableLogoCache ? await cachedLogoFiles() : null
   for (let i = 0; i < datas.length; i++) {
 
     const data = datas[i].dataList
     // txt
-    appendFileSync(interfaceTXTPath, `${datas[i].name},#genre#\n`)
+    txt.push(`${datas[i].name},#genre#\n`)
     // 写入节目
     for (let j = 0; j < data.length; j++) {
+      if (processed && processed % PLAYLIST_BATCH_SIZE === 0) await flushPlaylists()
+      processed++
       const channelItem = data[j]
       
       const isBuiltIn = channelItem.source === 'built-in'
@@ -437,7 +468,7 @@ async function updateTV(hours, options = {}) {
       let logoUrl = localLogo(channelItem.name)
       if (!logoUrl) {
         const candidates = logoCandidates(channelItem, datas[i].name, isExternal || isBuiltIn || isExtractor)
-        logoUrl = enableLogoCache ? hostedLogoUrl(candidates) : (candidates[0]?.url || '')
+        logoUrl = enableLogoCache ? hostedLogoUrl(candidates, { files: hostedFiles }) : (candidates[0]?.url || '')
       }
       
       // 内置源使用playURL字段，外部源与抓取模块使用url字段，咪咕源构造URL
@@ -533,7 +564,7 @@ async function updateTV(hours, options = {}) {
       const catchupAttr = catchupAttrsFor(isExternal && claimsCustomProxyRef(channelItem.proxyRef)
         ? catchupForProxyEntry(channelItem)
         : channelItem)
-      appendFileSync(interfacePath, `#EXTINF:-1 tvg-id="${channelItem.name}" tvg-name="${channelItem.name}" tvg-logo="${logoUrl}"${channelItem.radio === true ? ' radio="true"' : ''}${sourceAttr}${identityAttr}${catchupAttr} group-title="${datas[i].name}",${channelItem.name}\n${optLines}${playUrl}\n`)
+      m3u.push(`#EXTINF:-1 tvg-id="${channelItem.name}" tvg-name="${channelItem.name}" tvg-logo="${logoUrl}"${channelItem.radio === true ? ' radio="true"' : ''}${sourceAttr}${identityAttr}${catchupAttr} group-title="${datas[i].name}",${channelItem.name}\n${optLines}${playUrl}\n`)
       writtenChannels++
       // txt：diyp/TVBox 格式只有「频道名,地址」两列，放不下请求头，依赖请求头的
       // 频道写进去必定 403——缺一个台好过一个死台，整条跳过。
@@ -542,7 +573,7 @@ async function updateTV(hours, options = {}) {
       if (needsOpts(channelItem)) {
         txtSkipped++
       } else {
-        appendFileSync(interfaceTXTPath, `${channelItem.name},${playUrl}\n`)
+        txt.push(`${channelItem.name},${playUrl}\n`)
       }
       // printGreen(`    节目链接更新成功`)
     }
@@ -550,6 +581,7 @@ async function updateTV(hours, options = {}) {
     // 逐组打就是一次五十多行（issue #222），收尾汇总成一行
     if (!regenerateOnly) printGreen(`分组:${datas[i].name} 更新完成！`)
   }
+  await flushPlaylists()
   if (regenerateOnly) printGreen(`已重新生成 ${datas.length} 个分组、${writtenChannels} 个频道`)
 
   if (enableLogoCache) finishLogoCache()

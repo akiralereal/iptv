@@ -1,3 +1,4 @@
+import { recordFailure, recordRoute } from './playbackDiagnostics.js'
 import { Readable } from 'node:stream'
 import { fetch as directFetch } from 'undici'
 import { firstVariantUrl, rewriteManifest } from './appUtils.js'
@@ -76,6 +77,8 @@ export async function serveRadioMode(req, res, { ref, module, source, mode, exte
     if (module?.claimsLocalPath?.('/' + ref)) {
       const local = await module.handleLocalRequest({ path: '/' + ref, method, config })
       if (local?.status === 502) throw Error('广播音频未能起播')
+      if (local?.status >= 400) recordFailure(ref, '广播音频', 'HTTP ' + local.status)
+      else recordRoute(ref, '本机广播服务')
       return await sendLocalMediaResponse(res, method, local)
     }
     const url = source?.url || (await module.resolve(ref, { config })).url
@@ -90,6 +93,7 @@ export async function serveRadioMode(req, res, { ref, module, source, mode, exte
       const mime = media.response.headers.get('content-type')
       const fallback = extension === 'm3u8' ? undefined : types[extension]
       headers['Content-Type'] = /^audio\//i.test(mime || '') ? mime : fallback || mime || 'application/octet-stream'
+      recordRoute(ref, '广播音频转发')
       return await sendLocalMediaResponse(res, method, { headers, body: media.body, dispose: stop })
     }
     if (source?.topFirst) media.text = topVariantFirst(media.text)
@@ -105,11 +109,13 @@ export async function serveRadioMode(req, res, { ref, module, source, mode, exte
       text = toProxyManifest(text, ref, undefined, upstreamHeaders, undefined, undefined,
         mode === 'relay' ? '../proxy/' : '')
     }
+    recordRoute(ref, mode === 'proxy' || forceProxy ? '全代理（清单与分片）' : '清单直出，分片直连')
     const body = Buffer.from(text)
     return await sendLocalMediaResponse(res, method, { headers: { ...headers,
       'Content-Type': types.m3u8, 'Content-Length': body.length }, body })
-  } catch {
+  } catch (error) {
     if (!res.destroyed && !res.headersSent) {
+      recordFailure(ref, '广播音频', error?.message)
       const alternate = !isBackup && module?.backupRef?.(ref)
       if (alternate) {
         clearTimeout(timer)

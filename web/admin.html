@@ -4094,6 +4094,8 @@
             background: var(--ui-glass-card);
             box-shadow: var(--ui-shadow-card);
         }
+        .playback-diagnostics summary { cursor: pointer; color: var(--ui-text); font-size: 15px; font-weight: 700; }
+        .diagnostic-report { white-space: pre-line; font-size: 14px; line-height: 1.8; color: var(--ui-text); }
         .channel-detail-section + .channel-detail-section { margin-top: 14px; }
         .channel-detail-section h4 { margin: 0 0 14px; color: var(--ui-text); font-size: 15px; font-weight: 700; line-height: 1.4; }
         .channel-detail-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; margin: 0; }
@@ -15200,7 +15202,73 @@ if(success){
                         <button class="btn" onclick="copyToClipboard(${urlArg}, '播放地址')">复制地址</button>
                     </div>
                 </section>
+                <details class="channel-detail-section playback-diagnostics" ontoggle="if (this.open) loadPlaybackDiagnostics(this)">
+                    <summary>播放诊断</summary>
+                    <p class="diagnostic-report" aria-live="polite"></p>
+                    <div class="channel-detail-buttons">
+                        <button class="btn" onclick="loadPlaybackDiagnostics(this.closest('details'))">刷新诊断</button>
+                        <button class="btn" disabled onclick="copyToClipboard(this.closest('details').querySelector('.diagnostic-report').textContent, '脱敏诊断')">复制脱敏诊断</button>
+                    </div>
+                    <p class="channel-detail-help">仅复制上方摘要。服务器显示最近 24 小时内各设备共享的记录，重启后清空。网页实测只保留本页最后一次试播，请先点「在页面里播放」。外部播放器的实际画质请在对应设备上查看。</p>
+                </details>
             `;
+        }
+
+        function diagnosticRef(rawUrl) {
+            // 只允许系统生成的单段频道引用，排除账号路径、外站地址和所有查询参数。
+            return String(rawUrl).match(/^\$\{replace\}\/(?:(?:proxy|relay)\/)?([a-z0-9][a-z0-9_-]{0,95}(?:\.(?:flv|m3u8|mp3|aac|mp4))?)(?:[?#]|$)/i)?.[1] || '';
+        }
+
+        function diagnosticReport(version, data, preview) {
+            const time = ms => new Date(ms).toLocaleString('zh-CN', { hour12: false });
+            const lines = ['iPTV 播放诊断 ' + (/^v?\d+(?:\.\d+){1,3}$/.test(version) ? version : '')];
+            if (data) {
+                const { source, account, login, quality, route, failure } = data;
+                lines.push('来源　' + source);
+                if (account) lines.push('服务器凭据　' + account);
+                if (login || quality) lines.push('缓存取流　' + [login, quality].filter(Boolean).join(' · '));
+                lines.push('最近路由　' + (route ? route.mode + ' · ' + time(route.time) : '暂无记录'));
+                lines.push('最近故障　' + (failure ? failure.stage + ' · ' + failure.reason + ' · ' + time(failure.time) : '暂无记录'));
+            } else {
+                lines.push(data === null ? '直连或其他地址，无法关联服务器记录' : '服务器记录暂时无法读取');
+            }
+            lines.push('网页实测　' + (preview?.size ? preview.size + ' · ' + time(preview.time) : '暂无画面尺寸'));
+            if (preview?.failed) lines.push('网页故障　' + preview.failed + ' · ' + time(preview.failedAt));
+            return lines.join('\n');
+        }
+
+        async function loadPlaybackDiagnostics(panel) {
+            const channel = currentChannelDetail;
+            if (!channel?.url) return;
+            const report = panel.querySelector('.diagnostic-report');
+            const copy = panel.querySelector('button:last-child');
+            const request = panel.requestId = (panel.requestId || 0) + 1;
+            report.textContent = '正在读取诊断…';
+            copy.disabled = true;
+            const ref = diagnosticRef(channel.url);
+            let data = null;
+            if (ref) {
+                try {
+                    const response = await fetch(API_PREFIX + '/api/playback-diagnostics?ref=' + encodeURIComponent(ref), { cache: 'no-store' });
+                    const result = await response.json();
+                    data = result.success ? result.data : undefined;
+                } catch { data = undefined; }
+            }
+            if (request !== panel.requestId || channel !== currentChannelDetail || !panel.isConnected) return;
+            const dialog = document.getElementById('inlinePlayer');
+            const url = browserPlaybackUrl(channel.url.replace(/\$\{replace\}/g, inlinePlayerBaseUrl()));
+            const preview = dialog.dataset.url === url ? dialog.preview : null;
+            report.textContent = diagnosticReport(document.getElementById('versionText').textContent.trim(), data, preview);
+            copy.disabled = false;
+        }
+
+        function previewFailure(text) {
+            const status = /\bHTTP\s+([45]\d\d)\b/i.exec(text);
+            if (status) return 'HTTP ' + status[1];
+            if (/不支持|unsupported/i.test(text)) return '浏览器不支持此格式';
+            if (/timeout|超时/i.test(text)) return '请求超时';
+            if (/manifest|清单/i.test(text)) return '清单加载或解析失败';
+            return '网页播放失败';
         }
 
         // ===== 同名线路 =====
@@ -16228,6 +16296,13 @@ if(success){
             });
         }
         function inlinePlayerStatus(text, bad) {
+            if (bad) {
+                const dialog = document.getElementById('inlinePlayer');
+                if (dialog.open && dialog.preview) {
+                    dialog.preview.failed = previewFailure(text);
+                    dialog.preview.failedAt = Date.now();
+                }
+            }
             const el = document.getElementById('inlinePlayerStatus');
             if (!el) return;
             el.textContent = text || '';
@@ -16277,6 +16352,7 @@ if(success){
             closeInlinePlayer();
             const session = inlinePlayerSession;
             dialog.dataset.url = url;
+            dialog.preview = {};
             const art = document.getElementById('inlineChannelArt');
             art.querySelector('span').textContent = name || '频道';
             if (logo) art.querySelector('img').src = String(logo).replace(/\$\{replace\}/g, inlinePlayerBaseUrl());
@@ -16290,7 +16366,7 @@ if(success){
                     if (session !== inlinePlayerSession) return;
                     if (!mpegts.getFeatureList().mseLivePlayback) throw new Error('当前浏览器不支持 FLV 直播，请复制地址用播放器打开');
                     const engine = mpegts.createPlayer({ type: 'flv', isLive: true, url }, { enableWorker: false, lazyLoad: false });
-                    engine.on(mpegts.Events.ERROR, (type, detail) => inlinePlayerStatus(`播放失败：${detail || type}，可尝试「新窗口打开」，或复制地址用播放器打开`, true));
+                    engine.on(mpegts.Events.ERROR, (type, detail) => session === inlinePlayerSession && inlinePlayerStatus(`播放失败：${detail || type}，可尝试「新窗口打开」，或复制地址用播放器打开`, true));
                     engine.attachMediaElement(video);
                     engine.load();
                     inlinePlayerCleanup = () => { engine.pause(); engine.unload(); engine.detachMediaElement(); engine.destroy(); };
@@ -16323,7 +16399,7 @@ if(success){
                         hls.loadSource(playUrl);
                         hls.attachMedia(video);
                         hls.on(Hls.Events.ERROR, (event, data) => {
-                            if (!data.fatal) return;
+                            if (session !== inlinePlayerSession || !data.fatal) return;
                             if (data.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; }
                             const reason = hlsServerReason(data) || inlineForwardReason;
                             if (reason) { inlinePlayerStatus(`播放失败：${reason}`, true); return; }
@@ -16339,7 +16415,7 @@ if(success){
                 }
                 video.play().catch(() => {});
             } catch (e) {
-                inlinePlayerStatus(e.message || String(e), true);
+                if (session === inlinePlayerSession) inlinePlayerStatus(e.message || String(e), true);
             }
         }
         function playInlineById(channelId) {
@@ -16362,9 +16438,20 @@ if(success){
             }
             video.addEventListener('loadeddata', updateChannelArt);
             video.addEventListener('resize', updateChannelArt);
-            dialog.addEventListener('close', () => { if (!dialog.open) closeInlinePlayer(); });            // Esc 关闭时也要释放播放器
+            dialog.addEventListener('close', () => {
+                if (dialog.open) return;
+                closeInlinePlayer(); // Esc 关闭时也要释放播放器
+                const panel = document.querySelector('.playback-diagnostics[open]');
+                if (panel) loadPlaybackDiagnostics(panel);
+            });
             dialog.addEventListener('click', e => { if (e.target === dialog) closeInlinePlayer(); }); // 点遮罩关闭
-            video.addEventListener('playing', () => inlinePlayerStatus(''));
+            const recordSize = () => {
+                if (!dialog.open || !dialog.preview || !video.videoWidth || !video.videoHeight) return;
+                dialog.preview.size = video.videoWidth + ' × ' + video.videoHeight;
+                dialog.preview.time = Date.now();
+            };
+            video.addEventListener('resize', recordSize);
+            video.addEventListener('playing', () => { recordSize(); inlinePlayerStatus(''); });
             video.addEventListener('error', async () => {
                 if (!dialog.open || inlinePlayerCleanup || !video.error) return;
                 const session = inlinePlayerSession;

@@ -49,10 +49,10 @@ function miguFetchFail(respData) {
   return { url: "", rateType: 0, content: { message, raw: respData } }
 }
 
-// playurl 各档位的文案，只用于日志。与 extractors/migu/index.js 的画质选项一致；
+// playurl 各档位的文案，用于日志和播放诊断。与 extractors/migu/index.js 的画质选项一致；
 // 咪咕回应里出现的档位以外的数字兜底按数字打印。
 const RATE_LABELS = { 1: '流畅', 2: '标清 540P', 3: '高清 720P', 4: '蓝光 1080P', 7: '原画', 8: '超清4K (投屏专享)', 9: '4K 臻享超高清' }
-function rateLabel(rt) { return RATE_LABELS[rt] || `档位 ${rt}` }
+export function rateLabel(rt) { return RATE_LABELS[rt] || `档位 ${rt}` }
 
 // 把咪咕拒绝时的原话带进日志。此前拒绝一律打「该账号没有会员」，可用户明明有会员、
 // 只是档位不含所请求的画质 / 终端权益，被这句话带着去纠结账号本身（issue #117）。

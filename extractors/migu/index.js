@@ -30,7 +30,7 @@
  *     要沿用旧数据，赛事失败宁可没有也不要分发过期 pID。
  */
 import { dataList } from "../../utils/fetchList.js"
-import { resolve, clearCache } from "./resolve.js"
+import { resolve, clearCache, cachedStreamInfo } from "./resolve.js"
 import { enableMigu } from "../../config.js"
 import { setSystemFlagAPI } from "../../utils/systemConfigAPI.js"
 import { checkAccount, credentialRejected } from "./account.js"
@@ -405,6 +405,7 @@ export default {
    * 加守卫会让「关掉咪咕源但订阅里仍有咪咕地址」的用户从能播变不能播。
    */
   resolve,
+  cachedStreamInfo,
 
   // 播放器「检测频道 / 测速 / 刷新预览图」会把整张列表逐一 GET 一遍：缓存只按台记 3 小时，
   // 没缓存的台每台都带着站长账号向咪咕要一次地址，几秒内几十次（issue #177 账号被判「异常

@@ -16,13 +16,26 @@
  * 缓存放在模块里而不是外壳里：它缓存的 content 是咪咕的响应体（登录态信息由此
  * 而来），3 小时也是签名有效期这个平台属性，不是通用的 HTTP 缓存策略。
  */
-import { cleanAccount, get302URL, getAndroidURL, getAndroidURL720p, printStreamInfo, sendsAccount } from "./androidURL.js"
+import { cleanAccount, get302URL, getAndroidURL, getAndroidURL720p, printStreamInfo, rateLabel, sendsAccount } from "./androidURL.js"
 import { noteAuth } from "./account.js"
 import { printDebug } from "../../utils/colorOut.js"
 
 // 键是裸 pid。过期条目只是不命中、不回收——这是搬家前的行为，不加 LRU/上限，
 // 那会改变「重启前一直命中」这个存量特性。
 const urlCache = {}
+
+// 只读取仍在生效的取流结果，绝不把上游文案、签名 URL 或账号信息交给诊断页。
+export function cachedStreamInfo(pid) {
+  const entry = urlCache[pid]
+  if (!entry?.url || entry.valTime <= Date.now()) return null
+  const body = entry.content?.body
+  const rate = Number(body?.urlInfo?.rateType)
+  const login = body?.auth?.logined
+  return {
+    quality: Number.isInteger(rate) && rate > 0 && rate < 100 ? rateLabel(rate) : '',
+    login: login === true ? '已登录' : login === false ? '游客' : '',
+  }
+}
 
 /** 画质/编码等参数改动后必须清空，否则三小时内继续下发旧编码的流（issue #60）。 */
 export function clearCache() {

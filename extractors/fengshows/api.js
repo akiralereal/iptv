@@ -76,6 +76,17 @@ export function claimsRef(ref) {
   return CHANNELS.some(channel => ref === channelRef(channel))
 }
 
+// 官网的拒绝页与账号失效（业务码 10005）分开处理。只记录请求阶段和状态码，
+// 不把错误页、请求地址或账号头带入日志。
+class ApiResponseError extends Error {
+  constructor(path, status) {
+    const step = path === 'hub/live/auth-url' ? '直播取址' : '频道详情'
+    const reason = status === 418 ? ' HTTP 418，凤凰秀拒绝了本次请求，请稍后重试'
+      : Number.isInteger(status) ? ` HTTP ${status}` : '收到网页，未取得接口数据'
+    super(`凤凰秀${step}接口${reason}`)
+  }
+}
+
 async function api(path, params, { token, fetchImpl = fetch, timeoutMs = 10000 }) {
   const url = new URL(path, API)
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
@@ -84,15 +95,29 @@ async function api(path, params, { token, fetchImpl = fetch, timeoutMs = 10000 }
     headers: { Accept: 'application/json', 'fengshows-client': CLIENT, ...(token ? { token } : {}) },
     signal: AbortSignal.timeout(timeoutMs),
   })
-  if (!response.ok) { await response.body?.cancel(); throw new Error(`凤凰秀接口 HTTP ${response.status}`) }
-  const body = await response.json()
+  if (!response.ok) {
+    await response.body?.cancel?.().catch(() => {})
+    throw new ApiResponseError(path, response.status)
+  }
+  let body
+  try { body = await response.json() }
+  catch (error) {
+    if (error instanceof SyntaxError && /^text\/html\b/i.test(response.headers?.get('content-type'))) {
+      throw new ApiResponseError(path)
+    }
+    throw error
+  }
   if (String(body?.status) === '10005') throw new TokenRejectedError()
   if (body?.status !== undefined && String(body.status) !== '0') throw new Error('凤凰秀接口拒绝请求')
   return body?.status === undefined ? body : body.data
 }
 
 // 已知不含请求头等敏感内容的错误措辞；传输层异常可能带上请求头，只能换成通用说法。
-const SAFE_ERROR = /^(凤凰秀接口 HTTP \d{3}|凤凰秀接口拒绝请求|凤凰秀登录凭证无效或已过期，请更新 Token；无需购买付费会员|凤凰秀 Token 格式无效|凤凰秀 Cookie 编码无效|请粘贴凤凰秀 App\.user\.token 的值或包含它的 Cookie|凤凰秀返回了不支持的直播地址)$/
+const SAFE_ERROR = /^(凤凰秀接口拒绝请求|凤凰秀登录凭证无效或已过期，请更新 Token；无需购买付费会员|凤凰秀 Token 格式无效|凤凰秀 Cookie 编码无效|请粘贴凤凰秀 App\.user\.token 的值或包含它的 Cookie|凤凰秀返回了不支持的直播地址)$/
+
+function safeMessage(error, fallback) {
+  return error instanceof ApiResponseError || SAFE_ERROR.test(error?.message) ? error.message : fallback
+}
 
 async function requestLive(channel, token, base) {
   const options = { ...base, token }
@@ -124,8 +149,7 @@ export async function resolveChannel(ref, ctx = {}) {
     }
   } catch (error) {
     // Transport errors can embed request headers; expose only known safe messages.
-    const message = String(error?.message || '')
-    return { url: '', desc: SAFE_ERROR.test(message) ? message : '凤凰卫视取流失败，请检查网络或稍后重试' }
+    return { url: '', desc: safeMessage(error, '凤凰卫视取流失败，请检查网络或稍后重试') }
   }
 }
 
@@ -146,7 +170,6 @@ export async function checkToken(config, ctx = {}) {
       markRejected(token)
       return { rejected: TOKEN_REJECTED_NOTICE }
     }
-    const message = String(error?.message || '')
-    return { warning: `凤凰秀 Token 检查没有完成：${SAFE_ERROR.test(message) ? message : '网络异常或接口超时'}` }
+    return { warning: `凤凰秀 Token 检查没有完成：${safeMessage(error, '网络异常或接口超时')}` }
   }
 }

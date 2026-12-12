@@ -11,7 +11,7 @@ export default {
   outputGroupName: '香港',
   defaultRefreshMinutes: 360,
   refreshConfigurable: false,
-  refreshDescription: '频道固定为三个电视直播；每 6 小时检查一次凤凰秀 Token 是否仍被官网认可。播放时实时向官方取址，自动跟随地区调度，无需定时刷新播放签名。',
+  refreshDescription: '每 6 小时检查一次凤凰秀 Token，播放时再向官网取址。遇到 HTTP 418 请稍后重试，单凭此错误无法判断 Token 是否过期。',
   helper: 'fengshows-bookmarklet',
   credentialCheck: { refresh: true, playback: true, degrade: 'Token 被拒时三台自动改用游客 480p 继续播' },
   configSchema: [{

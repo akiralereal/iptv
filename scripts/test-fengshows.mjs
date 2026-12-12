@@ -125,6 +125,33 @@ test('访问限制和错误信息正确收口', async () => {
   assert.equal((await resolveChannel('fengshows-movie.flv',{fetchImpl:()=>assert.fail('invalid ref must not fetch')})).url, '')
 })
 
+test('HTTP 418 和 HTML 错误页指出接口，不泄露响应、不重试或判定 Token 过期', async () => {
+  resetTokenState()
+  const config = {token:'private-test-token'}
+  for (const [stage, status, expected] of [
+    ['detail', 418, /频道详情接口 HTTP 418/],
+    ['auth', 418, /直播取址接口 HTTP 418/],
+    ['detail', 200, /频道详情接口.*收到网页/],
+  ]) {
+    let calls = 0
+    const fetchImpl = async url => {
+      calls++
+      if (stage === 'auth' && !String(url).includes('auth-url')) return Response.json({status:'0',data:{live_type:'tv'}})
+      return new Response('<html>private-test-token</html>', {status, headers:{'content-type':'text/html; charset=utf-8'}})
+    }
+    const result = await resolveChannel(ref, {config, fetchImpl})
+    assert.equal(result.url, '')
+    assert.match(result.desc, expected)
+    assert.equal(calls, stage === 'auth' ? 2 : 1)
+    const {meta} = await module.fetch(config, {fetchImpl})
+    assert.match(meta.warnings[0], status === 418 ? /直播取址接口 HTTP 418/ : /直播取址接口.*收到网页/)
+    assert.equal(calls, stage === 'auth' ? 3 : 2)
+    assert.equal(meta.credentialRejected, undefined)
+    assert.equal(credentialRejected(config), '')
+    assert.doesNotMatch(JSON.stringify({result, meta}), /private-test-token/)
+  }
+})
+
 test('Token 过期改走游客 480p 不断播，记下后之后直接走游客；换 Token 即恢复', async () => {
   resetTokenState()
   const config = {token:'private-test-token'}

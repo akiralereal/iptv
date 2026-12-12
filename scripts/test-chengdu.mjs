@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** 按 2026-10-17 看度官方响应裁剪；签名均为离线假值。 */
+/** 按 2026-12-12 看度 rmtapi 官方响应裁剪；签名均为离线假值。 */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import chengdu from '../extractors/chengdu/index.js'
@@ -9,7 +9,7 @@ import { packLogoUrl } from '../utils/logoPack.js'
 
 const main = CHANNELS[0]
 const county = CHANNELS.find(channel => channel.id === 'jy')
-// 2026-10-17 官方响应里的主机与路径形态；模块本身只校验 cditv.cn 域与频道标识。
+// 2026-12-12 官方响应里的主机与路径形态；模块本身只校验 cditv.cn 域与频道标识。
 const sampleHost = channel => channel.main ? 'cdn1.cditv.cn' : channel.id === 'jn' ? 'jntv.pull.cditv.cn' : 'quxian.pull.cditv.cn'
 const samplePaths = channel => {
   const [key, high] = channel.streamKeys
@@ -23,7 +23,7 @@ const urlFor = (channel, token = 'fake', path = samplePaths(channel)[0], protoco
 const payload = (data, extra = {}) => ({ state: true, result: 1, code: 0, data, ...extra })
 const response = data => new Response(JSON.stringify(payload(data)))
 
-test('成都独立注册，默认开启、归入四川，27 路只持久化频道引用', async () => {
+test('成都独立注册，默认开启、归入四川，24 路只持久化频道引用', async () => {
   assert.equal(getModule('chengdu'), chengdu)
   assert.equal(chengdu.name, '成都')
   assert.notEqual(chengdu.defaultEnabled, false)
@@ -32,10 +32,11 @@ test('成都独立注册，默认开启、归入四川，27 路只持久化频�
   assert.equal(chengdu.channelHlsMode, undefined, '默认使用 302，媒体不经过 NAS')
   const result = await chengdu.fetch()
   assert.equal(result.groups[0].name, '四川')
-  assert.equal(result.groups[0].dataList.length, 27)
-  assert.equal(new Set(CHANNELS.map(channel => channel.code)).size, 27)
+  assert.equal(result.groups[0].dataList.length, 24)
+  assert.equal(new Set(CHANNELS.map(channel => `${channel.cat}-${channel.code}`)).size, 24)
   assert.equal(CHANNELS.filter(channel => channel.main).length, 7)
-  assert.equal(CHANNELS.find(channel => channel.id === 'cdtv4').code, 45)
+  assert.ok(CHANNELS.every(channel => channel.cat === (channel.main ? 4845 : 4844)), '主频道在「电视直播」4845，区县在「区县直播」4844')
+  assert.equal(CHANNELS.find(channel => channel.id === 'cdtv4').code, 560)
   for (const row of result.groups[0].dataList) {
     assert.equal(row.catchup, 'none')
     assert.equal(row.url, undefined)
@@ -47,16 +48,18 @@ test('成都独立注册，默认开启、归入四川，27 路只持久化频�
 test('只认领确切频道引用，裸短名与其它模块不冲突', async () => {
   let calls = 0
   const resolver = createResolver({ fetchImpl: async () => { calls++; throw new Error('unexpected') } })
-  for (const ref of ['cdtv1', 'jy', 'chengdu-lq', 'chengdu-unknown', 'chengdu-cdtv1/extra', 'chengdu-cdtv1?x=1', '__proto__', null]) {
+  for (const ref of ['cdtv1', 'jy', 'chengdu-lq', 'chengdu-cz', 'chengdu-djy', 'chengdu-xj', 'chengdu-unknown', 'chengdu-cdtv1/extra', 'chengdu-cdtv1?x=1', '__proto__', null]) {
     assert.equal(claimsRef(ref), false)
     assert.equal((await resolver.resolve(ref)).url, '')
   }
   assert.equal(calls, 0)
-  assert.equal(resolverFor('chengdu-lq'), null, '旧龙泉入口不再触发上游解析')
+  for (const ref of ['chengdu-lq', 'chengdu-cz', 'chengdu-djy', 'chengdu-xj']) {
+    assert.equal(resolverFor(ref), null, '官网已下架的区县台不再触发上游解析')
+  }
 })
 
-test('新版官网频道图进入目录，27 路均有本机内置台标兜底', async () => {
-  assert.equal(chengdu.catalogVersion, 1, '模块未发布过，目录版本从 1 起')
+test('新版官网频道图进入目录，24 路均有本机内置台标兜底', async () => {
+  assert.equal(chengdu.catalogVersion, 2, '12-12 换接口并移出三台，老部署要重建缓存')
   const rows = (await chengdu.fetch()).groups[0].dataList
   assert.equal(rows.filter(row => row.logo).length, 24)
   for (const row of rows) {
@@ -64,21 +67,22 @@ test('新版官网频道图进入目录，27 路均有本机内置台标兜底',
     const packed = packLogoUrl({ ...row, sourceId: 'xt:chengdu' }, '四川')
     assert.ok(packed.includes(`/logo-pack/${encodeURIComponent(row.name)}.png?v=`), row.name)
   }
-  for (const id of ['cz', 'djy', 'xj']) {
-    assert.equal(CHANNELS.find(row => row.id === id).logo, '', '资料库图片只进内置包，不作为外部图链下发')
-  }
 })
 
 test('主频道优先高清并升级 HTTPS；缺高清时用标清；每次播放重新获取签名', async () => {
+  assert.equal(API_BASE, 'https://rmtapi.cditv.cn/show/')
   let token = 'first', hd = true, calls = 0
   const resolver = createResolver({ fetchImpl: async (url, options) => {
     calls++
-    assert.equal(url, `${API_BASE}192-1.html`)
+    assert.equal(url, `${API_BASE}4845-563.html`)
     assert.equal(options.redirect, 'manual')
     assert.ok(options.signal instanceof AbortSignal)
+    // 12-12 起官方把高清只放在 ios_HDlive_url，android_HDlive_url 为空串
     return response({
-      android_HDlive_url: hd ? urlFor(main, token, samplePaths(main)[0], 'http:') : '',
+      ios_HDlive_url: hd ? urlFor(main, token, samplePaths(main)[0], 'http:') : '',
+      android_HDlive_url: '',
       android_url: urlFor(main, token, samplePaths(main)[1], 'http:'),
+      ios_url: urlFor(main, token, samplePaths(main)[1], 'http:'),
     })
   } })
   const first = await resolver.resolve(main.ref)
@@ -90,6 +94,10 @@ test('主频道优先高清并升级 HTTPS；缺高清时用标清；每次播�
   hd = false
   assert.equal((await resolver.resolve(main.ref)).url, urlFor(main, token, samplePaths(main)[1]))
   assert.equal(calls, 3, '只请求 JSON 接口，不预取调度清单或媒体')
+  const legacy = createResolver({ fetchImpl: async () => response({
+    android_HDlive_url: urlFor(main, 'legacy', samplePaths(main)[0], 'http:'), android_url: urlFor(main, 'legacy', samplePaths(main)[1]),
+  }) })
+  assert.equal((await legacy.resolve(main.ref)).url, urlFor(main, 'legacy'), '旧形态的安卓高清字段仍认')
 })
 
 test('区县使用 android_url 并保留官方协议；蓉城先锋与金牛使用各自路径', async () => {
@@ -117,10 +125,10 @@ test('高清地址不合规时退回标清，两者都不合规才报错', async
   const sd = urlFor(main, 'sd', samplePaths(main)[1], 'http:')
   for (const badHd of ['https://evil.example/cdtv1high/CDTV1High.flv/playlist.m3u8?wsSecret=x&wsTime=1',
     urlFor(main, 'hd').split('?')[0], 'not a url']) {
-    const result = await resolve({ android_HDlive_url: badHd, android_url: sd })
+    const result = await resolve({ ios_HDlive_url: badHd, android_url: sd })
     assert.equal(result.url, urlFor(main, 'sd', samplePaths(main)[1]))
   }
-  const failed = await resolve({ android_HDlive_url: 'https://evil.example/a.m3u8', android_url: 'https://evil.example/b.m3u8' })
+  const failed = await resolve({ ios_HDlive_url: 'https://evil.example/a.m3u8', android_url: 'https://evil.example/b.m3u8' })
   assert.equal(failed.url, '')
   assert.match(failed.desc, /不符合频道配置/)
 })

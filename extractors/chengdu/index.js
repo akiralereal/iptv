@@ -4,9 +4,10 @@ import epg from './epg.js'
 export default {
   id: 'chengdu',
   name: '成都',
-  description: '成都六套电视、蓉城先锋及 20 路区县频道，共 27 路；免登录，播放时获取官方签名地址，默认 302 跳转、播放器直连。',
+  description: '成都六套电视、蓉城先锋及 17 路区县频道，共 24 路；免登录，播放时获取官方签名地址，默认 302 跳转、播放器直连。',
   capabilities: { cache: 'disk', resolve: true, epg: true, catchup: false },
-  catalogVersion: 1,
+  // 2：12-12 换看度新接口，崇州、都江堰、新津随官网下架移出
+  catalogVersion: 2,
   outputGroupName: '四川',
   defaultRefreshMinutes: 1440,
   refreshConfigurable: false,

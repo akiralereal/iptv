@@ -3,7 +3,8 @@ import { proxyAwareFetch } from '../../utils/systemProxy.js'
 import { CHANNELS, CHANNEL_BY_REF } from './channels.js'
 
 export { CHANNELS }
-export const API_BASE = 'https://mob.api.cditv.cn/show/'
+// 看度官网移动版用的内容接口；旧的 mob.api.cditv.cn 2026-12-12 起域名解析不到。
+export const API_BASE = 'https://rmtapi.cditv.cn/show/'
 const MAX_TEXT_BYTES = 512 * 1024
 
 const OFFICIAL_HOST = /(^|\.)cditv\.cn$/
@@ -24,7 +25,7 @@ export function officialPlayUrl(raw, channel) {
       || !url.searchParams.get('wsSecret') || !url.searchParams.get('wsTime')) {
     throw new Error('官方播放地址不符合频道配置')
   }
-  // 与用户提供的 NAS 脚本一致：成都主频道的 HTTP 地址升级为 HTTPS；区县保留官方协议。
+  // 成都主频道的 HTTP 地址升级为 HTTPS；区县保留官方协议。
   if (channel.main) url.protocol = 'https:'
   return url.href
 }
@@ -34,7 +35,10 @@ export function playUrlFromPayload(payload, channel) {
     throw new Error('官方接口当前没有可用频道数据')
   }
   const data = payload.data
-  const candidates = [channel.main && data.android_HDlive_url, data.android_url].filter(Boolean)
+  // 12-12 起高清只放在 iOS 字段（android_HDlive_url 为空），安卓字段留作旧形态兜底。
+  const candidates = [...new Set([
+    channel.main && data.ios_HDlive_url, channel.main && data.android_HDlive_url, data.android_url, data.ios_url,
+  ].filter(Boolean))]
   if (!candidates.length) throw new Error('官方接口当前没有直播地址')
   // 高清地址不合规时退回标清，两者都不合规才报错。
   let lastError
@@ -47,7 +51,7 @@ export function playUrlFromPayload(payload, channel) {
 export async function requestPlayUrl(channel, { fetchImpl = proxyAwareFetch, timeoutMs = 8000 } = {}) {
   let response
   try {
-    response = await fetchImpl(`${API_BASE}192-${channel.code}.html`, {
+    response = await fetchImpl(`${API_BASE}${channel.cat}-${channel.code}.html`, {
       redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
       headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
     })

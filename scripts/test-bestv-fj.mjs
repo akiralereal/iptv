@@ -53,6 +53,7 @@ await check('官方目录七路与完整 64 路可构建，台标来自平台、
 });
 await check('目录结构变化、频道消失、第三方台标不当作抓取成功', () => {
   assert.throws(() => buildChannels({}, DEFAULT_CHANNEL_IDS))
+  assert.throws(() => buildChannels([{items:[null]}], DEFAULT_CHANNEL_IDS), /官方频道目录结构已变化/)
   assert.equal(buildChannels([], DEFAULT_CHANNEL_IDS).length, 0) // 空目录由 fetch 判失败，见地区版目录一项
   const bad = structuredClone(catalog)
   bad.flatMap(g => g.items).find(c => c.id === 219).icon = 'http://127.0.0.1/logo.png'
@@ -78,7 +79,8 @@ await check('地区版目录缺台只跳过：上海版目录出三路并写明�
   const stopped = structuredClone(shanghai)
   stopped.flatMap(g => g.items).filter(c => c.id === 230).forEach(c => { c.enabled = 0 })
   assert.deepEqual((await module.fetch({}, { fetchImpl: fetchWith(stopped) })).meta.warnings.at(-1), '官方目录已停用 1 个选中频道')
-  await assert.rejects(module.fetch({ channels: '219\n222' }, { fetchImpl: fetchWith(shanghai) }), /没有已选择的频道/)
+  await assert.rejects(module.fetch({ channels: '219\n222' }, { fetchImpl: fetchWith(shanghai) }), /没有已选择的频道.*当前目录可选：都市剧场、东方财经、生活时尚/)
+  await assert.rejects(module.fetch({ channels: '219\n230' }, { fetchImpl: fetchWith(stopped) }), /1 路未在本地区目录中列出，其余 1 路已停用.*当前目录可选：都市剧场、东方财经/)
   await assert.rejects(module.fetch({}, { fetchImpl: fetchWith([]) }), /没有已选择的频道/)
   assert.equal((await module.fetch({}, { fetchImpl: fetchWith(catalog) })).meta.warnings.length, 0)
 });
@@ -207,5 +209,28 @@ await check('API 拒绝 clientID 时仅更新一次；超大响应与跳转失�
     const bad = createApiClient({ fetchImpl: async () => res })
     await assert.rejects(bad.request('/tvs'))
   }
+});
+await check('刷新失败区分地区识别和频道目录，屏蔽客户端参数和原始网络错误', async () => {
+  for (const [code, reason] of [['EAI_AGAIN', 'DNS 解析失败'], ['ENETUNREACH', '网络不可达'], ['ETIMEDOUT', '请求超时']]) {
+    const fetchImpl = async () => { throw new Error('private-data', { cause: { code } }) }
+    await assert.rejects(module.fetch({}, { fetchImpl }), error => {
+      assert.ok(error.message.startsWith(`地区识别：${reason}`))
+      assert.doesNotMatch(error.message, /private-data/)
+      return true
+    })
+  }
+  await assert.rejects(module.fetch({}, { fetchImpl: async () => new Response('private-data', {status:403}) }), {message:'地区识别：上游 HTTP 403'})
+  let requests = 0
+  const fetchImpl = async url => {
+    if (url.includes('client-id-by-region')) return response({ clientID: 'private-data' })
+    requests++
+    return new Response('private-data', {status:403})
+  }
+  await assert.rejects(module.fetch({}, {fetchImpl}), {message:'频道目录：上游 HTTP 403'})
+  assert.equal(requests, 2)
+  await assert.rejects(createApiClient({fetchImpl}).request('/tv/programs/219'), {message:'节目单：上游 HTTP 403'})
+  assert.equal((await createResolver({fetchImpl}).resolve(refOf('219'))).desc, '百视通取流失败：直播取址：上游 HTTP 403')
+  const manifestFailure = createResolver({fetchImpl: async url => url.includes('/tv/now/') ? response(play(stream('A'))) : fetchImpl(url)})
+  assert.equal((await manifestFailure.resolve(refOf('219'))).desc, '百视通取流失败：直播清单：上游 HTTP 403')
 });
 console.log(`\n百视通福建：${passed} 项通过`)

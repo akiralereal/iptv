@@ -28,8 +28,12 @@ export function officialLogo(raw) {
   } catch { return '' }
 }
 export function buildChannels(payload, ids, absent = []) {
-  if (!Array.isArray(payload) || payload.some(g => !Array.isArray(g?.items))) throw new Error('官方频道目录结构已变化')
-  const rows = payload.flatMap(group => group.items)
+  if (!Array.isArray(payload) || payload.some(g => !Array.isArray(g?.items) || g.items.some(row => !row || typeof row !== 'object' || Array.isArray(row)))) {
+    throw new Error('官方频道目录结构已变化')
+  }
+  return selectChannels(payload.flatMap(group => group.items), ids, absent)
+}
+function selectChannels(rows, ids, absent = []) {
   const output = []
   for (const id of ids) {
     // 官方把东南卫视同时列在「福建」「卫视」；相同元数据合并，互相矛盾的目录仍失败。
@@ -49,13 +53,34 @@ export function buildChannels(payload, ids, absent = []) {
   }
   return output
 }
+
+// 仅在所选频道全部缺失或停用时，提示同一地区目录中通过校验的其他频道。
+function alternatives(catalog, ids) {
+  const rows = catalog.flatMap(group => group.items)
+  const names = []
+  for (const id of new Set([...DEFAULT_CHANNEL_IDS, ...CHANNELS.map(c => c.id)])) {
+    if (ids.includes(id)) continue
+    try {
+      const [candidate] = selectChannels(rows, [id])
+      if (candidate) names.push(candidate.name)
+      if (names.length === 3) break
+    } catch { /* 目录有冲突、名称或台标异常的频道不推荐 */ }
+  }
+  return names
+}
+
 export async function fetchChannels(config, ctx = {}) {
   const api = createApiClient({ fetchImpl: ctx.fetchImpl || networkFetch(config), timeoutMs: ctx.timeoutMs || 12000 })
   const ids = selectedIds(config)
   const absent = []
-  const channels = buildChannels(await api.request('/tvs'), ids, absent)
+  const catalog = await api.request('/tvs')
+  const channels = buildChannels(catalog, ids, absent)
   if (!channels.length) {
-    throw new Error(absent.length === ids.length ? '这台服务器拿到的官方目录里没有已选择的频道（百视通按地区下发频道）' : '已选择的频道在官方目录中均已停用')
+    const reason = absent.length === ids.length ? '这台服务器拿到的官方目录里没有已选择的频道（百视通按地区下发频道）'
+      : absent.length ? `所选频道中有 ${absent.length} 路未在本地区目录中列出，其余 ${ids.length - absent.length} 路已停用`
+        : '已选择的频道在官方目录中均已停用'
+    const names = alternatives(catalog, ids)
+    throw new Error(names.length ? `${reason}。当前目录可选：${names.join('、')}` : reason)
   }
   const missing = ids.filter(id => !channels.some(c => c.deferredRef === refOf(id)))
   const stopped = missing.filter(id => !absent.includes(id))

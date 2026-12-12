@@ -16,7 +16,7 @@ export default {
   relayProxyCompatible: true,
   defaultRefreshMinutes: 360,
   refreshConfigurable: false,
-  refreshDescription: '每 360 分钟同步官方目录和台标；播放地址最多缓存 120 秒，每次清单刷新都检查可用性，失败时立即重新获取。',
+  refreshDescription: '每 6 小时按服务器所在地区同步频道目录和台标。若所选频道均缺失，请按刷新提示改选当前目录中的频道。播放时再取地址，最多缓存 120 秒，每次刷新直播清单都检查可用性。',
   configSchema: [{ key: 'channels', label: '加入订阅的频道', type: 'multiselect',
     options: CHANNELS.map(c => ({ value: c.id, label: c.name })),
     default: DEFAULT_CHANNEL_IDS.join('\n'),

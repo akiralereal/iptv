@@ -2270,6 +2270,9 @@
         .ch-status-legend .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 
         /* 顶部内联订阅地址栏（issue #38：免点编辑即可复制） */
+        .subscription-help { margin-top: 8px; color: var(--ui-text-secondary); font-size: 13px; line-height: 1.7; }
+        .subscription-help summary { cursor: pointer; color: var(--ui-text); font-weight: 500; }
+        .subscription-help ol { margin: 6px 0; padding-left: 1.5em; }
         .subscribe-bar {
             display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
             background: var(--ui-info-soft); border: 1px solid var(--ui-info-line); border-radius: 6px;
@@ -4890,6 +4893,15 @@
                             </div>
                         </div>
                         <div class="subscribe-bar" id="subscribeBar"></div>
+                        <details class="subscription-help">
+                            <summary>第一次用？把频道导入电视或手机</summary>
+                            <ol>
+                                <li>iPTV 在服务器上整理频道。先到「源管理」启用直播模块或添加自定义源，等频道更新完成。</li>
+                                <li>点上方「普通版」复制订阅地址。确保播放设备能访问这台服务器。</li>
+                                <li>在 Ceau Player、索映或其他支持 M3U 的播放器中添加网络订阅，粘贴并保存。任选一个播放器即可。需要单独设置节目单时，复制上方的 EPG 地址。</li>
+                            </ol>
+                            订阅地址可能含密码或令牌，请勿公开分享。
+                        </details>
                     </div>
                     <div class="my-playlist-left">
                         <div class="my-playlist-section">

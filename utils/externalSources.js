@@ -928,7 +928,12 @@ class ExternalSourceManager {
     return { success: false, message: '索引无效' }
   }
 
-  async detectDirectMedia(source) {
+  /**
+   * 直连源探一次地址，认出是广播（音频）还是电视。保存直连源时（后台 detectDirectIndex）总是探；
+   * 刷新时只在这个地址还没探过时探（见 directMediaInspected）。
+   * save=false：调用方紧接着自己会存盘，这里不再单独整份重写一次 external-sources.json。
+   */
+  async detectDirectMedia(source, { save = true } = {}) {
     if (!source?.enabled || source.webUrl || source.mode === 'subscription' || !source.m3u8Url) return
     const url = source.m3u8Url
     const viaProxy = sourceUsesProxy(source) && outboundProxyUrl()
@@ -938,7 +943,16 @@ class ExternalSourceManager {
     if (kind === 'audio') cur.detectedRadioUrl = url
     else if (kind) delete cur.detectedRadioUrl
     if (kind === 'video') delete cur.radio
-    this.saveSources()
+    // 探不通也记下：死链每轮都探要白等 4 秒，几百个直连源时「更新全部」从几分钟拖到二十分钟（12-12 实测
+    // 10 个不可达直连源 18 秒 → 58 秒）。地址改了或重新保存这个源时会再探
+    cur.inspectedUrl = url
+    if (save) this.saveSources()
+  }
+
+  // 刷新时这个直连源的当前地址是否已经探过。认成广播的（detectedRadioUrl 就是当前地址）也算探过——
+  // 没记 inspectedUrl 的旧配置升级后不必为它们再探一轮
+  directMediaInspected(source) {
+    return Boolean(source?.m3u8Url) && (source.inspectedUrl === source.m3u8Url || source.detectedRadioUrl === source.m3u8Url)
   }
 
   /**
@@ -960,7 +974,8 @@ class ExternalSourceManager {
 
     // 新增：如果 webUrl 为空且 m3u8Url 已填写，直接视为抓取成功
     if (!source.webUrl && source.m3u8Url) {
-      await this.detectDirectMedia(source)
+      // 地址没变就不再联网探：v4.73.0 及以前这里只记个刷新时间，v5.0.0 起每轮都探一次（最多等 4 秒）
+      if (!this.directMediaInspected(source)) await this.detectDirectMedia(source, { save: false })
       const cur = this.relocateSource(source)
       if (!cur || cur.m3u8Url !== source.m3u8Url) return { success: false, message: '源设置已变更' }
       cur.lastUpdated = new Date().toISOString()

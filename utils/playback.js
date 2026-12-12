@@ -73,6 +73,7 @@ async function updatePlaybackData(program, filePath, timeout = 6000, {
   fetchJson = fetchUrl,
   // 往日节目单的存盘（utils/epgHistory.js）；给了才往前带 PAST_DAYS 天
   history,
+  sourceById,
 } = {}) {
   const cntvName = cntvNames[program.name]
   const getDay = cntvName
@@ -93,6 +94,7 @@ async function updatePlaybackData(program, filePath, timeout = 6000, {
     .filter(item => (seen.has(item.start) ? false : seen.add(item.start)))
     .sort((a, b) => a.start - b.start)
   appendFileSync(filePath, channelXml(program.name, programmes))
+  sourceById?.set(program.name, cntvName ? '央视网' : '咪咕')
   return true
 }
 

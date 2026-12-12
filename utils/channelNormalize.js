@@ -15,6 +15,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { dataPath } from "./paths.js"
 import { cntvNames } from "./datas.js"
+import { parseXmltvTime } from "./epgXmltv.js"
 
 // 质量/清晰度等修饰词：参与 key 比对时剔除（只影响匹配 key，不改频道显示名）
 const QUALITY = /超高清|超清|高清|标清|蓝光|HD|UHD|FHD|SD|4K|8K|HEVC|H\.?265|IPV6|IPV4|50FPS/gi
@@ -105,17 +106,20 @@ const BUILTIN_ALIASES = {
   "CGTN": ["中国国际电视台", "中国环球电视网"],
 }
 
-function safeMtime(path) {
-  try { return existsSync(path) ? statSync(path).mtimeMs : 0 } catch { return 0 }
+function fileSignature(path) {
+  try {
+    const st = statSync(path, { throwIfNoEntry: false })
+    return st ? [st.ino, st.size, st.mtimeMs, st.ctimeMs].join(':') : ''
+  } catch { return '' }
 }
 
 let _cache = { sig: null, map: null }
 
-// 构建「归一 key → 规范名」映射；按 playback.xml / 用户别名表的 mtime 缓存，避免每次请求重读重解析
+// 构建「归一 key → 规范名」映射；按 playback.xml / 用户别名表的文件快照缓存
 export function getCanonicalMap() {
-  const pbPath = dataPath("playback.xml")
+  const playback = getPlaybackIndex()
   const aliasPath = dataPath("channel-aliases.json")
-  const sig = `${safeMtime(pbPath)}|${safeMtime(aliasPath)}`
+  const sig = `${playback.sig}|${fileSignature(aliasPath)}`
   if (_cache.sig === sig && _cache.map) return _cache.map
 
   const map = new Map()
@@ -128,14 +132,7 @@ export function getCanonicalMap() {
   for (const name of Object.keys(cntvNames)) seed(name)
 
   // 2) 当前 EPG 频道全集
-  if (existsSync(pbPath)) {
-    try {
-      const xml = readFileSync(pbPath, "utf-8")
-      const re = /<channel\s+id="([^"]+)"/g
-      let m
-      while ((m = re.exec(xml)) !== null) seed(decodeXml(m[1]))
-    } catch { /* 读取/解析失败则忽略，退化为仅 cntvNames */ }
-  }
+  for (const id of playback.ids) seed(id)
 
   // 3) 内置兜底别名
   for (const [canonical, aliases] of Object.entries(BUILTIN_ALIASES)) {
@@ -167,27 +164,60 @@ export function normalizeTvgName(name) {
   return getCanonicalMap().get(normalizeKey(name)) || null
 }
 
-let _pbIds = { sig: null, set: null }
+let playbackIndex = { sig: null }
+let playbackSources = { sig: null }
 
-// 读取 playback.xml 里实际存在的 <channel id> 集合（按 mtime 缓存）。
-// 用于「这个频道到底有没有节目单」的判定：播放器按 tvg-id 对 playback 的 channel id，
-// id 在集合里 = 有节目单。issue #38（后台展示每频道配对状态）
-export function getPlaybackChannelIds() {
-  const pbPath = dataPath("playback.xml")
-  const sig = String(safeMtime(pbPath))
-  if (_pbIds.sig === sig && _pbIds.set) return _pbIds.set
+// 来源只与本进程实际写出的快照绑定。重启或换文件后不从频道名称推测，也不写入公开 XML。
+export function rememberEpgSources(sourceById) {
+  playbackSources = { sig: fileSignature(dataPath('playback.xml')), sourceById }
+}
 
-  const set = new Set()
-  if (existsSync(pbPath)) {
-    try {
-      const xml = readFileSync(pbPath, "utf-8")
-      const re = /<channel\s+id="([^"]+)"/g
-      let m
-      while ((m = re.exec(xml)) !== null) set.add(decodeXml(m[1]))
-    } catch { /* 读取失败则视为空集，频道一律显示「未匹配」而非报错 */ }
+// 订阅归一只需要频道 id。后台额外扫一次 programme 起始标签，每台只保留数量与时间范围。
+function getPlaybackIndex(withProgrammes = false) {
+  const path = dataPath('playback.xml')
+  const sig = fileSignature(path)
+  if (playbackIndex.sig === sig && (!withProgrammes || playbackIndex.programmes)) return playbackIndex
+
+  const ids = new Set()
+  const programmes = withProgrammes ? new Map() : null
+  let xml = ''
+  if (sig) {
+    try { xml = readFileSync(path, 'utf-8') } catch { return { sig: null, ids, programmes } }
   }
-  _pbIds = { sig, set }
-  return set
+  for (const m of xml.matchAll(/<channel\b[^>]*?\sid\s*=\s*(["'])(.*?)\1/g)) ids.add(decodeXml(m[2]))
+  if (withProgrammes) {
+    for (const [, attrs] of xml.matchAll(/<programme\b([^>]*)>/g)) {
+      const channel = /\schannel\s*=\s*(["'])(.*?)\1/.exec(attrs)?.[2]
+      if (!channel) continue
+      const id = decodeXml(channel)
+      if (!ids.has(id)) continue
+      const start = parseXmltvTime(/\sstart\s*=\s*["']([^"']+)/.exec(attrs)?.[1])
+      // XMLTV 允许省略 stop。此时只能确认到开播时刻，不把旧的节目无限期视为在播。
+      const stopValue = /\sstop\s*=\s*["']([^"']*)/.exec(attrs)?.[1]
+      const stop = stopValue == null ? start : parseXmltvTime(stopValue)
+      if (!Number.isFinite(start) || !Number.isFinite(stop) || (stopValue != null && stop <= start)) continue
+      const entry = programmes.get(id) || { count: 0, firstStart: start, lastStop: stop }
+      entry.count++
+      entry.firstStart = Math.min(entry.firstStart, start)
+      entry.lastStop = Math.max(entry.lastStop, stop)
+      programmes.set(id, entry)
+    }
+  }
+  playbackIndex = { sig, ids, programmes }
+  return playbackIndex
+}
+
+// 每批列表只读一次。状态按请求时间判断，缓存未更新时也能正确过期。
+export function getPlaybackStatusLookup(now = Date.now()) {
+  const { sig, ids, programmes } = getPlaybackIndex(true)
+  const sources = sig && sig === playbackSources.sig ? playbackSources.sourceById : null
+  return id => {
+    if (!ids.has(id)) return { epgMatched: false, epgName: '', epgStatus: 'unmatched' }
+    const data = programmes.get(id)
+    const epgStatus = !data ? 'empty' : data.lastStop > now ? 'matched' : 'expired'
+    const epgDetails = { count: 0, ...data, source: sources?.get(id) || '' }
+    return { epgMatched: epgStatus === 'matched', epgName: id, epgStatus, epgDetails }
+  }
 }
 
 // 为「按名取台标」清洗频道名（issue #40）。目标是 fanmingming 这类公共台标库的短文件名约定

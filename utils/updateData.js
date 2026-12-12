@@ -7,7 +7,7 @@ import { pastShanghaiDays, updatePlaybackData } from "./playback.js"
 import { createEpgHistory } from "./epgHistory.js"
 import { aggregateExternalEpg, loadEpgConfig, loadOverrideKeys } from "./epgAggregator.js"
 import { appendModuleEpg } from "./moduleEpg.js"
-import { normalizeKey, logoMatchName } from "./channelNormalize.js"
+import { normalizeKey, logoMatchName, rememberEpgSources } from "./channelNormalize.js"
 import { ensureLogoIndex, resolveLibraryLogo } from "./logoLibrary.js"
 import { renderOpts, needsOpts } from "./channelOpts.js"
 import { createCatchupRenderer, HEADER_CATCHUP, renderCatchupAttrs } from "./channelCatchup.js"
@@ -421,6 +421,7 @@ async function updateTV(hours, options = {}) {
   // EPG 聚合（issue #38）用：本次写入播放列表的频道原始名 + 已由咪咕给到 EPG 的频道归一 key
   const playlistChannelNames = []
   const epgCoveredKeys = new Set()
+  const sourceById = new Map()
   // 带自有节目单的模块频道（extractors/<id>/epg.js），在咪咕之后、外部聚合之前补
   const moduleEpgChannels = []
   // 用户勾了「优先于官方节目单」的外部源此刻有节目的频道：咪咕与模块节目单让出来，由外部聚合写
@@ -529,7 +530,7 @@ async function updateTV(hours, options = {}) {
         // 刷新也一起作废（实测日志：TypeError → 更新失败）。
         try {
           // 咪咕成功写入 EPG 的频道记为「已覆盖」，外部 EPG 不再为其重复补充
-          if (await updatePlaybackData(channelItem, playbackFile, undefined, { history: playbackHistory })) {
+          if (await updatePlaybackData(channelItem, playbackFile, undefined, { history: playbackHistory, sourceById })) {
             epgCoveredKeys.add(normalizeKey(channelItem.name))
           }
         } catch (error) {
@@ -607,7 +608,7 @@ async function updateTV(hours, options = {}) {
     // 频道自身的官方节目单优先，再用用户单独保留的模块节目单补其他来源的同名频道。
     try {
       await appendModuleEpg(playbackFile, moduleEpgChannels, epgCoveredKeys, {
-        skipKeys: epgOverrideKeys,
+        skipKeys: epgOverrideKeys, sourceById,
         officialModuleIds: loadEpgConfig().officialModules, playlistChannelNames,
       })
     } catch (e) {
@@ -616,12 +617,13 @@ async function updateTV(hours, options = {}) {
     // EPG 聚合（issue #38）：为仍未覆盖的频道，从外部 XMLTV 源补节目单。失败不影响基础节目单。
     try {
       // 外部源每轮都重新下载；runStartedAt 让上面预取过的「优先于官方节目单」源本轮不再下第二次
-      await aggregateExternalEpg(playbackFile, playlistChannelNames, epgCoveredKeys, { overrideKeys: epgOverrideKeys, runStartedAt: start })
+      await aggregateExternalEpg(playbackFile, playlistChannelNames, epgCoveredKeys, { overrideKeys: epgOverrideKeys, runStartedAt: start, sourceById })
     } catch (e) {
       printYellow(`EPG 聚合失败（不影响基础节目单）: ${e.message}`)
     }
     appendFileSync(playbackFile, `</tv>\n`)
     renameFileSync(playbackFile, playbackFile.replace(".bak", ""))
+    rememberEpgSources(sourceById)
     lastPlaybackBuiltAt = Date.now()
   }
   renameFileSync(interfacePath, interfacePath.replace(".bak", ""))

@@ -9,7 +9,7 @@
 //   现改为先建立 id → display-name 映射，用 display-name（并保留 id 本身）归一后比对。
 
 import { normalizeKey } from './channelNormalize.js'
-import { escapeXml } from './epgXmltv.js'
+import { escapeXml, parseXmltvTime } from './epgXmltv.js'
 
 const PROG_RE = /<programme\b([^>]*)>[\s\S]*?<\/programme>/g
 const CH_ATTR_RE = /channel="([^"]*)"/
@@ -26,7 +26,7 @@ export function decodeXml(s) {
 }
 
 // XML 实体转义放在零依赖的 epgXmltv.js，模块节目单与外部聚合共用同一份
-export { escapeXml }
+export { escapeXml, parseXmltvTime }
 
 // 解析 <channel> 元素，建立「EPG 频道 id → 归一 key 集合」映射。
 // key 集合 = 该频道每个 <display-name> 的归一 key + id 本身的归一 key（兼容「id 即频道名」的源）。
@@ -87,16 +87,6 @@ const NOTICE_DESC_RE = /<desc\b[^>]*>[^<]*(?:域名头关闭|不在支持xml下�
 
 export function stripNoticeDesc(block) {
   return block.replace(NOTICE_DESC_RE, '')
-}
-
-// XMLTV 时间 'YYYYMMDDHHmmss +HHMM' → 毫秒时间戳；不带时区按规范当 UTC，解不出返回 NaN
-export function parseXmltvTime(value) {
-  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*(?:([+-])(\d{2})(\d{2}))?/.exec(String(value ?? '').trim())
-  if (!m) return NaN
-  const [, y, mo, d, h, mi, s, sign, oh, om] = m
-  const utc = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s))
-  const offset = sign ? (sign === '-' ? -1 : 1) * (Number(oh) * 60 + Number(om)) * 60 * 1000 : 0
-  return utc - offset
 }
 
 // 源里「还有没播完的节目」的频道：频道 id → 它的归一 key（display-name 与 id 本身，与配对一致）。

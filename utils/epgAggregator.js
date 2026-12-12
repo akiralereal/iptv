@@ -198,11 +198,11 @@ async function ensureRawXml(source, cachePath, runStartedAt) {
  * @param {string} playbackBakPath  - 正在写入的 playback.xml.bak 路径
  * @param {string[]} playlistChannelNames - 播放列表中实际写入的频道原始名（含咪咕/外部/内置）
  * @param {Set<string>} coveredKeys - 已由咪咕给到 EPG 的频道归一 key（这些频道不再被外部覆盖）
- * @param {{now?: number, overrideKeys?: Set<string>, runStartedAt?: number}} [opts] overrideKeys：loadOverrideKeys 让官方节目单让出来的频道；
+ * @param {{now?: number, overrideKeys?: Set<string>, runStartedAt?: number, sourceById?: Map<string,string>}} [opts] overrideKeys：loadOverrideKeys 让官方节目单让出来的频道；
  *   runStartedAt：本轮完整更新开始的时间，在它之前下载的源本轮重新下载（不传按此刻算，即全部重下）
  * @returns {Promise<{appended:number, unmatched?:number, skipped?:string}>}
  */
-async function aggregateExternalEpg(playbackBakPath, playlistChannelNames, coveredKeys, { now = Date.now(), overrideKeys = null, runStartedAt = Date.now() } = {}) {
+async function aggregateExternalEpg(playbackBakPath, playlistChannelNames, coveredKeys, { now = Date.now(), overrideKeys = null, runStartedAt = Date.now(), sourceById } = {}) {
   if (!enableEpgAggregation) return { appended: 0, skipped: 'disabled-config' }
 
   const config = loadEpgConfig()
@@ -265,6 +265,8 @@ async function aggregateExternalEpg(playbackBakPath, playlistChannelNames, cover
         `    </channel>\n`
       for (const b of blocks) out += rewriteChannel(stripNoticeDesc(b), outputId) + '\n'
       appendFileSync(playbackBakPath, out)
+      const name = String(source.name || '').trim()
+      sourceById?.set(outputId, name && !name.includes('://') ? `外部 EPG · ${name}` : '外部 EPG')
       pending.delete(k) // 该频道已补齐，后续低优先级源不再覆盖
       matched++
       appended++

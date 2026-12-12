@@ -9,6 +9,16 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 const pad = n => String(n).padStart(2, '0')
 
+// XMLTV 时间 'YYYYMMDDHHmmss +HHMM' → 毫秒时间戳；不带时区按规范当 UTC，解不出返回 NaN
+export function parseXmltvTime(value) {
+  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*(?:([+-])(\d{2})(\d{2}))?/.exec(String(value ?? '').trim())
+  if (!m) return NaN
+  const [, y, mo, d, h, mi, s, sign, oh, om] = m
+  const utc = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s))
+  const offset = sign ? (sign === '-' ? -1 : 1) * (Number(oh) * 60 + Number(om)) * 60 * 1000 : 0
+  return utc - offset
+}
+
 // XML 实体转义（写出 channel id / display-name / 节目名时用）
 export function escapeXml(s) {
   return String(s)

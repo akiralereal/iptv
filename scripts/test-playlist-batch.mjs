@@ -15,9 +15,9 @@ Object.assign(process.env, {
 const path = name => join(dir, name)
 const read = name => fs.readFileSync(path(name), 'utf8')
 const put = (name, value) => fs.writeFileSync(path(name), value)
-const { existsSync, statSync, appendFileSync } = fs
+const { existsSync, statSync, appendFileSync, readFileSync } = fs
 const { writeFile } = fs.promises
-let checks = 0, syncAppends = 0, batches = 0
+let checks = 0, syncAppends = 0, batches = 0, playbackReads = 0
 let fail = false
 try {
   const { default: update } = await import('../utils/updateData.js')
@@ -47,6 +47,10 @@ try {
   fs.existsSync = (...args) => { checks++; return existsSync(...args) }
   fs.statSync = (...args) => { checks++; return statSync(...args) }
   fs.appendFileSync = (...args) => { syncAppends++; return appendFileSync(...args) }
+  fs.readFileSync = (...args) => {
+    if (args[0] === path('playback.xml')) playbackReads++
+    return readFileSync(...args)
+  }
   fs.promises.writeFile = async (target, ...args) => {
     if (target === path('interface.txt.bak')) {
       batches++
@@ -72,11 +76,15 @@ try {
   assert.equal(syncAppends, 0)
   assert.ok(checks < 100, '台标检查不应随频道数逐个查盘')
   assert.equal((read('interfaceTXT.txt').match(/https:\/\/example.org\//g) || []).length, channels.length)
-  checks = 0
+  checks = playbackReads = 0
   const raw = parseInterfaceTxt()
+  assert.equal(playbackReads, 1, '首次查状态与频道名称归一共读一次 XML')
+  parseInterfaceTxt()
+  assert.equal(playbackReads, 1, '重复查状态复用同一份 XML 快照')
   const original = raw.find(g => g.name === '未分组').channels
   assert.deepEqual(original.map(c => c.url), channels.map(c => c.url))
-  assert.equal(original[1].epgMatched, true)
+  assert.equal(original[1].epgMatched, false)
+  assert.equal(original[1].epgStatus, 'empty')
   assert.equal(original[1].logoStatus, 'local')
   assert.ok(original[0].logo.includes('/logo-cache/' + file))
   const groups = applyConfig(raw, {})
@@ -98,7 +106,7 @@ try {
   assert.ok(output.includes('group-title="测试组",普通频道256高清'))
   console.log('✅ 批量刷新、失败保留旧列表、台标与配置变更、文件访问次数')
 } finally {
-  Object.assign(fs, { existsSync, statSync, appendFileSync })
+  Object.assign(fs, { existsSync, statSync, appendFileSync, readFileSync })
   fs.promises.writeFile = writeFile
   syncBuiltinESMExports()
   fs.rmSync(dir, { recursive: true, force: true })

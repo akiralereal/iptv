@@ -37,6 +37,7 @@ export async function appendModuleEpg(playbackBakPath, channels, coveredKeys, {
   // 用户单独保留的官方节目单只匹配实际输出的频道，不需要启用或抓取直播模块
   officialModuleIds = [],
   playlistChannelNames = [],
+  sourceById,
   // 按 ref / 来源找模块；测试注入假模块用
   resolveModule = resolverFor,
   moduleForSource = sourceId => listModules().find(module => sourceIdOf(module.id) === sourceId),
@@ -150,6 +151,7 @@ export async function appendModuleEpg(playbackBakPath, channels, coveredKeys, {
     // 同组各名字的 tvg-id 一般归一成同一个；关了归一时（江苏卫视 / 江苏卫视4K）各写一份，都对得上
     for (const id of new Set([...job.names].map(epgChannelId))) {
       appendFileSync(playbackBakPath, channelXml(id, result.value.programmes))
+      sourceById?.set(id, result.value.module.name)
     }
     coveredKeys.add(job.normKey)
     appended++

@@ -3095,6 +3095,8 @@
         .ch-status-legend .dot { width: 6px; height: 6px; flex-shrink: 0; }
         .dot.ok { background: var(--ui-text-secondary); }
         .dot.no { background: #d46a70; }
+        .dot.expired { background: var(--ui-warning); }
+        .dot.empty { background: transparent; border: 1px solid var(--ui-warning); }
         .my-playlist-groups { gap: 18px; padding: 0 3px 4px 0; scrollbar-width: thin; scrollbar-color: var(--ui-line-strong) transparent; }
         .my-playlist-group, .group { padding: 18px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius-card); background: var(--ui-surface); box-shadow: none; }
         .my-playlist-group-header { margin-bottom: 13px; padding-bottom: 12px; border-bottom-color: var(--ui-line); }
@@ -4915,7 +4917,9 @@
                                     <b>配对状态</b>
                                     <span class="seg"><span class="dot ok"></span><span class="dot ok"></span> 左=节目单　右=台标</span>
                                     <span class="seg"><span class="dot ok"></span> 灰 已匹配</span>
-                                    <span class="seg"><span class="dot no"></span> 红 未匹配（点开频道详情可设别名修正）</span>
+                                    <span class="seg"><span class="dot expired"></span> 节目单已过期</span>
+                                    <span class="seg"><span class="dot empty"></span> 暂无节目</span>
+                                    <span class="seg"><span class="dot no"></span> 红 未匹配</span>
                                 </div>
                             </div>
                             <div class="my-playlist-detail-actions" id="detailActions"></div>
@@ -9331,9 +9335,9 @@
                 try { await loadMyPlaylist(false); } catch (e) { /* 刷新失败不影响别名已保存 */ }
                 // 规范名在现有节目单里（咪咕 / 模块官方）的，重载列表就配上了；
                 // 要从外部 EPG 源补的，得等节目单重新生成，别让用户以为别名没生效。issue #144
-                const matched = myPlaylistOriginalData.some(g => g.channels.some(ch => ch.id === id && ch.epgMatched));
-                if (matched) {
-                    showStatus(`已设别名「${alias}」→「${canonical}」，节目单已配上`, 'success');
+                const updated = myPlaylistOriginalData.flatMap(g => g.channels).find(ch => ch.id === id);
+                if (updated?.epgName || updated?.epgMatched) {
+                    showStatus(`已设别名「${alias}」→「${canonical}」，${channelEpgStatus(updated).label}`, 'success');
                     if (currentChannelDetail && currentChannelDetail.id === id) showChannelDetail(id, isDeleted);
                 } else {
                     showStatus(`已设别名「${alias}」→「${canonical}」。节目单来自外部 EPG 源的，到「设置 → EPG 聚合」点「立即刷新并应用」，更新完成后生效`, 'success');
@@ -12698,7 +12702,30 @@ if(success){
         }
         window.addEventListener('resize', fitMyPlaylistHeight);
 
-        // 频道列表「配对状态」双圆点（issue #62）：左=节目单(epgMatched) 右=台标。
+        function channelEpgStatus(channel) {
+            if (channel.epgStatus === 'expired') return { dot: 'expired', label: '节目单已过期' };
+            if (channel.epgStatus === 'empty') return { dot: 'empty', label: '暂无节目' };
+            if (channel.epgMatched) return { dot: 'ok', label: '节目单已匹配' };
+            return { dot: 'no', label: '未匹配节目单' };
+        }
+
+        function channelEpgSummary(channel) {
+            const details = channel.epgDetails;
+            if (!details) return '';
+            const parts = [`共 ${details.count} 个节目`];
+            if (details.source) parts.unshift(`来源 ${details.source}`);
+            if (details.count > 0) {
+                const format = new Intl.DateTimeFormat('zh-CN', {
+                    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+                    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+                });
+                parts.push(`${format.format(details.firstStart)} 至 ${format.format(details.lastStop)}（北京时间）`);
+            }
+            if (!channel.epgMatched) parts.push('频道已找到，请刷新节目单或检查节目单来源');
+            return `<p class="channel-detail-help">${escapeHtml(parts.join(' · '))}</p>`;
+        }
+
+        // 频道列表「配对状态」双圆点（issue #62）：左=节目单 右=台标。
         // 台标点用真实图片加载结果判定（灰=能加载到 / 红=加载失败或无图），比单看 logoStatus 更准。
         // 含义由上方常驻图例 + 每点 hover 文字说明；详情里仍有完整文字。
         function channelStatusDots(channel) {
@@ -12706,8 +12733,8 @@ if(success){
             if (isSystemAnnouncementChannel(channel) || dynamicSportsSource(channel)) return '';
             const base = window.location.origin + API_PREFIX;
             const src = channel.logo ? String(channel.logo).replace(/\$\{replace\}/g, base) : '';
-            const epgOk = !!channel.epgMatched;
-            const epgTip = epgOk ? ('节目单：已匹配' + (channel.epgName ? ' · ' + channel.epgName : '')) : '节目单：未匹配';
+            const epg = channelEpgStatus(channel);
+            const epgTip = epg.label + (channel.epgName ? ' · ' + channel.epgName : '');
             const logoTip = '台标：' + ({ local: '本地上传', source: '源自带', pack: '内置', auto: '公共库', none: '无' }[channel.logoStatus] || '未知');
             let logoDot;
             if (src) {
@@ -12719,7 +12746,7 @@ if(success){
                 logoDot = `<span class="dot no" title="台标：无"></span>`;
             }
             return `<span class="ch-status" aria-hidden="true">`
-                + `<span class="dot ${epgOk ? 'ok' : 'no'}" title="${escapeHtml(epgTip)}"></span>`
+                + `<span class="dot ${epg.dot}" title="${escapeHtml(epgTip)}"></span>`
                 + logoDot
                 + `</span>`;
         }
@@ -15525,14 +15552,14 @@ if(success){
                             <dt>配对状态</dt>
                             <dd>
                                 <div class="channel-detail-badges">
-                                    <span class="channel-detail-badge${channel.epgMatched ? '' : ' is-muted'}">${channel.epgMatched ? '节目单已匹配' + (channel.epgName ? ' · ' + escapeHtml(channel.epgName) : '') : '未匹配节目单'}</span>
+                                    <span class="channel-detail-badge${channel.epgMatched ? '' : ' is-muted'}">${channelEpgStatus(channel).label}${channel.epgName ? ' · ' + escapeHtml(channel.epgName) : ''}</span>
                                     <span class="channel-detail-badge">台标 · ${logoStatus}</span>
                                 </div>
-                                ${(channel.epgName && channel.epgName !== channel.name) ? `<p class="channel-detail-help">显示名「${escapeHtml(channel.name)}」已自动归一到「${escapeHtml(channel.epgName)}」匹配节目单，显示名本身不变。</p>` : ''}
+                                ${channelEpgSummary(channel)}
                             </dd>
                         </div>
                     </dl>
-                    ${!channel.epgMatched && !readOnly ? `
+                    ${!channel.epgMatched && !readOnly && !channel.epgName ? `
                         <div class="channel-detail-note">
                             <p>节目单未匹配时，可以设置别名归一到正确的频道名。使用外部 EPG 源时，保存后请到「设置 → EPG 聚合」点击「立即刷新并应用」。</p>
                             <div class="channel-detail-field">

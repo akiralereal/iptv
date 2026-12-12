@@ -106,8 +106,10 @@ await checkAsync('外部源之间：勾了的排在最前，哪怕 priority 数�
   seedCache('普通源', 1, xml([['1', '甘肃卫视', '普通源·甘肃', '20260925190000', '20260925193000']]))
   const bak = join(DATA_DIR, 'playback.xml.bak')
   writeFileSync(bak, '<tv>\n')
-  const result = await aggregateExternalEpg(bak, ['甘肃卫视'], new Set(), { now: NOW })
+  const sourceById = new Map()
+  const result = await aggregateExternalEpg(bak, ['甘肃卫视'], new Set(), { now: NOW, sourceById })
   assert.equal(result.appended, 1)
+  assert.equal(sourceById.get('甘肃卫视'), '外部 EPG · 优先源')
   const out = readFileSync(bak, 'utf-8')
   assert.match(out, /优先源·甘肃/)
   assert.doesNotMatch(out, /普通源·甘肃/)
@@ -158,10 +160,12 @@ await checkAsync('模块节目单把让出来的频道跳过', async () => {
       async programmes(key) { return [{ title: `${key} 官方节目`, start: NOW, stop: NOW + 1800000 }] },
     },
   }
+  const sourceById = new Map()
   const result = await appendModuleEpg(bak, [
     { ref: 'fake-1', name: '甘肃卫视' },
     { ref: 'fake-2', name: '甘肃少儿' },
-  ], new Set(), { now: NOW, resolveModule: () => fake, skipKeys: new Set([normalizeKey('甘肃卫视')]) })
+  ], new Set(), { now: NOW, sourceById, resolveModule: () => fake, skipKeys: new Set([normalizeKey('甘肃卫视')]) })
+  assert.deepEqual([...sourceById], [['甘肃少儿', '假模块']])
   assert.deepEqual(result, { appended: 1, failed: 0 })
   const out = readFileSync(bak, 'utf-8')
   assert.match(out, /se 官方节目/)

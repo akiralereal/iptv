@@ -101,7 +101,7 @@ console.log(`网页播放地址测试通过（管理台和独立播放器，共 
 // Detail UI regression uses only static records: it never fetches Migu channels.
 const admin = readFileSync(new URL('../web/admin.html', import.meta.url), 'utf8')
 const names = ['dynamicSportsSource', 'blockDynamicSportsDetailEdit', 'dynamicSportsDetail', 'channelDetailPlayback',
-  'showChannelDetail', 'channelsMissingLogo', 'channelStatusDots', 'setAliasFromDetail', 'uploadCurrentChannelLogo',
+  'showChannelDetail', 'channelsMissingLogo', 'channelEpgStatus', 'channelEpgSummary', 'channelStatusDots', 'setAliasFromDetail', 'uploadCurrentChannelLogo',
   'removeCurrentChannelLogo', 'copyCurrentChannelToGroups', 'moveCurrentChannel', 'renameCurrentChannel', 'editChannelFromDetail',
   'sameNameKey', 'channelConfigKey', 'collectChannelLines', 'lineHostLabel', 'initSameNameSection', 'renderSameNameSection', 'sameNameLineMarkup',
   'groupAutoSort']
@@ -116,7 +116,7 @@ const miguEvent = { id: 'migu-event', name: '篮球赛事 中文回放', sourceI
 const television = { id: 'fixed-tv', name: 'CCTV5体育', sourceIds: ['migu'], url: '${replace}/608807420', originalGroup: '央视', epgMatched: false }
 const groups = [{ name: '体育-昨天', channels: [miguEvent] }, { name: '央视', channels: [television] }]
 const sandbox = {
-  URL, window: { location: { origin, href: pageUrl, pathname: '/admin' } },
+  URL, API_PREFIX: '', window: { location: { origin, href: pageUrl, pathname: '/admin' } },
   document: { getElementById(id) { if (!nodes.has(id)) nodes.set(id, { style: {}, innerHTML: '', textContent: '', scrollTop: 0, classes: new Set(), classList: { toggle(name, on) { const set = nodes.get(id).classes; on ? set.add(name) : set.delete(name) }, contains(name) { return nodes.get(id).classes.has(name) } } }); return nodes.get(id) } },
   builtInConfig: {}, externalConfig: {}, myPlaylistOriginalData: groups, myPlaylistData: groups,
   myPlaylistConfig: { hiddenChannels: [] }, PLAYERS_BY_PLATFORM: {}, getClientPlatform: () => 'test',
@@ -130,6 +130,28 @@ assert.equal(ui.dynamicSportsSource(miguEvent), '咪咕')
 assert.equal(ui.dynamicSportsSource({ ...miguEvent, sourceIds: [], originalGroup: '体育-今天' }), '咪咕', 'legacy Migu schedule')
 assert.equal(ui.dynamicSportsSource({ ...miguEvent, originalGroup: '体育-明天' }, '我的分组'), '咪咕', 'moved events retain their original schedule identity')
 assert.equal(ui.dynamicSportsSource(television), '', 'fixed sports TV keeps ordinary controls')
+for (const [status, dot, label] of [
+  ['matched', 'ok', '节目单已匹配'], ['expired', 'expired', '节目单已过期'],
+  ['empty', 'empty', '暂无节目'], ['unmatched', 'no', '未匹配节目单'],
+]) {
+  const channel = { ...television, id: 'epg-test', name: '节目单测试', epgStatus: status, epgMatched: status === 'matched' }
+  if (status !== 'unmatched') {
+    channel.epgName = '测试台'
+    channel.epgDetails = { count: status === 'empty' ? 0 : 2, source: '<源>', firstStart: Date.UTC(2026, 11, 12), lastStop: Date.UTC(2026, 11, 12, 2) }
+  }
+  assert.ok(ui.channelStatusDots(channel).includes(`class="dot ${dot}" title="${label}`))
+  groups[1].channels.push(channel)
+  ui.showChannelDetail(channel.id, false)
+  const html = nodes.get('channelDetailContent').innerHTML
+  assert.ok(html.includes(label))
+  assert.equal(html.includes('detailAliasCanonical'), status === 'unmatched')
+  if (channel.epgDetails) {
+    assert.ok(html.includes(`来源 &lt;源&gt; · 共 ${channel.epgDetails.count} 个节目`))
+    assert.doesNotMatch(html, /<源>/)
+    if (channel.epgDetails.count) assert.match(html, /08:00 至 .*10:00（北京时间）/)
+  }
+  groups[1].channels.pop()
+}
 assert.equal(ui.dynamicSportsSource({ ...television, name: '[回放] 看起来像赛事' }), '', 'labels alone do not decide channel type')
 assert.equal(ui.dynamicSportsSource({ ...miguEvent, sourceIds: ['ext:custom'], url: 'https://other.test/123456789' }), '', 'external sports groups are not Migu events')
 for (const record of [miguEvent]) {

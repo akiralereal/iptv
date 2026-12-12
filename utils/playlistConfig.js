@@ -4,7 +4,7 @@ import { writeJsonFileSync } from "./fileUtil.js"
 import { dataPath } from "./paths.js"
 import { printBlue, printGreen, printYellow, printRed } from "./colorOut.js"
 import { enableTvgNormalize, enableDisplayNameUnify, externalLogoBase } from "../config.js"
-import { getCanonicalMap, normalizeKey, getPlaybackChannelIds } from "./channelNormalize.js"
+import { getCanonicalMap, normalizeKey, getPlaybackStatusLookup } from "./channelNormalize.js"
 import { getKeywordGroupRules, getKeywordSortGroups, matchGroupByRules, sortChannelsByKeywords } from "./groupRulesAPI.js"
 import { getNameSuffixRules, stripNameSuffixes } from "./nameSuffixAPI.js"
 import { normalizeHiddenRules, matchHiddenRule, createKeepFilter } from "./hiddenRules.js"
@@ -237,7 +237,7 @@ export function parseInterfaceTxt({ forTxt = false, content, withStatus = true }
     const lines = (forTxt ? content : markFengshowsLiveUrls(content)).split('\n')
     const groups = {}
     // 只有后台展示配对状态。读一次快照，避免在挂载卷上逐台 stat 节目单和别名表。
-    const playbackIds = withStatus ? getPlaybackChannelIds() : null
+    const epgStatusFor = withStatus ? getPlaybackStatusLookup() : null
     const canonicalMap = withStatus && enableTvgNormalize ? getCanonicalMap() : null
 
     let currentGroup = null
@@ -287,9 +287,8 @@ export function parseInterfaceTxt({ forTxt = false, content, withStatus = true }
           const logo = tvgLogoMatch ? tvgLogoMatch[1] : ''
           // 配对状态（issue #38）：让后台「我的频道」每个频道直接看到节目单 / 台标是否命中，不用逐个点开。
           // 节目单：按订阅实际写出的 tvg-id（开启归一时取规范名）对 playback.xml 的 channel id 判定。
-          const canonical = canonicalMap?.get(normalizeKey(tvgName))
-          const epgId = canonical || tvgName
-          const epgMatched = playbackIds && (playbackIds.has(epgId) || playbackIds.has(channelName))
+          const canonical = canonicalMap?.get(normalizeKey(tvgName || channelName))
+          const epgId = canonical || tvgIdMatch?.[1] || tvgName || channelName
 
           groups[groupName].push({
             id: channelId,
@@ -298,7 +297,7 @@ export function parseInterfaceTxt({ forTxt = false, content, withStatus = true }
             tvgName: tvgName,
             logo,
             ...(isRadio ? { radio: true } : {}),
-            ...(withStatus ? { logoStatus: classifyLogo(logo), epgMatched, epgName: epgMatched ? epgId : '' } : {}),
+            ...(withStatus ? { logoStatus: classifyLogo(logo), ...epgStatusFor(epgId) } : {}),
             url: url,
             // 改写成本机入口前的原地址（自定义源开了「经网络代理转发」/ 最高画质起播等）。后台按原地址
             // 认频道的地方要用它——失效检测报的是原地址，拿去对 url 一个都对不上。没改写过的不带该字段

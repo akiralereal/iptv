@@ -9297,9 +9297,9 @@
             try {
                 console.log('开始加载数据...');
                 
-                // 加载所有频道
-                console.log('请求频道列表...');
-                const channelsRes = await fetch(API_PREFIX + '/api/channels');
+                // 初次加载时只有自定义源的分组下拉框使用这份数据，频道明细由「我的频道」加载。
+                console.log('请求频道分组...');
+                const channelsRes = await fetch(API_PREFIX + '/api/channels?groupsOnly=1');
                 if (!channelsRes.ok) {
                     throw new Error(`频道API请求失败: ${channelsRes.status}`);
                 }
@@ -9366,8 +9366,9 @@
                 // 渲染所有内容
                 console.log('开始渲染页面...');
                 // renderChannels(); // 已移除所有频道UI
-                await loadMyPlaylist(); // 加载我的频道数据（因为默认显示此tab）
+                // 源卡片所需的配置都已就绪，不必等「我的频道」下载和渲染整份列表。
                 renderExternalSources();
+                await loadMyPlaylist();
                 renderSystemConfig();
                 initMiguBookmarklet(); // 初始化咪咕账号获取工具
                 console.log('页面渲染完成');
@@ -12040,8 +12041,8 @@ if(success){
         }
 
         /** 频道是否被逐条隐藏。key 必须带原始分组名——裸 ch.id 匹配不到任何东西（旧 bug）。 */
-        function isChannelHiddenById(groupName, channel) {
-            return (myPlaylistConfig.hiddenChannels || []).includes(`${groupName}::${channel.id}`);
+        function isChannelHiddenById(groupName, channel, hiddenIds) {
+            return hiddenIds.has(`${groupName}::${channel.id}`);
         }
 
         // 分组名里的分隔符：跨过它的前缀才算「一类分组」，免得把「央视」切成「央」这种荒唐前缀。
@@ -12085,13 +12086,14 @@ if(success){
          * 以前它们混在整组条目里，移动后再隐藏的台既没有单独一条、也恢复不出来。
          */
         function hiddenAreaGroups() {
+            const hiddenIds = new Set(myPlaylistConfig.hiddenChannels || []);
             const wholeGroups = (myPlaylistOriginalData || []).filter(g =>
                 !isSystemAnnouncementGroup(g) && isGroupHiddenByConfig(g.name)
             ).map(g => ({ ...g, channels: g.channels.filter(ch => !channelMovedTo(g.name, ch)) }));
             const partialGroups = (myPlaylistOriginalData || []).map(g => {
                 const wholeHidden = isGroupHiddenByConfig(g.name);   // 整组已隐藏：没移走的已在整组条目里，不再重复列
                 const channels = g.channels.filter(ch =>
-                    isChannelHiddenById(g.name, ch) && (!wholeHidden || channelMovedTo(g.name, ch))
+                    isChannelHiddenById(g.name, ch, hiddenIds) && (!wholeHidden || channelMovedTo(g.name, ch))
                 );
                 return channels.length > 0 ? { ...g, channels, isPartialDelete: true } : null;
             }).filter(Boolean);

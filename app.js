@@ -409,7 +409,9 @@ async function handleRequest(req, res) {
       const result = await getChannelsAPI()
       printGreen(`API: 返回 ${result.success ? result.data.length : 0} 个分组`)
       res.writeHead(200, { 'Content-Type': 'application/json;charset=UTF-8' });
-      res.end(JSON.stringify(result.success ? result.data : []));
+      const groups = result.success ? result.data : []
+      const groupsOnly = /[?&]groupsOnly=1(?:&|$)/.test(url)
+      res.end(JSON.stringify(groupsOnly ? groups.map(({ name }) => ({ name })) : groups));
       return
     }
 
@@ -755,7 +757,10 @@ async function handleRequest(req, res) {
         else if (data.action === 'preview') result = { success: true, data: data.suffixes }
         else result = { success: false, message: '未知操作' }
         if (result.success) {
-          const names = parseInterfaceTxt().flatMap(group => group.channels.map(channel => channel.name))
+          // 默认没有后缀规则，打开后台无需为一次空预览解析整份播放列表。
+          const names = result.data?.length
+            ? parseInterfaceTxt({ withStatus: false }).flatMap(group => group.channels.map(channel => channel.name))
+            : []
           result.preview = previewNameSuffixes(names, result.data)
         }
         res.writeHead(result.success ? 200 : 400, { 'Content-Type': 'application/json;charset=UTF-8' });

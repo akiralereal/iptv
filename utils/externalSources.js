@@ -955,6 +955,11 @@ class ExternalSourceManager {
     return Boolean(source?.m3u8Url) && (source.inspectedUrl === source.m3u8Url || source.detectedRadioUrl === source.m3u8Url)
   }
 
+  // 刷新这个源会不会联网：与 updateSource 的分支一致，只有地址已探过的直连源不联网
+  refreshIsOffline(source) {
+    return Boolean(source) && source.mode !== 'subscription' && !source.webUrl && this.directMediaInspected(source)
+  }
+
   /**
    * 更新特定源的 m3u8 链接
    */
@@ -1220,6 +1225,8 @@ class ExternalSourceManager {
         continue
       }
       const before = playlistFingerprint(this.sources.sources[curIndex])
+      // 这一轮要不要联网：地址已探过的直连源只记刷新时间（见 updateSource），不发任何请求
+      const offline = this.refreshIsOffline(this.sources.sources[curIndex])
       const result = await this.updateSource(curIndex)
       results.push({
         index: curIndex,
@@ -1229,8 +1236,8 @@ class ExternalSourceManager {
         changed: playlistFingerprint(this.relocateSource(source)) !== before,
       })
 
-      // 避免请求过快，添加延迟
-      if (i < snapshot.length - 1) {
+      // 避免请求过快，添加延迟。这个源没联网就不用等：几百个直连源时，光这 2 秒一轮就要等好几分钟
+      if (!offline && i < snapshot.length - 1) {
         await new Promise(resolve => setTimeout(resolve, 2000))
       }
     }

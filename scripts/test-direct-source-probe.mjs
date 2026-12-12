@@ -79,6 +79,25 @@ try {
   assert.equal(saves, 1)
   ok('保存直连源（后台 detectDirectIndex）时照旧总是探并存盘')
 
+  // 「更新全部」：源与源之间的 2 秒只在这个源联了网之后等。三个地址都探过的直连源一轮不该等 4 秒
+  let start = Date.now()
+  let results = await external.updateAllSources()
+  assert.equal(results.length, 3)
+  assert.ok(results.every(result => result.success))
+  assert.ok(Date.now() - start < 1500, `全是不联网的直连源，一轮用了 ${Date.now() - start} ms`)
+  assert.equal(hits['/live2.m3u8'], 2)
+  assert.equal(hits['/dead.m3u8'], 1)
+  ok('「更新全部」里不联网的直连源之间不再等 2 秒')
+
+  // 联了网的源之后照旧隔开：第一个源换了地址要重新探，之后等 2 秒再处理下一个
+  external.setM3u8Url(0, origin + '/live3.m3u8')
+  start = Date.now()
+  results = await external.updateAllSources()
+  assert.equal(results.length, 3)
+  assert.equal(hits['/live3.m3u8'], 1)
+  assert.ok(Date.now() - start >= 1900, `联网的源之后应等 2 秒，一轮只用了 ${Date.now() - start} ms`)
+  ok('联了网的源之后照旧等 2 秒')
+
   console.log(`全部通过（${passed} 项）`)
 } finally {
   server.closeAllConnections()

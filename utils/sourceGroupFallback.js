@@ -52,7 +52,7 @@ export function matchFallbackByMap(sourceIds, map) {
 
 let _cache = { sig: null, map: null }
 
-function getFallbackMap() {
+export function getFallbackMap() {
   const sig = String(safeMtime(SOURCES_PATH))
   if (_cache.sig === sig && _cache.map) return _cache.map
   let map = new Map()

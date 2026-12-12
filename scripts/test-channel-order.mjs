@@ -33,6 +33,18 @@ check('不在顺序表里、也没有同名的：按原相对顺序排到组尾�
   assert.deepEqual(ids(sortChannelsByOrder(list, ['G::b', 'G::a'])), ['b', 'a', 'x', 'y'])
 })
 
+check('大组一半有手动顺序、一半为新台：按原顺序追加，不逐条倒查整组', () => {
+  let reads = 0
+  const list = Array.from({ length: 10000 }, (_, id) => ({
+    originalGroup: 'G', id,
+    get name() { reads++; return '频道' + id },
+  }))
+  const ranked = list.slice(0, 5000).reverse()
+  const result = sortChannelsByOrder(list, ranked.map(c => 'G::' + c.id))
+  assert.deepEqual(ids(result), ids([...ranked, ...list.slice(5000)]))
+  assert.ok(reads < list.length * 10, '频道名称读取次数应随列表长度线性增长')
+})
+
 check('换了地址的同名线路：紧跟在已排好的同名线路后面，不掉到组尾', () => {
   const list = [ch('c1', 'CCTV1'), ch('c2', 'CCTV2'), ch('c3', 'CCTV3'), ch('c1new', 'CCTV1')]
   assert.deepEqual(ids(sortChannelsByOrder(list, ['G::c2', 'G::c1', 'G::c3'])), ['c2', 'c1', 'c1new', 'c3'])

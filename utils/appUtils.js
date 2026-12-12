@@ -287,7 +287,7 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
         getNameSuffixRules().length > 0 ||       // 去掉名称后缀：同为全局规则
         hasSourceFallbackGroups())) {
         printGrey("应用播放列表自定义配置")
-        const groups = parseInterfaceTxt({ forTxt: url === "/txt", content: radioMode ? result.content : undefined })
+        const groups = parseInterfaceTxt({ forTxt: url === "/txt", content: url === "/txt" ? undefined : result.content, withStatus: false })
         const configuredGroups = applyConfig(groups, config)
         result.content = url === "/txt" ? generateTxt(configuredGroups) : generateM3u8(configuredGroups)
       }

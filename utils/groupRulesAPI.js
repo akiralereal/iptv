@@ -45,9 +45,9 @@ export function getKeywordGroupRules() {
 }
 
 // 勾了「组内按关键字顺序排列」的分组 → 关键字（同名规则只认第一条，与首条命中胜一致）
-export function getKeywordSortGroups() {
+export function getKeywordSortGroups(rules = getKeywordGroupRules()) {
   const map = new Map()
-  for (const r of getKeywordGroupRules()) {
+  for (const r of rules) {
     if (r.sortByKeywords && !map.has(r.group)) map.set(r.group, r.keywords)
   }
   return map

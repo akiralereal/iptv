@@ -5157,7 +5157,7 @@
                         </div>
                         <label style="display:flex; align-items:center; gap:6px; white-space:nowrap;">
                             <input type="checkbox" id="epgEnabled" onchange="setEpgEnabled(this.checked)">
-                            启用 EPG 聚合
+                            启用外部 EPG 聚合
                         </label>
                     </div>
                     <div style="margin-top:12px;">
@@ -5166,6 +5166,13 @@
 
                     <div id="epgSourceList" style="margin-top:14px;"></div>
 
+                    <details id="epgOfficialSettings" style="margin-top:16px; padding:12px 0; border-top:1px solid var(--ui-line); border-bottom:1px solid var(--ui-line);" hidden>
+                        <summary style="cursor:pointer; font-weight:600;">独立保留模块官方节目单 <span id="epgOfficialCount" style="color:var(--ui-subtle); font-weight:400;"></span></summary>
+                        <div class="system-config-hint">关闭直播模块后，勾选的模块仍会为播放列表中同名的频道补充节目单。只列出支持独立节目单的模块，不添加直播线路。关闭外部 EPG 聚合也有效。</div>
+                        <input type="search" id="epgOfficialSearch" aria-label="搜索节目单模块" placeholder="搜索模块名称或 ID" oninput="filterOfficialEpgModules()" style="width:100%; max-width:320px; margin:8px 0;">
+                        <fieldset id="epgOfficialList" aria-label="保留官方节目单的模块" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap:6px 12px; min-width:0; border:0; padding:0; margin:0; max-height:260px; overflow:auto;"></fieldset>
+                        <div class="system-config-hint" id="epgOfficialEmpty" hidden>没有匹配的模块</div>
+                    </details>
 
                     <div style="margin-top:14px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         <button class="btn btn-sm" onclick="refreshEpgNow()">立即刷新并应用</button>
@@ -7768,6 +7775,7 @@
                     if (!Array.isArray(epgConfig.sources)) epgConfig.sources = [];
                     // 只有 GET 会带 legacyUrls；增删改的响应不带，沿用上次的清单（它不会变）
                     if (Array.isArray(payload.legacyUrls)) epgLegacyUrls = payload.legacyUrls;
+                    if (Array.isArray(payload.officialModules)) epgOfficialModules = payload.officialModules;
                     if (typeof payload.defaultUrl === 'string') epgDefaultUrl = payload.defaultUrl;
                     renderEpgSources();
                 }
@@ -7781,6 +7789,48 @@
         // 源列表里只看得到一个偏低的「已匹配」数字或一行失败状态，看不出原因。
         let epgLegacyUrls = [];
         let epgDefaultUrl = '';
+        let epgOfficialModules = [];
+
+        function filterOfficialEpgModules() {
+            const query = document.getElementById('epgOfficialSearch').value.trim().toLowerCase();
+            let visible = 0;
+            for (const label of document.getElementById('epgOfficialList').children) {
+                const match = (label.textContent + ' ' + label.firstElementChild.value).toLowerCase().includes(query);
+                label.style.display = match ? 'flex' : 'none';
+                if (match) visible++;
+            }
+            document.getElementById('epgOfficialEmpty').hidden = visible > 0;
+        }
+
+        function renderOfficialEpgModules() {
+            const selected = new Set(epgConfig.officialModules || []);
+            document.getElementById('epgOfficialSettings').hidden = !epgOfficialModules.length;
+            const list = document.getElementById('epgOfficialList');
+            list.innerHTML = epgOfficialModules.map(m => `
+                <label style="align-items:center; gap:6px; padding:5px 0; cursor:pointer;">
+                    <input type="checkbox" value="${escapeHtml(m.id)}" ${selected.has(m.id) ? 'checked' : ''} onchange="setOfficialEpgModule(this)">
+                    ${escapeHtml(m.name)}
+                </label>`).join('');
+            document.getElementById('epgOfficialCount').textContent = '已选 ' + list.querySelectorAll(':checked').length + ' 个';
+            filterOfficialEpgModules();
+        }
+
+        async function setOfficialEpgModule(input) {
+            const list = document.getElementById('epgOfficialList');
+            list.disabled = true;
+            try {
+                const r = await epgPost({ action: 'setOfficialModule', id: input.value, enabled: input.checked });
+                if (!r.success) throw new Error(r.message || '保存失败');
+                epgConfig.officialModules = r.data.officialModules;
+                document.getElementById('epgOfficialCount').textContent = '已选 ' + list.querySelectorAll(':checked').length + ' 个';
+                toastSaved();
+            } catch (e) {
+                input.checked = !input.checked;
+                showStatus(e.message || '保存失败', 'error');
+            } finally {
+                list.disabled = false;
+            }
+        }
         function epgLegacyHint(s) {
             if (!s || !epgLegacyUrls.includes(String(s.url || '').trim())) return '';
             const suggest = epgDefaultUrl ? `建议把地址改成 <code>${escapeHtml(epgDefaultUrl)}</code>，或` : '建议';
@@ -7800,13 +7850,14 @@
 
         function renderEpgSources() {
             renderAlerts();   // EPG 源的失败 / 停用老源提醒
+            renderOfficialEpgModules();
             const box = document.getElementById('epgSourceList');
             if (!box) return;
             const cb = document.getElementById('epgEnabled');
             if (cb) cb.checked = epgConfig.enabled !== false;
             const sources = epgConfig.sources || [];
             if (!sources.length) {
-                box.innerHTML = '<div class="system-config-hint" style="margin:0;">暂无 EPG 源，点上方「＋ 添加 EPG 源」添加。</div>';
+                box.innerHTML = '<div class="system-config-hint" style="margin:0;">暂无外部 EPG 源，点上方「＋ 添加 EPG 源」添加。</div>';
                 return;
             }
             box.innerHTML = sources.map((s, i) => `
@@ -7840,7 +7891,7 @@
 
         async function setEpgEnabled(enabled) {
             const r = await epgPost({ action: 'setEnabled', enabled });
-            if (r.success) { epgConfig = r.data; renderEpgSources(); showStatus(enabled ? '已启用 EPG 聚合' : '已关闭 EPG 聚合', 'success'); }
+            if (r.success) { epgConfig = r.data; renderEpgSources(); showStatus(enabled ? '已启用外部 EPG 聚合' : '已关闭外部 EPG 聚合', 'success'); }
             else { showStatus(r.message || '操作失败', 'error'); loadEpgSources(); }
         }
 

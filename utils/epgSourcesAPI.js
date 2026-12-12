@@ -4,6 +4,7 @@
 // 复用 epgAggregator 的 loadEpgConfig / saveEpgConfig 保证读写一致。
 
 import { loadEpgConfig, saveEpgConfig, BUILT_IN_EPG_SOURCES, LEGACY_EPG_SOURCE_URLS } from "./epgAggregator.js"
+import { listModules } from "../extractors/registry.js"
 
 function trimStr(v) {
   return typeof v === 'string' ? v.trim() : ''
@@ -26,13 +27,31 @@ export function getEpgSourcesAPI() {
     // 用户改过名字的那条会被当成自定义源留在原地——它要么已经退化（51zmt，issue #124）、要么
     // 停止免费下载（erw），而界面上除了「已匹配」数字偏低或一行失败状态看不出原因。
     // 把清单交给前端，让它在源列表里明说。现在没有内置默认源，defaultUrl 为空。
-    return { success: true, data: loadEpgConfig(), legacyUrls: LEGACY_EPG_SOURCE_URLS, defaultUrl: BUILT_IN_EPG_SOURCES[0]?.url || '' }
+    const officialModules = listModules().filter(m => m.epg).map(({ id, name }) => ({ id, name }))
+    return { success: true, data: loadEpgConfig(), officialModules, legacyUrls: LEGACY_EPG_SOURCE_URLS, defaultUrl: BUILT_IN_EPG_SOURCES[0]?.url || '' }
   } catch (error) {
     return { success: false, message: error.message }
   }
 }
 
-// 开/关 EPG 聚合总开关（写入 epg-sources.json 的 enabled）
+// 只改节目单选择，不触碰直播模块的开关、账号或抓取任务。
+export function setOfficialEpgModuleAPI(id, enabled) {
+  try {
+    if (!listModules().some(m => m.id === id && m.epg)) return { success: false, message: '该模块不支持独立节目单' }
+    if (typeof enabled !== 'boolean') return { success: false, message: '请选择是否保留节目单' }
+    const config = loadEpgConfig()
+    const selected = new Set(config.officialModules)
+    if (enabled) selected.add(id)
+    else selected.delete(id)
+    config.officialModules = [...selected]
+    if (!saveEpgConfig(config)) return { success: false, message: '节目单选择保存失败，请检查配置目录写入权限' }
+    return { success: true, data: config }
+  } catch (error) {
+    return { success: false, message: error.message }
+  }
+}
+
+// 开/关外部 EPG 聚合（写入 epg-sources.json 的 enabled）
 export function setEpgEnabledAPI(enabled) {
   try {
     const config = loadEpgConfig()

@@ -67,7 +67,7 @@ function migrateLegacySources(config) {
 }
 
 function defaultConfig() {
-  return { enabled: true, sources: BUILT_IN_EPG_SOURCES.map(s => ({ ...s })) }
+  return { enabled: true, sources: BUILT_IN_EPG_SOURCES.map(s => ({ ...s })), officialModules: [] }
 }
 
 // 加载 EPG 源配置；缺失则写入内置默认（实现「默认全自动」）。
@@ -83,6 +83,7 @@ function loadEpgConfig() {
     if (typeof parsed !== 'object' || parsed === null) throw new Error('格式非对象')
     if (typeof parsed.enabled !== 'boolean') parsed.enabled = true
     if (!Array.isArray(parsed.sources)) parsed.sources = []
+    if (!Array.isArray(parsed.officialModules)) parsed.officialModules = []
     if (migrateLegacySources(parsed)) {
       saveEpgConfig(parsed)
       printBlue('已移除停用的内置默认 EPG 源（erw 10 月 1 日起停止免费下载）：节目单改由咪咕与各模块官方接口提供，需要更多覆盖可在后台「EPG 聚合」自己加源')
@@ -97,8 +98,10 @@ function loadEpgConfig() {
 function saveEpgConfig(config) {
   try {
     writeJsonFileSync(EPG_SOURCES_PATH, config)
+    return true
   } catch (e) {
     printRed(`保存 EPG 源配置失败: ${e.message}`)
+    return false
   }
 }
 

@@ -28,7 +28,7 @@ import { getChannelsAPI, getExternalSourcesAPI, saveExternalSourcesAPI,
          addExternalSourceAPI, removeExternalSourceAPI, updateExternalSourceAPI,
          setExternalSourceM3u8API, importSubscriptionAPI, parseLocalContentAPI,
          uploadLogoAPI, removeLogoAPI, copyChannelToGroupsAPI, getBuiltInSourcesAPI } from "./utils/adminAPI.js";
-import { getEpgSourcesAPI, setEpgEnabledAPI, addEpgSourceAPI, updateEpgSourceAPI,
+import { getEpgSourcesAPI, setEpgEnabledAPI, setOfficialEpgModuleAPI, addEpgSourceAPI, updateEpgSourceAPI,
          removeEpgSourceAPI, expireEpgSourcesAPI } from "./utils/epgSourcesAPI.js";
 import { userManager, viewerIp } from "./utils/userManager.js";
 import { authFailLogLine } from "./utils/authFailLog.js";
@@ -599,6 +599,7 @@ async function handleRequest(req, res) {
         let result
         switch (data.action) {
           case 'setEnabled': result = setEpgEnabledAPI(data.enabled); break
+          case 'setOfficialModule': result = setOfficialEpgModuleAPI(data.id, data.enabled); break
           case 'add': result = addEpgSourceAPI(data.source); break
           case 'update': result = updateEpgSourceAPI(data.index, data.fields || {}); break
           case 'remove': result = removeEpgSourceAPI(data.index); break

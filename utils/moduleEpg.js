@@ -10,7 +10,8 @@
 
 import { appendFileSync } from './fileUtil.js'
 import { listModules, resolverFor, sourceIdOf } from '../extractors/registry.js'
-import { normalizeKey } from './channelNormalize.js'
+import { getCanonicalMap, normalizeKey } from './channelNormalize.js'
+import { enableTvgNormalize } from '../config.js'
 import { epgChannelId } from './epgAggregator.js'
 import { channelXml, mapSettled, providerProgrammes } from './epgXmltv.js'
 import { proxyAwareFetch } from './systemProxy.js'
@@ -33,6 +34,9 @@ export async function appendModuleEpg(playbackBakPath, channels, coveredKeys, {
   timeoutMs = 10000,
   // 让给「优先于官方节目单」外部源的频道归一 key
   skipKeys = new Set(),
+  // 用户单独保留的官方节目单只匹配实际输出的频道，不需要启用或抓取直播模块
+  officialModuleIds = [],
+  playlistChannelNames = [],
   // 按 ref / 来源找模块；测试注入假模块用
   resolveModule = resolverFor,
   moduleForSource = sourceId => listModules().find(module => sourceIdOf(module.id) === sourceId),
@@ -42,6 +46,28 @@ export async function appendModuleEpg(playbackBakPath, channels, coveredKeys, {
   // 按播放列表顺序逐个试，前一个官方没发或没取到才轮到下一个
   //（央视频的国学频道没有节目单文件，河南模块的有）
   const groups = new Map()
+  // 仅在用户开启独立匹配时读一次别名表。按输出 tvg-id 分组，避免别名和本名各抓一遍。
+  const selected = officialModuleIds.length
+    ? listModules().filter(m => m.epg && officialModuleIds.includes(m.id)) : []
+  const aliases = selected.length && enableTvgNormalize ? getCanonicalMap() : null
+  const canonicalKey = key => aliases?.has(key) ? normalizeKey(aliases.get(key)) : key
+  const covered = aliases ? new Set([...coveredKeys].map(canonicalKey)) : coveredKeys
+  function addCandidate(module, key, name) {
+    const rawKey = normalizeKey(name)
+    const normKey = canonicalKey(rawKey)
+    if (key == null || !normKey || covered.has(normKey) || skipKeys.has(normKey) || skipKeys.has(rawKey)) return
+    let group = groups.get(normKey)
+    if (!group) {
+      group = { normKey, names: new Set(), candidates: [] }
+      groups.set(normKey, group)
+    }
+    group.names.add(name)
+    // 同一个模块既开着直播又保留了节目单时也只取一次
+    const provider = module.epg
+    if (!group.candidates.some(c => c.provider === provider && c.key === key)) {
+      group.candidates.push({ module, provider, key })
+    }
+  }
   for (const { ref, sourceId, name } of channels) {
     const module = ref != null ? resolveModule(ref) : moduleForSource(sourceId)
     const provider = module?.epg
@@ -56,17 +82,37 @@ export async function appendModuleEpg(playbackBakPath, channels, coveredKeys, {
       keysByProvider.set(provider, keys)
     }
     const key = ref != null ? keys.byRef.get(ref) : keys.byName.get(name)
-    const normKey = normalizeKey(name)
-    if (key == null || !normKey || coveredKeys.has(normKey) || skipKeys.has(normKey)) continue
-    let group = groups.get(normKey)
-    if (!group) {
-      group = { normKey, names: new Set(), candidates: [] }
-      groups.set(normKey, group)
+    addCandidate(module, key, name)
+  }
+  // 先试频道自身的来源。其余按注册顺序逐个补，只读静态频道表，不走直播模块的 extract / resolve。
+  if (selected.length && playlistChannelNames.length) {
+    const namesByKey = new Map()
+    for (const name of new Set(playlistChannelNames)) {
+      const k = canonicalKey(normalizeKey(name))
+      if (!k || covered.has(k) || skipKeys.has(k)) continue
+      if (!namesByKey.has(k)) namesByKey.set(k, [])
+      namesByKey.get(k).push(name)
     }
-    group.names.add(name)
-    // 换过分组、多个档共用的同一频道只取一次
-    if (!group.candidates.some(c => c.provider === provider && c.key === key)) {
-      group.candidates.push({ module, provider, key })
+    for (const module of selected) {
+      try {
+        const matches = new Map()
+        for (const channel of module.epg.channels()) {
+          const k = canonicalKey(normalizeKey(channel.name))
+          if (!namesByKey.has(k)) continue
+          if (!matches.has(k)) matches.set(k, [])
+          matches.get(k).push(channel)
+        }
+        for (const [k, channels] of matches) {
+          const names = namesByKey.get(k)
+          // 「广东移动」和「广东4K超高清」会归一成同一个 key。能精确命中时只认该频道。
+          const exact = channels.find(ch => names.includes(ch.name)) || channels.find(ch => aliases?.get(k) === ch.name)
+          for (const channel of (exact ? [exact] : channels)) {
+            for (const name of names) addCandidate(module, channel.key, name)
+          }
+        }
+      } catch (error) {
+        printYellow(`模块「${module.name}」独立节目单频道表读取失败：${error.message}`)
+      }
     }
   }
   const jobs = [...groups.values()]

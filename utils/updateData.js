@@ -5,7 +5,7 @@ import { getExtractorManager, getModuleConfig } from "./extractorManager.js"
 import { appendFile, appendFileSync, copyFileSync, renameFileSync, writeFile, writeFileSync } from "./fileUtil.js"
 import { pastShanghaiDays, updatePlaybackData } from "./playback.js"
 import { createEpgHistory } from "./epgHistory.js"
-import { aggregateExternalEpg, loadOverrideKeys } from "./epgAggregator.js"
+import { aggregateExternalEpg, loadEpgConfig, loadOverrideKeys } from "./epgAggregator.js"
 import { appendModuleEpg } from "./moduleEpg.js"
 import { normalizeKey, logoMatchName } from "./channelNormalize.js"
 import { ensureLogoIndex, resolveLibraryLogo } from "./logoLibrary.js"
@@ -604,9 +604,12 @@ async function updateTV(hours, options = {}) {
     } catch (e) {
       printYellow(`往日节目单存盘失败（不影响本轮节目单，下一轮会重取）: ${e.message}`)
     }
-    // 模块自带的官方节目单：补咪咕没覆盖的模块频道。失败不影响基础节目单。
+    // 频道自身的官方节目单优先，再用用户单独保留的模块节目单补其他来源的同名频道。
     try {
-      await appendModuleEpg(playbackFile, moduleEpgChannels, epgCoveredKeys, { skipKeys: epgOverrideKeys })
+      await appendModuleEpg(playbackFile, moduleEpgChannels, epgCoveredKeys, {
+        skipKeys: epgOverrideKeys,
+        officialModuleIds: loadEpgConfig().officialModules, playlistChannelNames,
+      })
     } catch (e) {
       printYellow(`模块节目单失败（不影响基础节目单）: ${e.message}`)
     }

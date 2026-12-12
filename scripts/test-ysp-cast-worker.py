@@ -1,8 +1,11 @@
 """No sockets, browser, credentials or official requests: exercise the worker boundary."""
+import argparse
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
 import threading
+import time
 import types
 import unittest
 
@@ -55,6 +58,52 @@ class WorkerTest(unittest.TestCase):
             resolver.is_channel_in_cooldown = lambda slug: True
             handler.do_GET()
             self.assertEqual(state.channel_failures['cctv8k'][2], 1)
+        finally:
+            pool.close()
+
+    def test_ticket_timing_and_previous_ticket_through_failed_refresh(self):
+        engine = worker.load_engine()
+        pool = worker.configure(engine)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                args = argparse.Namespace(timeout=5.0, insecure_tls=False, meta_json=str(Path(tmp) / 'none.json'),
+                                          cache_ttl=60.0, stale_while_refresh_ttl=0.0, refresh_error_cooldown=5.0)
+                resolver = engine.Resolver(args)
+            # Fewer tickets: the 60 s engine default hits the per-device limit with three channels.
+            self.assertEqual((args.cache_ttl, args.stale_while_refresh_ttl, args.refresh_error_cooldown),
+                             (600.0, 1800.0, 60.0))
+            calls = []
+            resolver.fetch_channel_playlist = lambda slug, host, proto: calls.append(slug) or '#EXTM3U\n#EXTINF:4,\n/proxy.ts?token=t\n'
+            resolver.is_channel_in_cooldown = lambda slug: True
+            engine.resolver = resolver
+            engine.resolver_ready = lambda: True
+            handler = object.__new__(engine.Handler)
+            handler.headers = {'Host': '127.0.0.1:12345'}
+            output = []
+            handler._send = lambda status, *args, **kwargs: output.append(status)
+            now = time.time()
+            # A background refresh failed (cooldown recorded) but the previous ticket still plays.
+            resolver.state.cache['cctv5'] = engine.ChannelEntry(
+                channel='cctv5', final_url='https://example.invalid/live.m3u8', expires_at=now - 60)
+            handler.path = '/cctv5.m3u8'; handler.do_GET()
+            self.assertEqual(output[-1], 200); self.assertEqual(calls, ['cctv5'])
+            # Past the stale window, or no ticket at all: the cooldown refuses as before.
+            resolver.state.cache['cctv5'].expires_at = now - 1801
+            handler.do_GET()
+            self.assertEqual(output[-1], 503); self.assertEqual(calls, ['cctv5'])
+            handler.path = '/cctv1.m3u8'; handler.do_GET()
+            self.assertEqual(output[-1], 503)
+            # A ticket failure the engine already counted is not counted a second time
+            # (that made the first failure wait the 60 s second-failure cooldown).
+            resolver.is_channel_in_cooldown = lambda slug: False
+
+            def engine_failure(slug, host, proto):
+                resolver.state.channel_failures[slug] = (time.time(), 'VDN', 1)
+                raise engine.YsptpError('VDN did not return final URL')
+            resolver.fetch_channel_playlist = engine_failure
+            handler.path = '/cctv13.m3u8'; handler.do_GET()
+            self.assertEqual(output[-1], 503)
+            self.assertEqual(resolver.state.channel_failures['cctv13'][2], 1)
         finally:
             pool.close()
 

@@ -24,6 +24,8 @@ const RESPONSE_HEADERS = new Set(['content-type', 'content-length', 'content-ran
 const MIME = 'application/vnd.apple.mpegurl'
 // 原方案的普通台停止取清单多久后，才算停播、下次开按新设置走投屏（播放器重取间隔是几秒到十来秒）
 const ORIGINAL_GRACE_MS = 30000
+// 某台投屏取流失败后多久内，新开这台改走原方案（worker 的频道冷却最长 120 秒）
+const CAST_FALLBACK_MS = 120000
 const reply = (status, body = '', type = MIME) => ({ status, body,
   headers: { 'Content-Type': type, 'Cache-Control': 'no-store', 'Content-Length': Buffer.byteLength(body) } })
 const failure = (status, body) => reply(status, body, 'text/plain;charset=utf-8')
@@ -56,6 +58,17 @@ export function createCastGateway({ worker = new CastProcess(), resolveMain,
     if (now() - seen > ORIGINAL_GRACE_MS) { originalLive.delete(key); return false }
     noteOriginal(ref, method, client)
     return true
+  }
+  // 投屏起不来（找不到 Python、刚启动失败）或这台刚取流失败（设备并发满 6 台、冷却中）时，
+  // 新开的播放改走原方案，不再给一个必然 503 的投屏地址；正在播的不受影响（子清单已固定来源）。
+  const castFailedAt = new Map()
+  const castDown = ref => worker.available?.() === false || now() - (castFailedAt.get(ref) ?? -Infinity) < CAST_FALLBACK_MS
+  const fallbackLogged = new Map()
+  function logFallback(ref) {
+    const at = now()
+    if (at - (fallbackLogged.get(ref) ?? -Infinity) < CAST_FALLBACK_MS) return
+    fallbackLogged.set(ref, at)
+    log(`${ref} 投屏暂不可用，新开改走原方案`)
   }
   async function open(base, path, headers, method = 'GET') {
     const target = new URL(base)
@@ -122,6 +135,12 @@ export function createCastGateway({ worker = new CastProcess(), resolveMain,
     if (!path.startsWith('/ysp-cast/')) {
       if (!routesRef(ref, config)) { noteOriginal(ref, method, client); return null }
       if (stillOnOriginal(ref, method, client)) return null
+      // 普通台交回原方案的通用流程，并按原方案记下，播着时投屏恢复了也不中途换
+      if (!UHD_REFS.includes(ref) && castDown(ref)) {
+        if (method === 'GET') logFallback(ref)
+        noteOriginal(ref, method, client)
+        return null
+      }
     }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) return failure(405, '只支持 GET/HEAD/OPTIONS')
     if (method === 'OPTIONS') return reply(204)
@@ -142,8 +161,11 @@ export function createCastGateway({ worker = new CastProcess(), resolveMain,
           body, dispose: () => { body.destroy(); res.destroy(); req.destroy() } }
       }
       if (!route) {
-        // Only the three UHD channels reach here under 'main'; the rest returned null above.
-        const source = config.uhdSource === 'main' ? 'main' : 'cast'
+        // Only the three UHD channels reach here under 'main' or while the cast source is
+        // down (they fall back to the original 1080p source); the rest returned null above.
+        const down = config.uhdSource !== 'main' && castDown(ref)
+        if (down) logFallback(ref)
+        const source = config.uhdSource === 'main' || down ? 'main' : 'cast'
         const bandwidth = UHD_REFS.includes(ref) ? 40000000 : 15000000
         // A one-variant master pins this playback to its selected source, without a
         // redirect or a request to either source. Old subscriptions remain valid.
@@ -164,9 +186,11 @@ export function createCastGateway({ worker = new CastProcess(), resolveMain,
       }
       const { text, base } = await playlist(ref, headers)
       const body = rewrite(text, base, ref, accessPrefix)
+      castFailedAt.delete(ref)
       log(`${ref} 投屏清单 ${now() - started}ms`)
       return reply(200, body)
     } catch {
+      if (route?.[1] === 'cast') castFailedAt.set(ref, now())
       log(`${token ? asset.ref : ref} 投屏入口失败 ${now() - started}ms`)
       return failure(503, '投屏来源暂不可用，请稍后重试或在源管理切回原方案')
     }

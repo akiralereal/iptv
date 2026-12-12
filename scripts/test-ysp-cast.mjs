@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { CAST_SLUGS, createCastGateway, routesRef, UHD_REFS } from '../extractors/yangshipin/cast/gateway.js'
 import { CHANNEL_BY_REF } from '../extractors/yangshipin/channels.js'
-import { CastProcess } from '../extractors/yangshipin/cast/process.js'
+import { CastProcess, pythonFound } from '../extractors/yangshipin/cast/process.js'
 import { createAudioVividFilter, filtersResponse, mpegCrc32 } from '../extractors/yangshipin/cast/ts-audio-filter.js'
 import { sendLocalMediaResponse } from '../utils/localMediaResponse.js'
 
@@ -185,6 +185,46 @@ test('switching to all does not hand a master playlist to an original-route play
   } finally { await f.close() }
 })
 
+test('cast down: new playbacks fall back to the original source, playing ones keep theirs', async () => {
+  const f = await fixture()
+  const tv = { key: '10.0.0.2|TV' }, phone = { key: '10.0.0.3|Phone' }
+  const all = { uhdSource: 'all' }
+  const entry = (ref, client, config = all) => f.gateway.handle({ path: '/' + ref + '.m3u8', config, client })
+  try {
+    // A failed cast playlist (device quota full, channel cooling down) sends new opens of
+    // that channel to the original route; other channels are not affected.
+    f.mode('fail')
+    assert.equal((await f.gateway.handle({ path: '/ysp-cast/cast/ysp-cctv5.m3u8', config: all })).status, 503)
+    assert.equal(await entry('ysp-cctv5', tv), null)
+    assert((await entry('ysp-cctv1', phone)).body.includes('/ysp-cast/cast/ysp-cctv1.m3u8'))
+    // UHD channels fall back to their original 1080p variant.
+    assert.equal((await f.gateway.handle({ path: '/ysp-cast/cast/ysp-cctv8k.m3u8' })).status, 503)
+    assert((await entry('ysp-cctv8k', phone, {})).body.includes('/ysp-cast/main/ysp-cctv8k.m3u8'))
+    // The TV keeps reloading the original media playlist past the fallback window: it stays there.
+    f.mode('ok')
+    for (let i = 0; i < 7; i++) { f.advance(20000); assert.equal(await entry('ysp-cctv5', tv), null) }
+    // A new playback after the window follows the setting again.
+    assert((await entry('ysp-cctv5', phone)).body.includes('/ysp-cast/cast/ysp-cctv5.m3u8'))
+    // A working cast playlist clears the failure straight away.
+    f.mode('fail'); await f.gateway.handle({ path: '/ysp-cast/cast/ysp-cctv8k.m3u8' })
+    f.mode('ok'); assert.equal((await f.gateway.handle({ path: '/ysp-cast/cast/ysp-cctv8k.m3u8' })).status, 200)
+    assert((await entry('ysp-cctv8k', phone, {})).body.includes('/ysp-cast/cast/ysp-cctv8k.m3u8'))
+    // A failing original route does not count as a cast failure.
+    assert.equal((await f.gateway.handle({ path: '/ysp-cast/main/ysp-cctv4k.m3u8' })).status, 200)
+  } finally { await f.close() }
+  // Worker that cannot start (no Python): every cast channel opens on the original source.
+  let ensured = 0
+  const down = createCastGateway({
+    worker: { ensure: async () => { ensured++; throw new Error('no python') }, touch() {}, close: async () => {}, available: () => false },
+    resolveMain: async () => ({ url: 'https://official.test/index.m3u8', manifestText: '#EXTM3U\n#EXTINF:4,\nmain.ts\n' }), log() {},
+  })
+  try {
+    assert.equal(await down.handle({ path: '/ysp-cctv1.m3u8', config: all }), null)
+    for (const ref of UHD_REFS) assert((await down.handle({ path: '/' + ref })).body.includes('/ysp-cast/main/' + ref + '.m3u8'))
+    assert.equal(ensured, 0)
+  } finally { await down.close() }
+})
+
 test('cast auth prefixes, credentials stripped, concurrent ticket deduplication, bytes and Range', async () => {
   const f = await fixture()
   try {
@@ -291,9 +331,19 @@ test('worker lazy single launch, ephemeral loopback, idle exit, bounded failure 
     assert.equal(manager.child, null)
     await manager.ensure(); assert.equal(launches, 2)
     await manager.close(); assert.equal(manager.child, null)
+    assert.equal(new CastProcess({ findPython: () => true }).available(), true, 'idle and never failed: worth trying')
     const missing = new CastProcess({ python: join(dir, 'missing'), startupMs: 50 })
+    assert.equal(missing.available(), false, 'no Python found: not even tried')
     await assert.rejects(missing.ensure(), /Python 3/)
     await assert.rejects(missing.ensure(), /稍后重试/)
+    assert(missing.retryAt - Date.now() <= 30000)
+    // Failing again (broken or too old Python) backs off for ten minutes.
+    missing.retryAt = 0
+    await assert.rejects(missing.ensure(), /Python 3/)
+    assert(missing.retryAt - Date.now() > 500000)
     await missing.close()
+    assert.equal(pythonFound(process.execPath), true)
+    assert.equal(pythonFound('node', { PATH: dirname(process.execPath) }), true)
+    assert.equal(pythonFound('surely-not-a-python-here', { PATH: dir }), false)
   } finally { await manager.close(); rmSync(dir, { recursive: true, force: true }) }
 })

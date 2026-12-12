@@ -1,16 +1,40 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { dataPath } from '../../../utils/paths.js'
 
-/** One lazy worker per server, shared by the three UHD channels. No startup probes. */
+// 启动失败后多久内不再试：头一次 30 秒，连着失败（Python 版本太旧、装坏了）10 分钟
+const RETRY_MS = 30000, REPEATED_RETRY_MS = 600000
+
+/** 能不能在 PATH（或给定的路径）里找到 Python。只看文件在不在，不启动进程。 */
+export function pythonFound(python, env = process.env) {
+  if (/[\\/]/.test(python)) return existsSync(python)
+  const exts = process.platform === 'win32' ? ['', ...(env.PATHEXT || '.EXE').split(';')] : ['']
+  return (env.PATH || '').split(delimiter).some(dir => dir && exts.some(ext => existsSync(join(dir, python + ext))))
+}
+
+/** One lazy worker per server, shared by every channel that plays the cast source. No startup probes. */
 export class CastProcess {
   constructor({ spawnImpl = spawn, fetchImpl = (...args) => fetch(...args),
     python = process.env.YSP_CAST_PYTHON || 'python3', idleMs = 180000,
-    startupMs = 45000, stateDir = dataPath('yangshipin/cast-device') } = {}) {
-    Object.assign(this, { spawnImpl, fetchImpl, python, idleMs, startupMs, stateDir })
-    this.child = null; this.base = ''; this.starting = null; this.retryAt = 0
-    this.lastUsed = 0; this.timer = null; this.generation = 0
+    startupMs = 45000, stateDir = dataPath('yangshipin/cast-device'), findPython = pythonFound } = {}) {
+    Object.assign(this, { spawnImpl, fetchImpl, python, idleMs, startupMs, stateDir, findPython })
+    this.child = null; this.base = ''; this.starting = null; this.retryAt = 0; this.failures = 0
+    this.lastUsed = 0; this.timer = null; this.generation = 0; this.pythonCheck = null
+  }
+  /**
+   * 现在打开投屏频道有没有指望：找不到 Python、或刚启动失败还在等重试时为 false，
+   * 网关据此让新开的频道直接走原方案。不启动进程；找 Python 的结果缓存 10 分钟。
+   */
+  available() {
+    if (this.base || this.starting) return true
+    if (Date.now() < this.retryAt) return false
+    if (!this.pythonCheck || Date.now() - this.pythonCheck.at > 600000) {
+      this.pythonCheck = { at: Date.now(), found: this.findPython(this.python) }
+    }
+    return this.pythonCheck.found
   }
   touch() {
     this.lastUsed = Date.now()
@@ -29,10 +53,14 @@ export class CastProcess {
     const generation = this.generation
     const task = this.start(generation)
     this.starting = task
-    try { return await task }
-    catch {
+    try {
+      const base = await task
+      this.failures = 0
+      return base
+    } catch {
       await this.close()
-      this.retryAt = Date.now() + 30000
+      this.failures++
+      this.retryAt = Date.now() + (this.failures > 1 ? REPEATED_RETRY_MS : RETRY_MS)
       throw new Error('投屏服务未就绪，请检查 Python 3 或切回原方案')
     } finally { if (this.starting === task) this.starting = null }
   }

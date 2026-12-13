@@ -61,11 +61,23 @@ export function channelXml(id, programmes) {
  * 按提供者声明的天数取一个频道的节目，合并、去重、按开始时间排好。
  * 单天失败不连累其它天；所有天都失败才抛，由调用方计数。
  */
-export async function providerProgrammes(provider, key, { now = Date.now(), fetchImpl, timeoutMs } = {}) {
+export async function providerProgrammes(provider, key, { now = Date.now(), fetchImpl, timeoutMs, history } = {}) {
   const days = shanghaiDays(now, provider.days || 1)
-  const settled = await Promise.allSettled(days.map(day => provider.programmes(key, day, { fetchImpl, timeoutMs })))
+  const getDay = day => provider.programmes(key, day, { fetchImpl, timeoutMs })
+  const settled = await Promise.allSettled(days.map(getDay))
   const failed = settled.filter(result => result.status === 'rejected')
   if (failed.length === settled.length) throw failed[0].reason
+  // 跟咪咕一样，历史记录不能独自占住整台，今天有表才补往日。按日串行补缺，避免突发请求。
+  if (provider.pastDays && settled[0].value?.length) {
+    const cutoff = Number(now) - provider.pastDays * DAY_MS
+    const past = await mapSettled(shanghaiDays(cutoff, provider.pastDays), 1, async day => {
+      const cached = history?.get(key, day)
+      const rows = cached || await getDay(day)
+      if (!cached) history?.set(key, day, rows)
+      return rows.filter(item => item.start >= cutoff)
+    })
+    settled.push(...past)
+  }
   const seen = new Set()
   return settled
     .flatMap(result => (result.status === 'fulfilled' ? result.value : []))

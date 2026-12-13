@@ -1,4 +1,4 @@
-// Fixed television scope: no business lives, VOD or replay.
+// Fixed television scope: live and catch-up only.
 // id is the official live resource id, shared by stream resolution (api.js) and the programme guide (epg.js).
 export const CHANNELS = Object.freeze([
   { key: 'info', id: '7c96b084-60e1-40a9-89c5-682b994fb680', name: '凤凰资讯', logo: 'https://q1.fengshows.com/a/2021_22/79dcc3a9da358a3.png' },
@@ -8,6 +8,10 @@ export const CHANNELS = Object.freeze([
 
 /** Channel ref as emitted by buildGroups(); the programme guide keys on the same string. */
 export const channelRef = channel => `fengshows-${channel.key}.flv`
+
+export const replayRef = channel => `fengshows-${channel.key}-replay`
+export const REPLAY_DAYS = 3
+export const REPLAY_API = 'https://m.fengshows.com/api/v3/'
 
 // TiviMate 5.3.3 把以 .flv 结尾的地址归为电影。只标记 M3U 里本模块的本机播放地址。
 export function markFengshowsLiveUrls(m3u) {

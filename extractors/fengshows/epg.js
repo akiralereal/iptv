@@ -13,7 +13,7 @@
  * 和取流链路没有任何共享状态：只用频道表 channels.js 和调用方注入的 fetch，
  * 不 import 项目里的其它模块——整份连同 channels.js 拿出去就能单独产出节目单。
  */
-import { CHANNELS, channelRef } from './channels.js'
+import { CHANNELS, channelRef, REPLAY_DAYS, REPLAY_API } from './channels.js'
 
 export const EPG_API = 'https://api.fengshows.cn/live/'
 // 与取流一致的官网客户端标识
@@ -60,7 +60,7 @@ export function parseProgrammes(payload, day) {
     // 下架的条目官网不显示
     if (!title || row?.available === 0 || (row?.type != null && row.type !== 'schedule')) continue
     if (start < range.start || start >= range.end) continue
-    items.push({ title, start })
+    items.push({ title, start, ...(row.is_replayable === false ? { replayable: false } : {}) })
   }
   // 有数据却一条时间都读不出，多半是接口改了格式，报错而不是当成「当天没发」
   if (payload.length && !readable) throw new Error('凤凰卫视节目单数据格式异常')
@@ -68,8 +68,7 @@ export function parseProgrammes(payload, day) {
   items.sort((a, b) => a.start - b.start)
   const unique = items.filter((item, index) => index === 0 || item.start !== items[index - 1].start)
   return unique.map((item, index) => ({
-    title: item.title,
-    start: item.start,
+    ...item,
     stop: unique[index + 1]?.start ?? range.end,
   }))
 }
@@ -103,8 +102,10 @@ async function readCapped(response) {
 }
 
 /** 某台某天（上海日期）的节目表地址；与官网直播页的请求参数一致。 */
-export function scheduleUrl(id, day) {
-  const url = new URL(`${EPG_API}${id}/resources`)
+export function scheduleUrl(id, day, replay = false) {
+  // 回看时和取址走同一个官网入口，避免另一个 API 主机临时不可达时中断播放。
+  const base = replay ? REPLAY_API + 'live/' : EPG_API
+  const url = new URL(`${base}${id}/resources`)
   url.searchParams.set('dir', 'asc')
   url.searchParams.set('date', String(day))
   url.searchParams.set('page', '1')
@@ -116,6 +117,7 @@ export default {
   id: 'fengshows',
   // 今天 + 明天：全量更新默认 8 小时一轮，多备一天，跨零点前后播放器仍有节目可显示
   days: 2,
+  pastDays: REPLAY_DAYS,
 
   /** 本模块哪些频道出节目单：频道 ref、显示名 → 官方直播 id。 */
   channels() {
@@ -123,14 +125,14 @@ export default {
   },
 
   /** 取一个频道某一天（上海日期 YYYYMMDD）的节目，按开始时间升序；官方当天没发返回空数组。 */
-  async programmes(key, day, { fetchImpl = fetch, timeoutMs = 10000 } = {}) {
+  async programmes(key, day, { fetchImpl = fetch, timeoutMs = 10000, replay = false } = {}) {
     if (!ID_RE.test(String(key ?? ''))) throw new Error('凤凰卫视节目单参数非法')
     shanghaiDayRange(day)
 
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const response = await fetchImpl(scheduleUrl(key, day), {
+      const response = await fetchImpl(scheduleUrl(key, day, replay), {
         headers: { Accept: 'application/json', 'fengshows-client': CLIENT },
         // 接口不跳转；真跳了多半是拦截页，按失败处理
         redirect: 'manual',

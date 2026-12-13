@@ -50,7 +50,7 @@ function markManifestResult(key, ok, now = Date.now()) {
 }
 
 const TTL_MS = 10 * 60 * 1000     // 滑动空闲 TTL：活跃请求续期，停播 10 分钟后回收
-const MAX_ENTRIES = 5000          // 一个直播频道 10 分钟约 100 条，这个上限够几十路同放，超出按最早登记淘汰
+export const MAX_ENTRIES = 5000          // 一个直播频道 10 分钟约 100 条，这个上限够几十路同放，超出按最早登记淘汰
 
 // Finite playlists are read once: later segments must survive while that VOD
 // session is active, even when the player never reloads its manifest.

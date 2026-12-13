@@ -89,6 +89,7 @@
  *                                 说明和「测试」里断在代理之后的失败项按它告诉用户往代理规则里加什么
  *   streamType            string  可选；默认 hls，flv 由本机流式代理且不转码。
  *                                 FLV resolve 须返回 validateMediaUrl 校验官方调度跳转。
+ *   hasReplayQuery(query) 可选；同一入口直播为 FLV、回看为 HLS 时供 HEAD 本地探测使用。
  *   streamTypeForConfig(config) 可选；格式由用户选的模块（抖音）按生效配置返回 'hls'/'flv'。
  *                                 只给后台卡片的「占上行」判断用；播放时仍以 resolve 返回的 streamType 为准
  *   forwardsMediaForConfig(config, ref) 可选；频道视频走模块自己的本机媒体路由（handleLocalRequest），
@@ -96,7 +97,7 @@
  *                                 服务器转发（央视频的投屏台、会员频道）。同样只给「占上行」判断用
  *   capabilities.catchup boolean false 表示纯直播，不透传回看查询参数。没接官方回看的模块都要写 false，
  *                                 并给每个频道标 catchup:'none'（见下方频道字段）——订阅头带着咪咕的回看模板，
- *                                 不标的频道会继承它。目前只有咪咕不写；scripts/test-extractors.mjs「回看声明」守门
+ *                                 不标的频道会继承它。true 表示模块自行处理回看参数，未声明的咪咕沿用外壳拼接。
  *   configSchema          array   字段描述，后台据此渲染表单、后端据此校验。值会进请求头的
  *                                 文本字段声明 headerValue: true，保存时去首尾空白、拦下非法字符。
  *                                 字段说明 hint 写一句话的字符串；三条以上要点写成字符串数组，
@@ -180,6 +181,7 @@
  *   epg                   object  可选；模块自带的官方节目单，放在 extractors/<id>/epg.js：
  *       {
  *         days: number                         从今天起取几天（上海日期）
+ *         pastDays?: number                    回看往前补几天，按日缓存，展示时按滚动窗口过滤
  *         channels() → [{ ref, name, key }]    哪些频道有节目单：频道 ref → 平台内部 key
  *         async programmes(key, day, { fetchImpl, timeoutMs }) → [{ title, start, stop }]
  *                                              day 为 YYYYMMDD，start / stop 为毫秒时间戳
@@ -201,7 +203,7 @@
  *   opts       string[]，#EXTVLCOPT 的 key=value，交给 utils/channelOpts.js 渲染
  *   proxyHls   可选；清单和分片都经本机代理
  *   relayHls   可选；只由本机刷新/改写清单，分片仍由播放器直连 CDN
- *   catchup    可选 'none'，显式关闭该台继承订阅头的全局回看能力
+ *   catchup    频道级回看模式，和 catchupDays、catchupSource 一起使用。'none' 关闭回看
  *   trailing   可选 true，海外台：排到所在分组最后，跟在各台官方频道与精选列表等外部订阅
  *              之后（extractors/overseas）
  *   leading    可选 true，打头频道：排到所在分组的模块频道最前（多个时保持原顺序）。给并进

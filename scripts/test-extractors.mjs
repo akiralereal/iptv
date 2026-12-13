@@ -1326,12 +1326,12 @@ try {
     }
   })
 
-  check('★ 回看声明：除咪咕外每个模块都写明 capabilities.catchup: false，频道逐条标 catchup:\'none\'', () => {
+  check('★ 回看声明：纯直播模块都写明 capabilities.catchup: false，频道逐条标 catchup:\'none\'', () => {
     // 订阅头带着咪咕的回看模板（catchup="append"），没标 catchup="none" 的频道都会继承；模块没写
     // capabilities.catchup: false 的，播放时还会把 playbackbegin / playbackend 原样拼到上游地址后面。
     // 2026-11-19 实测 23 个漏了声明的省台、城市台、景观模块：带上参数要么照回直播，要么把地址拼坏（403/404）。
     // 真接了官方回看的模块才加进 SUPPORTS_CATCHUP
-    const SUPPORTS_CATCHUP = ['migu']
+    const SUPPORTS_CATCHUP = ['migu', 'fengshows']
     const undeclared = listModules()
       .filter(module => !SUPPORTS_CATCHUP.includes(module.id) && module.capabilities?.catchup !== false)
       .map(module => module.id)

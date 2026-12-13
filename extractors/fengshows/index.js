@@ -1,12 +1,15 @@
 import { buildGroups, checkToken, claimsRef, credentialRejected, parseToken, resolveChannel } from './api.js'
+import { hasReplayQuery } from './replay.js'
 import epg from './epg.js'
 
 export default {
   id: 'fengshows',
   name: '凤凰卫视',
-  description: '凤凰资讯、凤凰中文、凤凰香港三路官方直播，统一归入香港。游客 480p；登录普通凤凰秀账号可获取 720p，无需付费会员。',
+  description: '凤凰资讯、凤凰中文、凤凰香港三台归入香港，支持约 72 小时回看（480p，无需登录）。游客直播 480p，普通账号直播 720p，无需付费会员。',
   category: 'account',
-  capabilities: { cache: 'disk', resolve: true, epg: true, catchup: false },
+  capabilities: { cache: 'disk', resolve: true, epg: true, catchup: true },
+  catalogVersion: 2,
+  hasReplayQuery,
   streamType: 'flv',
   outputGroupName: '香港',
   defaultRefreshMinutes: 360,

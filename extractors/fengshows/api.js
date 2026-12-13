@@ -1,4 +1,6 @@
-import { CHANNELS, channelRef } from './channels.js'
+import { HEADER_CATCHUP } from '../../utils/channelCatchup.js'
+import { hasReplayQuery, ReplayError, requestReplay } from './replay.js'
+import { CHANNELS, channelRef, replayRef, REPLAY_DAYS, REPLAY_API } from './channels.js'
 import { printYellow } from '../../utils/colorOut.js'
 
 export { CHANNELS }
@@ -68,27 +70,27 @@ export function officialMediaUrl(raw) {
 export function buildGroups() {
   return [{ name: '香港', dataList: CHANNELS.map(channel => ({
     name: channel.name, deferredRef: channelRef(channel),
-    logo: channel.logo, groupTitle: '香港', catchup: 'none',
+    logo: channel.logo, groupTitle: '香港', ...HEADER_CATCHUP, catchupDays: REPLAY_DAYS,
   })) }]
 }
 
 export function claimsRef(ref) {
-  return CHANNELS.some(channel => ref === channelRef(channel))
+  return CHANNELS.some(channel => ref === channelRef(channel) || ref === replayRef(channel))
 }
 
 // 官网的拒绝页与账号失效（业务码 10005）分开处理。只记录请求阶段和状态码，
 // 不把错误页、请求地址或账号头带入日志。
 class ApiResponseError extends Error {
-  constructor(path, status) {
-    const step = path === 'hub/live/auth-url' ? '直播取址' : '频道详情'
+  constructor(path, status, replay) {
+    const step = path === 'hub/live/auth-url' ? (replay ? '回看取址' : '直播取址') : '频道详情'
     const reason = status === 418 ? ' HTTP 418，凤凰秀拒绝了本次请求，请稍后重试'
       : Number.isInteger(status) ? ` HTTP ${status}` : '收到网页，未取得接口数据'
     super(`凤凰秀${step}接口${reason}`)
   }
 }
 
-async function api(path, params, { token, fetchImpl = fetch, timeoutMs = 10000 }) {
-  const url = new URL(path, API)
+async function api(path, params, { token, fetchImpl = fetch, timeoutMs = 10000, replay = false }) {
+  const url = new URL(path, replay ? REPLAY_API : API)
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
   const response = await fetchImpl(url, {
     redirect: 'error', // Account headers must not follow a redirect.
@@ -97,17 +99,17 @@ async function api(path, params, { token, fetchImpl = fetch, timeoutMs = 10000 }
   })
   if (!response.ok) {
     await response.body?.cancel?.().catch(() => {})
-    throw new ApiResponseError(path, response.status)
+    throw new ApiResponseError(path, response.status, replay)
   }
   let body
   try { body = await response.json() }
   catch (error) {
     if (error instanceof SyntaxError && /^text\/html\b/i.test(response.headers?.get('content-type'))) {
-      throw new ApiResponseError(path)
+      throw new ApiResponseError(path, undefined, replay)
     }
     throw error
   }
-  if (String(body?.status) === '10005') throw new TokenRejectedError()
+  if (!replay && String(body?.status) === '10005') throw new TokenRejectedError()
   if (body?.status !== undefined && String(body.status) !== '0') throw new Error('凤凰秀接口拒绝请求')
   return body?.status === undefined ? body : body.data
 }
@@ -133,12 +135,23 @@ async function requestLive(channel, token, base) {
 }
 
 export async function resolveChannel(ref, ctx = {}) {
-  const channel = CHANNELS.find(item => ref === channelRef(item))
+  const channel = CHANNELS.find(item => ref === channelRef(item) || ref === replayRef(item))
   if (!channel) return { url: '', desc: '未知的凤凰卫视直播频道' }
+  const options = { fetchImpl: ctx.fetchImpl, timeoutMs: ctx.timeoutMs || 10000 }
+  if (ref === replayRef(channel) || hasReplayQuery(ctx.query)) {
+    // 回看使用官网已验证的游客档，与直播账号状态相互独立。
+    try {
+      return await requestReplay(channel, ctx.query, { ...options, replay: true }, api, ctx.now)
+    } catch (error) {
+      return {
+        url: '', status: error instanceof ReplayError ? error.status : 502,
+        desc: error instanceof ReplayError ? error.message : safeMessage(error, '凤凰秀回看取流失败，请稍后重试'),
+      }
+    }
+  }
   try {
     let token = parseToken(ctx.config?.token || '')
     if (token && token === rejectedToken) token = ''
-    const options = { fetchImpl: ctx.fetchImpl, timeoutMs: ctx.timeoutMs || 10000 }
     try {
       return await requestLive(channel, token, options)
     } catch (error) {

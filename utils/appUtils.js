@@ -11,12 +11,12 @@ import { hasSourceFallbackGroups } from "./sourceGroupFallback.js";
 import { resolverFor, listModules, hasModule } from "../extractors/registry.js";
 import { getExtractorManager, getModuleConfig } from "./extractorManager.js";
 import { collectOptsUntilUrl, omitPlayerOnlyOpts } from "./channelOpts.js";
-import { normalizeCatchupParams, toShiftCatchupPlaylist } from "./channelCatchup.js";
+import { HEADER_CATCHUP, normalizeCatchupParams, renderCatchupAttrs, toShiftCatchupPlaylist } from "./channelCatchup.js";
 import { fetchUpstreamResponse } from "./hlsProxy.js";
 import { checkModuleBurst } from "./clientScanGuard.js";
 import { isLanHostHeader, proxiedPublicBase } from "./publicOrigin.js";
 import miguDanmaku from "../extractors/migu/danmaku.js";
-import { markFengshowsLiveUrls } from "../extractors/fengshows/channels.js";
+import { CHANNELS as phoenixChannels, channelRef, markFengshowsLiveUrls, replayRef, REPLAY_DAYS } from "../extractors/fengshows/channels.js";
 
 /**
  * 清空各模块的解析缓存。
@@ -232,6 +232,25 @@ function rewriteCustomPlaylistUrls(content, mode) {
   return lines.join('\n')
 }
 
+// 直播是 FLV，回看是 HLS。仅在最终分发时为本机凤凰台构造同源完整模板，
+// 不让外部源的模板携带访问前缀。兼顾升级前 catchup="none" 的缓存与配置档重排。
+function phoenixCatchup(content, shift) {
+  if (!content.includes('${replace}/fengshows-')) return content
+  const lines = content.split('\n')
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].startsWith('${replace}/fengshows-') || !lines[i - 1].startsWith('#EXTINF:')) continue
+    const channel = phoenixChannels.find(c => lines[i].trim() === '${replace}/' + channelRef(c) + '?live=1')
+    if (!channel) continue
+    const attrs = renderCatchupAttrs({ catchup: shift ? 'shift' : 'default', catchupDays: REPLAY_DAYS })
+    // sanitizeCatchup 禁止模板里出现 ${replace}，这里的路径完全由内置频道表生成。
+    const source = shift ? '' : ' catchup-source="${replace}/proxy/' + replayRef(channel) + '.m3u8' + HEADER_CATCHUP.catchupSource + '"'
+    const name = extinfName(lines[i - 1])
+    const head = lines[i - 1].slice(0, -name.length).replace(/ catchup(?:-source|-days)?="[^"]*"/g, '')
+    lines[i - 1] = head.replace(/^(#EXTINF:[^\s,]+)/, first => first + attrs + source) + name
+  }
+  return lines.join('\n')
+}
+
 function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, relay, catchupMode = '') {
 
   let result = {
@@ -406,6 +425,8 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
   // 第三方订阅自带的模板、none 不动；默认订阅不受影响。
   if (url !== '/txt' && catchupMode === 'shift') result.content = toShiftCatchupPlaylist(result.content)
 
+  if (url !== '/txt') result.content = phoenixCatchup(result.content, catchupMode === 'shift')
+
   // 剥离内部属性 source-ids（源归属）与 identity-url（频道身份）后再输出给播放器：
   // 覆盖两条路径——原始 interface.txt 直出 与 applyConfig 重生成（generateM3u8 不写该属性，正则兜底无副作用）
   // 值里不许有空白：真正的源归属（migu / ext:<id> / bi:<id> / xt:<id>，分号分隔）从不含空白，
@@ -521,7 +542,7 @@ async function channel(url, urlUserId, urlToken, client, request = {}) {
   // 添加回放参数。必须是裸字符串拼接——统一用 new URL()/URLSearchParams 构造
   // 会把 puData / ddCalcu 里的原始字符重新编码，签名当场失效。
   // 拼之前先整理（issue #265）：没展开的模板丢掉、Unix 时间戳换成北京时间 playbackbegin/playbackend
-  if (params != "" && module.capabilities?.catchup !== false) {
+  if (params != "" && module.capabilities?.catchup == null) {
     const catchup = normalizeCatchupParams(params)
     if (catchup.dropped.length > 0) {
       printYellow(`回看参数 ${catchup.dropped.join('、')} 是没展开的模板，播放器不认这种写法，按直播播放；`

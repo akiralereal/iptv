@@ -13,7 +13,9 @@ import { listModules, resolverFor, sourceIdOf } from '../extractors/registry.js'
 import { getCanonicalMap, normalizeKey } from './channelNormalize.js'
 import { enableTvgNormalize } from '../config.js'
 import { epgChannelId } from './epgAggregator.js'
-import { channelXml, mapSettled, providerProgrammes } from './epgXmltv.js'
+import { createEpgHistory } from './epgHistory.js'
+import { dataPath } from './paths.js'
+import { channelXml, mapSettled, providerProgrammes, shanghaiDays } from './epgXmltv.js'
 import { proxyAwareFetch } from './systemProxy.js'
 import { printGreen, printYellow } from './colorOut.js'
 
@@ -119,11 +121,18 @@ export async function appendModuleEpg(playbackBakPath, channels, coveredKeys, {
   const jobs = [...groups.values()]
   if (!jobs.length) return { appended: 0, failed: 0 }
 
+  const histories = new Map()
   const results = await mapSettled(jobs, CONCURRENCY, async job => {
     let lastFailure = null
     for (const candidate of job.candidates) {
       try {
-        const programmes = await providerProgrammes(candidate.provider, candidate.key, { now, fetchImpl: fetchImpl || candidate.module.epgFetch || proxyAwareFetch, timeoutMs })
+        const { provider, module, key } = candidate
+        if (provider.pastDays && !histories.has(provider)) {
+          histories.set(provider, createEpgHistory(dataPath(`epg-cache/${module.id}-history`)))
+        }
+        const programmes = await providerProgrammes(provider, key, {
+          now, fetchImpl: fetchImpl || module.epgFetch || proxyAwareFetch, timeoutMs, history: histories.get(provider),
+        })
         if (programmes.length) return { module: candidate.module, programmes }
       } catch (error) {
         lastFailure = error
@@ -132,6 +141,14 @@ export async function appendModuleEpg(playbackBakPath, channels, coveredKeys, {
     if (lastFailure) throw lastFailure
     return null
   })
+
+  for (const [provider, history] of histories) {
+    try {
+      history.flush(shanghaiDays(Number(now) - provider.pastDays * 86400000, provider.pastDays))
+    } catch {
+      printYellow(`模块 ${provider.id} 往日节目单存盘失败，下轮重取`)
+    }
+  }
 
   let appended = 0
   let failed = 0

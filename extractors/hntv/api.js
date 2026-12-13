@@ -22,14 +22,18 @@ const CHANNEL_BY_ID = new Map(CHANNELS.map(channel => [channel.id, channel]))
 let channelCache = null
 let channelPending = null
 
+// 协议照官方接口给的用，不升级成 https（2026-12-13 实测接口给 http://）。播放器请求的是本机的 http 地址，
+// 本机 302 到 https 就成了跨协议跳转：ExoPlayer 默认不跟（allowCrossProtocolRedirects=false），安卓系统的
+// HttpURLConnection 也不跟，电视上这类播放器就打不开河南台；咪咕是 http 跳 http，所以央视、卫视照常能播。
+// 官方 http 主清单里的子清单也是 http（同一家 CDN 的 IP 地址），整条都不涉及 TLS。
 function validStreamUrl(raw) {
   try {
-    const url = new URL(String(raw || '').trim().replace(/^http:/i, 'https:'))
+    const url = new URL(String(raw || '').trim())
     const officialHost = url.hostname === 'hndt.com'
       || url.hostname.endsWith('.hndt.com')
       || url.hostname === 'hntv.tv'
       || url.hostname.endsWith('.hntv.tv')
-    return url.protocol === 'https:' && officialHost && /\.m3u8$/i.test(url.pathname)
+    return /^https?:$/.test(url.protocol) && officialHost && /\.m3u8$/i.test(url.pathname)
       ? url.href
       : ''
   } catch {

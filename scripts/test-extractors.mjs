@@ -749,6 +749,8 @@ check('河南大象新闻模块已注册，使用固定两小时刷新且排除�
   assert.equal(hntv.refreshConfigurable, false)
   assert.deepEqual(hntv.configSchema, [])
   assert.equal(resolverFor('hntv-145')?.id, 'hntv')
+  assert.equal(hntv.compatRelay, true, '兼容版订阅的播放器不跟随 302，由本机取清单')
+  assert.equal(hntv.relayProxyCompatible, true, '官方 CDN 允许服务器取分片，全代理版整条转发')
 })
 
 check('海南网台模块已注册，频道定时同步且播放时解析签名地址', () => {
@@ -3615,9 +3617,27 @@ await checkAsync('河南：模块用签名频道接口取流，缓存后播放�
     now: startedAt + 1000,
     fetchImpl: async () => { throw new Error('有效缓存内不应联网') },
   })
-  assert.match(resolved.url, /^https:\/\/tvcdn\.stream3\.hndt\.com\//)
+  // 官方给 http 就给 http：本机是 http，302 到 https 是跨协议跳转，ExoPlayer 等播放器默认不跟
+  assert.match(resolved.url, /^http:\/\/tvcdn\.stream3\.hndt\.com\//)
   assert.equal(resolved.upstreamHeaders, undefined)
   assert.equal(calls, 1)
+})
+
+await checkAsync('河南：播放地址照官方协议原样给，只收官方域名的 http/https 清单', async () => {
+  clearHntvCache()
+  const startedAt = 1720000000000
+  const expiry = Math.floor(startedAt / 1000) + 14400
+  const rows = [
+    { cid: 145, name: '河南卫视', video_streams: [`https://tvcdn.stream3.hndt.com/tv/ws/playlist.m3u8?wsTime=${expiry}`] },
+    { cid: 149, name: '新闻频道', video_streams: [`ftp://tvcdn.stream3.hndt.com/tv/news/playlist.m3u8?wsTime=${expiry}`] },
+    { cid: 141, name: '都市频道', video_streams: [`http://evil.example/hndt.com/playlist.m3u8?wsTime=${expiry}`] },
+  ]
+  await getModule('hntv').fetch({}, { fetchImpl: async () => fakeResponse(rows), now: startedAt })
+  const ctx = { now: startedAt + 1000, fetchImpl: async () => { throw new Error('有效缓存内不应联网') } }
+  assert.match((await resolveHntvChannel('hntv-145', ctx)).url, /^https:\/\/tvcdn\.stream3\.hndt\.com\//)
+  assert.equal((await resolveHntvChannel('hntv-149', ctx)).url, '')
+  assert.equal((await resolveHntvChannel('hntv-141', ctx)).url, '')
+  clearHntvCache()
 })
 
 // ---- 山东齐鲁网 ----

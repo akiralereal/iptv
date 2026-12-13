@@ -210,7 +210,7 @@ check('?relay=2 输出全代理，并只升级明确兼容的命名空间 relay 
   assert.ok(plain.includes('http://192.168.3.37:1905/relay/gansu-1.m3u8'), plain)
 })
 
-check('斗鱼平时 302；兼容版订阅改回 /relay/ 清单直出，没声明 compatRelay 的 302 频道不动（issue #260）', () => {
+check('斗鱼、河南平时 302；兼容版订阅改回 /relay/ 清单直出，没声明 compatRelay 的 302 频道不动（issue #260）', () => {
   writeFileSync(join(DATA_DIR, 'interface.txt'), [
     '#EXTM3U x-tvg-url="${replace}/playback.xml"',
     '#EXTINF:-1 tvg-id="斗鱼测试" group-title="斗鱼",斗鱼测试',
@@ -221,6 +221,8 @@ check('斗鱼平时 302；兼容版订阅改回 /relay/ 清单直出，没声明
     '${replace}/relay/douyu-5678.m3u8',
     '#EXTINF:-1 tvg-id="B站" group-title="B站",B站',
     '${replace}/relay/bili-6.m3u8',
+    '#EXTINF:-1 tvg-id="河南卫视" group-title="河南",河南卫视',
+    '${replace}/hntv-145',
     '#EXTINF:-1 tvg-id="山东市县" group-title="山东",山东市县',
     '${replace}/sdcounty-171-2',
     '',
@@ -229,6 +231,7 @@ check('斗鱼平时 302；兼容版订阅改回 /relay/ 清单直出，没声明
   const plain = interfaceStr('/interface.m3u', headers, '', '', '', '', '').content.toString()
   assert.ok(plain.includes('http://192.168.3.37:1905/douyu-9999\n'), plain)
   assert.ok(plain.includes('http://192.168.3.37:1905/douyu-1234?quality=0'), plain)
+  assert.ok(plain.includes('http://192.168.3.37:1905/hntv-145\n'), plain)
   for (const relay of ['1', '2']) {
     const out = interfaceStr('/interface.m3u', headers, '', '', '', '', relay).content.toString()
     assert.ok(out.includes('http://192.168.3.37:1905/relay/douyu-9999.m3u8\n'), `relay=${relay} ${out}`)
@@ -236,6 +239,8 @@ check('斗鱼平时 302；兼容版订阅改回 /relay/ 清单直出，没声明
     assert.ok(out.includes('http://192.168.3.37:1905/relay/douyu-5678.m3u8'), `relay=${relay} 斗鱼不升级全代理 ${out}`)
     assert.ok(out.includes('http://192.168.3.37:1905/relay/bili-6.m3u8'), `relay=${relay} ${out}`)
     assert.ok(out.includes('http://192.168.3.37:1905/sdcounty-171-2\n'), `relay=${relay} 山东市县必须 302，没声明的不改 ${out}`)
+    // 河南：兼容版本机取清单；全代理版连分片也转发（模块声明了 relayProxyCompatible）
+    assert.ok(out.includes(`http://192.168.3.37:1905/${relay === '2' ? 'proxy' : 'relay'}/hntv-145.m3u8\n`), `relay=${relay} ${out}`)
     assert.ok(out.includes('x-tvg-url="http://192.168.3.37:1905/playback.xml"'), out)
   }
 })

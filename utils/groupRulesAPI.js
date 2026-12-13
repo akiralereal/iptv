@@ -3,10 +3,15 @@
 // 格式（数组，保留顺序以支持「首条命中胜」）：
 //   [{ "group": "央视", "keywords": ["CCTV", "央视"] }, { "group": "影视", "keywords": ["电影","影院","电视剧"] }, ...]
 //   可选 "sortByKeywords": true —— 这个分组的组内频道按关键字先后排（见 sortChannelsByKeywords）。
+//   可选 "groupKeywords": ["体育", "NBA"] —— 按「源里原来的分组名」匹配：自定义订阅源里原分组名含其中
+//     任一关键字的分组，整组并到这个分组（见 matchSourceGroupByRules）。keywords 可以为空，两者至少有一样。
 //
 // 用途：自定义订阅源里没写分组(group-title)的频道会落到「未分组」，且每次刷新新频道又回到未分组、
 //   手动移动（按频道 ID 存）不顺延。这里按「频道名」配关键字规则，applyConfig 对「未分组」频道
-//   按名字子串匹配（首条命中的规则胜）自动归到对应分组，刷新也不丢。只对未分组生效、不动源已分好的组。
+//   按名字子串匹配（首条命中的规则胜）自动归到对应分组，刷新也不丢。频道名关键字只对未分组生效。
+//   订阅自带分组但分得太碎的（「NBA体育」「足球直播」…），用原分组名关键字整组并过来：手动移动同样
+//   按频道 ID 存、不跟新频道，分组改名又不能改成已有的名字，这是唯一跟得住刷新的办法。只管自定义源，
+//   该档把这个源分组改过名的，以改名为准（手动优先）。
 //   保存即在下次生成播放列表时生效（按文件 mtime 缓存，无需重启）。
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -31,24 +36,29 @@ function safeMtime(p) {
 
 let _cache = { sig: null, rules: null }
 
-// 给 applyConfig 用：按 mtime 缓存的规整后规则（每条 {group, keywords[], sortByKeywords}，去空）
+const trimmedList = v => Array.isArray(v) ? v.map(k => String(k).trim()).filter(Boolean) : []
+
+// 给 applyConfig 用：按 mtime 缓存的规整后规则（每条 {group, keywords[], groupKeywords[], sortByKeywords}，去空）。
+// 只填了原分组名关键字的规则 keywords 为空数组，照样保留。
 export function getKeywordGroupRules() {
   const sig = String(safeMtime(RULES_PATH))
   if (_cache.sig === sig && _cache.rules) return _cache.rules
   const rules = load().map(r => ({
     group: typeof r?.group === 'string' ? r.group.trim() : '',
-    keywords: Array.isArray(r?.keywords) ? r.keywords.map(k => String(k).trim()).filter(Boolean) : [],
+    keywords: trimmedList(r?.keywords),
+    groupKeywords: trimmedList(r?.groupKeywords),
     sortByKeywords: r?.sortByKeywords === true
-  })).filter(r => r.group && r.keywords.length)
+  })).filter(r => r.group && (r.keywords.length || r.groupKeywords.length))
   _cache = { sig, rules }
   return rules
 }
 
-// 勾了「组内按关键字顺序排列」的分组 → 关键字（同名规则只认第一条，与首条命中胜一致）
+// 勾了「组内按关键字顺序排列」的分组 → 关键字（同名规则只认第一条，与首条命中胜一致）。
+// 排序只看频道名关键字；只填了原分组名关键字的规则没有可排的依据，不算。
 export function getKeywordSortGroups(rules = getKeywordGroupRules()) {
   const map = new Map()
   for (const r of rules) {
-    if (r.sortByKeywords && !map.has(r.group)) map.set(r.group, r.keywords)
+    if (r.sortByKeywords && r.keywords.length && !map.has(r.group)) map.set(r.group, r.keywords)
   }
   return map
 }
@@ -100,6 +110,32 @@ export function matchKeywordGroup(name) {
   return matchGroupByRules(name, getKeywordGroupRules())
 }
 
+// 频道是否只来自自定义订阅源（source-ids 全是 ext:<源id>）。内置模块的分组是整理好的（按省归组、
+// 凤凰三台固定在「香港」等），原分组名规则不碰它们；没有源标记的旧 interface.txt 也不碰。
+export function isCustomSourceChannel(sourceIds) {
+  return Array.isArray(sourceIds) && sourceIds.length > 0
+    && sourceIds.every(id => typeof id === 'string' && id.startsWith('ext:'))
+}
+
+/**
+ * 按「源里原来的分组名」匹配规则（规则的 groupKeywords）：子串包含、大小写不敏感、首条命中胜，
+ * 与频道名规则同一套口径。命中返回目标分组名（可能就是原分组自己，即「留在原地」），否则 null。
+ *
+ * 不管「未分组」（那里归频道名规则）；只管自定义订阅源的频道（见 isCustomSourceChannel）。
+ * 勾了「忽略源自带分组」的源，频道写进 interface.txt 时已是「未分组」，原分组名已经没了，自然不受影响。
+ */
+export function matchSourceGroupByRules(originalGroup, sourceIds, rules) {
+  if (!originalGroup || originalGroup === '未分组' || !Array.isArray(rules)) return null
+  if (!isCustomSourceChannel(sourceIds)) return null
+  const lower = String(originalGroup).toLowerCase()
+  for (const r of rules) {
+    const g = r && typeof r.group === 'string' ? r.group : ''
+    const kws = r && Array.isArray(r.groupKeywords) ? r.groupKeywords : []
+    if (g && kws.some(k => { const kk = String(k).toLowerCase(); return kk && lower.includes(kk) })) return g
+  }
+  return null
+}
+
 export function getGroupRulesAPI() {
   try {
     return { success: true, data: load() }
@@ -108,20 +144,37 @@ export function getGroupRulesAPI() {
   }
 }
 
+// 逗号（中英文）或换行分隔的关键字 → 去空去重的数组；已是数组的同样规整
+function parseKeywordList(v) {
+  const list = Array.isArray(v) ? v : String(v || '').split(/[,，\n]/)
+  return [...new Set(list.map(s => String(s).trim()).filter(Boolean))]
+}
+
 // 新增 / 更新一条规则（按分组名 upsert，原位更新以保持「首条命中胜」的顺序）。
-// sortByKeywords 不传（旧前端 / 脚本）时沿用原值，免得改关键字顺手把开关关掉。
-export function setGroupRuleAPI(group, keywords, sortByKeywords) {
+// sortByKeywords、groupKeywords 不传（旧前端 / 脚本）时沿用原值，免得改关键字顺手把它们清掉。
+export function setGroupRuleAPI(group, keywords, sortByKeywords, groupKeywords) {
   try {
     const g = typeof group === 'string' ? group.trim() : ''
     if (!g) return { success: false, message: '请填写分组名' }
     if (g === '未分组') return { success: false, message: '不能把频道自动归到「未分组」' }
-    let list = Array.isArray(keywords) ? keywords : String(keywords || '').split(/[,，\n]/)
-    list = [...new Set(list.map(s => String(s).trim()).filter(Boolean))]
-    if (list.length === 0) return { success: false, message: '请至少填写一个关键字' }
     const rules = load()
     const idx = rules.findIndex(r => r && r.group === g)
-    const sort = typeof sortByKeywords === 'boolean' ? sortByKeywords : rules[idx]?.sortByKeywords === true
-    const entry = { group: g, keywords: list, ...(sort ? { sortByKeywords: true } : {}) }
+    const list = parseKeywordList(keywords)
+    const groupList = groupKeywords === undefined
+      ? parseKeywordList(Array.isArray(rules[idx]?.groupKeywords) ? rules[idx].groupKeywords : [])
+      : parseKeywordList(groupKeywords)
+    if (list.length === 0 && groupList.length === 0) {
+      return { success: false, message: '频道名关键字和原分组名关键字至少填一项' }
+    }
+    // 组内排序只按频道名关键字排；没填频道名关键字时这个开关没有意义，不存
+    const sort = list.length > 0
+      && (typeof sortByKeywords === 'boolean' ? sortByKeywords : rules[idx]?.sortByKeywords === true)
+    const entry = {
+      group: g,
+      keywords: list,
+      ...(groupList.length ? { groupKeywords: groupList } : {}),
+      ...(sort ? { sortByKeywords: true } : {})
+    }
     if (idx >= 0) rules[idx] = entry   // 原位更新，保持顺序
     else rules.push(entry)
     writeJsonFileSync(RULES_PATH, rules)

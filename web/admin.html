@@ -4625,16 +4625,22 @@
                     <input type="text" id="groupRuleName" placeholder="例如 央视" style="width:100%;">
                 </div>
                 <div>
-                    <label for="groupRuleKeywords" style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">关键字（逗号或换行分隔）</label>
+                    <label for="groupRuleKeywords" style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">频道名关键字（逗号或换行分隔）</label>
                     <textarea id="groupRuleKeywords" class="rule-list-input" rows="5" placeholder="例如 CCTV, 央视" spellcheck="false"
-                              oninput="fitRuleListInput(this)" onkeydown="submitOnModEnter(event, addGroupRule)"></textarea>
-                    <div class="system-config-hint" style="margin:6px 0 0;">「未分组」里名字含其中任一关键字的频道，自动归到这个分组。Ctrl+Enter（Mac 上 ⌘+Enter）保存。</div>
+                              oninput="fitRuleListInput(this); syncGroupRuleSortState()" onkeydown="submitOnModEnter(event, addGroupRule)"></textarea>
+                    <div class="system-config-hint" style="margin:6px 0 0;">「未分组」里名字含其中任一关键字的频道，自动归到这个分组。</div>
                 </div>
                 <div>
-                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; color:var(--ui-text); font-size:13px;">
+                    <label for="groupRuleGroupKeywords" style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">原分组名关键字（逗号或换行分隔）</label>
+                    <textarea id="groupRuleGroupKeywords" class="rule-list-input" rows="3" placeholder="例如 体育, NBA" spellcheck="false"
+                              oninput="fitRuleListInput(this)" onkeydown="submitOnModEnter(event, addGroupRule)"></textarea>
+                    <div class="system-config-hint" style="margin:6px 0 0;">自定义订阅源里，原来的分组名含其中任一关键字的，整组归到这个分组，源以后新加的频道也跟着走；内置模块的分组不受影响。两栏至少填一栏，Ctrl+Enter（Mac 上 ⌘+Enter）保存。</div>
+                </div>
+                <div>
+                    <label id="groupRuleSortLabel" style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; color:var(--ui-text); font-size:13px;">
                         <input type="checkbox" id="groupRuleSortByKeywords">组内按关键字顺序排列
                     </label>
-                    <div class="system-config-hint" style="margin:6px 0 0;">勾选后整个分组（含源自带分组、手动移进来的频道）按上面关键字的先后排，没匹配上的放后面，刷新也不乱；「我的频道」里这个分组就不能再手动拖了。</div>
+                    <div class="system-config-hint" style="margin:6px 0 0;">勾选后整个分组（含源自带分组、手动移进来的频道）按上面频道名关键字的先后排，没匹配上的放后面，刷新也不乱；「我的频道」里这个分组就不能再手动拖了。没填频道名关键字时不能勾。</div>
                 </div>
             </div>
             <div class="modal-actions form-modal-actions">
@@ -5146,10 +5152,11 @@
                 <div class="settings-editor-card" style="margin-top: 4px;">
                     <div>
                         <div style="font-size:16px; font-weight:600; color:var(--ui-text);">关键字自动分组</div>
-                        <div class="system-config-hint">自定义订阅源里没写分组的频道会落到「未分组」，每次刷新又回到未分组。这里按<strong>频道名关键字</strong>配规则：<ol class="hint-list">
-                        <li>名字含关键字的<strong>未分组</strong>频道自动归到对应分组，如 分组 <code>央视</code> ← 关键字 <code>CCTV, 央视</code>。</li>
+                        <div class="system-config-hint">自定义订阅源里没写分组的频道会落到「未分组」，每次刷新又回到未分组；自带的分组又可能分得太碎。这里配关键字规则，刷新也不丢：<ol class="hint-list">
+                        <li>频道名关键字：名字含关键字的<strong>未分组</strong>频道自动归到对应分组，如 分组 <code>央视</code> ← 关键字 <code>CCTV, 央视</code>。</li>
+                        <li>原分组名关键字：自定义订阅源里原来的分组名含关键字的，<strong>整组</strong>归到对应分组，如 分组 <code>体育</code> ← 原分组名 <code>体育, NBA</code>，「NBA直播」「体育赛事」都会并进来；内置模块的分组不受影响。</li>
                         <li>多条规则从上到下，首条命中生效。</li>
-                        <li>刷新也不丢；<strong>不影响源已分好的分组，手动移动优先</strong>。</li>
+                        <li><strong>手动移动、「我的频道」里给源分组改的名优先</strong>。</li>
                         <li>规则里勾「组内按关键字顺序排列」，整个分组就按关键字的先后排。</li>
                         <li>保存后下次刷新播放列表即生效。</li>
                     </ol></div>
@@ -8666,18 +8673,23 @@
             const box = document.getElementById('groupRuleList');
             if (!box) return;
             if (!groupRulesData.length) {
-                box.innerHTML = '<div class="system-config-hint" style="margin:0;">还没有规则。添加后，名字含关键字的「未分组」频道会自动归到对应分组（刷新也不丢）。</div>';
+                box.innerHTML = '<div class="system-config-hint" style="margin:0;">还没有规则。添加后，名字含关键字的「未分组」频道、原分组名含关键字的自定义源分组会自动归到对应分组（刷新也不丢）。</div>';
                 return;
             }
             box.innerHTML = groupRulesData.map((r, i) => {
                 const kws = Array.isArray(r.keywords) ? r.keywords : [];
+                const gks = Array.isArray(r.groupKeywords) ? r.groupKeywords : [];
+                // 只有频道名关键字的老规则照旧只列关键字；填了原分组名的两样都标出来
+                const parts = [];
+                if (kws.length) parts.push((gks.length ? '频道名：' : '') + kws.join('、'));
+                if (gks.length) parts.push('原分组名：' + gks.join('、'));
                 const g = String(r.group || '');
                 const gEsc = g.replace(/'/g, "\\'");
                 // 上移/下移调整优先级（issue #69）：顺序即优先级，首条命中胜；顶/底禁用对应按钮
                 const upDisabled = i === 0 ? 'disabled style="opacity:.4;cursor:not-allowed;"' : '';
                 const downDisabled = i === groupRulesData.length - 1 ? 'disabled style="opacity:.4;cursor:not-allowed;"' : '';
                 return `<div style="border:1px solid var(--ui-line);border-radius:6px;padding:10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                    <div style="min-width:0;"><span style="color:var(--ui-faint);font-size:12px;margin-right:6px;">${i + 1}.</span><strong>${escapeHtml(g)}</strong> <span style="color:var(--ui-subtle);font-size:12px;">←</span> <span style="font-size:13px;color:var(--ui-text-secondary);word-break:break-all;">${escapeHtml(kws.join('、'))}</span>${r.sortByKeywords ? ' <span style="font-size:12px;color:var(--ui-subtle);white-space:nowrap;">· 组内按关键字顺序排列</span>' : ''}</div>
+                    <div style="min-width:0;"><span style="color:var(--ui-faint);font-size:12px;margin-right:6px;">${i + 1}.</span><strong>${escapeHtml(g)}</strong> <span style="color:var(--ui-subtle);font-size:12px;">←</span> <span style="font-size:13px;color:var(--ui-text-secondary);word-break:break-all;">${escapeHtml(parts.join('；'))}</span>${r.sortByKeywords ? ' <span style="font-size:12px;color:var(--ui-subtle);white-space:nowrap;">· 组内按关键字顺序排列</span>' : ''}</div>
                     <div style="display:flex;gap:6px;flex-shrink:0;">
                         <button class="btn btn-sm" title="上移（提高优先级）" onclick="moveGroupRule('${gEsc}', 'up')" ${upDisabled}>↑</button>
                         <button class="btn btn-sm" title="下移（降低优先级）" onclick="moveGroupRule('${gEsc}', 'down')" ${downDisabled}>↓</button>
@@ -8699,19 +8711,37 @@
             const g = document.getElementById('groupRuleName');
             g.value = ''; g.readOnly = false;
             document.getElementById('groupRuleKeywords').value = '';
+            document.getElementById('groupRuleGroupKeywords').value = '';
             document.getElementById('groupRuleSortByKeywords').checked = false;
             document.getElementById('groupRuleModalTitle').textContent = '添加分组规则';
             document.getElementById('groupRuleSaveBtn').textContent = '添加规则';
             openFormModal('groupRuleModal', 'groupRuleName');
             fitRuleListInput(document.getElementById('groupRuleKeywords'));
+            fitRuleListInput(document.getElementById('groupRuleGroupKeywords'));
+            syncGroupRuleSortState();
+        }
+
+        // 组内排序只按频道名关键字排：没填频道名关键字时置灰（服务端同样不存这个开关）
+        function syncGroupRuleSortState() {
+            const box = document.getElementById('groupRuleSortByKeywords');
+            const label = document.getElementById('groupRuleSortLabel');
+            if (!box) return;
+            const empty = !document.getElementById('groupRuleKeywords').value.split(/[,，\n]/).some(s => s.trim());
+            box.disabled = empty;
+            if (empty) box.checked = false;
+            if (label) {
+                label.style.opacity = empty ? '.5' : '';
+                label.style.cursor = empty ? 'not-allowed' : 'pointer';
+            }
         }
 
         async function addGroupRule() {
             const group = document.getElementById('groupRuleName').value;
             const keywords = document.getElementById('groupRuleKeywords').value;
+            const groupKeywords = document.getElementById('groupRuleGroupKeywords').value;
             const editing = document.getElementById('groupRuleName').readOnly;
             const sortByKeywords = document.getElementById('groupRuleSortByKeywords').checked;
-            const r = await groupRulesPost({ action: 'setRule', group, keywords, sortByKeywords });
+            const r = await groupRulesPost({ action: 'setRule', group, keywords, sortByKeywords, groupKeywords });
             if (r.success) {
                 groupRulesData = r.data; renderGroupRules();
                 closeFormModal('groupRuleModal');
@@ -8726,11 +8756,14 @@
             const g = document.getElementById('groupRuleName');
             g.value = rule.group; g.readOnly = true;
             document.getElementById('groupRuleKeywords').value = (rule.keywords || []).join(', ');
+            document.getElementById('groupRuleGroupKeywords').value = (rule.groupKeywords || []).join(', ');
             document.getElementById('groupRuleSortByKeywords').checked = rule.sortByKeywords === true;
             document.getElementById('groupRuleModalTitle').textContent = `编辑「${rule.group}」`;
             document.getElementById('groupRuleSaveBtn').textContent = '保存修改';
             openFormModal('groupRuleModal', 'groupRuleKeywords');
             fitRuleListInput(document.getElementById('groupRuleKeywords'));
+            fitRuleListInput(document.getElementById('groupRuleGroupKeywords'));
+            syncGroupRuleSortState();
         }
 
         async function moveGroupRule(group, direction) {

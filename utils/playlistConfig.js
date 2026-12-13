@@ -5,7 +5,7 @@ import { dataPath } from "./paths.js"
 import { printBlue, printGreen, printYellow, printRed } from "./colorOut.js"
 import { enableTvgNormalize, enableDisplayNameUnify, externalLogoBase } from "../config.js"
 import { getCanonicalMap, normalizeKey, getPlaybackStatusLookup } from "./channelNormalize.js"
-import { getKeywordGroupRules, getKeywordSortGroups, matchGroupByRules, sortChannelsByKeywords } from "./groupRulesAPI.js"
+import { getKeywordGroupRules, getKeywordSortGroups, matchGroupByRules, matchSourceGroupByRules, sortChannelsByKeywords } from "./groupRulesAPI.js"
 import { getNameSuffixRules, stripNameSuffixes } from "./nameSuffixAPI.js"
 import { normalizeHiddenRules, matchHiddenRule, createKeepFilter } from "./hiddenRules.js"
 import { getFallbackMap, matchFallbackByMap } from "./sourceGroupFallback.js"
@@ -385,6 +385,7 @@ export function collectGroupConflicts(groups, config) {
   const disabledSources = new Set(Array.isArray(config.disabledSources) ? config.disabledSources : [])
   const hiddenRules = normalizeHiddenRules(config?.hiddenRules)   // 规整一次，循环内复用
   const keepFilter = createKeepFilter(config?.keepRules, config?.keepRuleSources)
+  const keywordRules = getKeywordGroupRules()
   const occupiedNames = new Map([['未分组', '__reserved_ungrouped__']])
   const conflicts = []
 
@@ -408,6 +409,12 @@ export function collectGroupConflicts(groups, config) {
       if (keepFilter && keepFilter([channel.name, config?.channelRenameMap?.[channelKey]], channel.sourceIds)) return false
       if (config?.channelGroupMap?.[channelKey]) return false             // 被移动到别的分组
       if (isGroupDeleted(group.name, config?.deletedGroups)) return false // 整组被删除
+      // 被原分组名规则并到别的分组（改名优先，与 applyConfig 同源）：不然「NBA体育」并走后还占着名字，
+      // 把别的分组改名成它时报「已存在」却在列表里找不到（issue #35 那套症状）
+      if (!renameMap[group.name]) {
+        const mergedInto = matchSourceGroupByRules(group.name, channel.sourceIds, keywordRules)
+        if (mergedInto && mergedInto !== group.name) return false
+      }
       // 全部来源被本档禁用（issue #29/#68）——与 applyConfig 的过滤语义一致
       if (disabledSources.size > 0
           && Array.isArray(channel.sourceIds) && channel.sourceIds.length > 0
@@ -546,8 +553,9 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
         return
       }
 
-      // 目标分组优先级：单频道移动 > 关键字自动分组(仅未分组) > 分组重命名 > 原始分组
+      // 目标分组优先级：单频道移动 > 关键字自动分组(仅未分组) > 分组重命名 > 原分组名规则(仅自定义源) > 原始分组
       let targetGroup
+      let mergedByRule = false
       if (movedTo) {
         targetGroup = movedTo
       } else {
@@ -561,6 +569,14 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
           if (kw) targetGroup = kw
         } else if (!protectedAnnouncement && config.groupRenameMap && config.groupRenameMap[targetGroup]) {
           targetGroup = config.groupRenameMap[targetGroup]
+        } else if (!protectedAnnouncement) {
+          // 按原分组名整组归并：自定义源里原分组名含规则里「原分组名」关键字的，整组并到规则的分组，
+          // 源以后新加的频道、换了地址的频道都跟着走。放在改名之后：本档改过名的源分组以改名为准。
+          const byGroup = matchSourceGroupByRules(targetGroup, channel.sourceIds, keywordRules)
+          if (byGroup && byGroup !== targetGroup) {
+            targetGroup = byGroup
+            mergedByRule = true
+          }
         }
       }
 
@@ -591,7 +607,9 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
         resultGroups[targetGroup] = []
       }
       resultGroups[targetGroup].push(channel)
-      if (movedTo && movedTo !== channel.originalGroup && movedTo !== config.groupRenameMap?.[channel.originalGroup]) {
+      // 按原分组名规则并进来的和手动移进来的一样：没手动排过序的分组里，同名线路排在一起
+      if (mergedByRule
+          || (movedTo && movedTo !== channel.originalGroup && movedTo !== config.groupRenameMap?.[channel.originalGroup])) {
         movedIn.add(channel)
       }
     })

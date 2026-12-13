@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import dalian from '../extractors/dalian/index.js'
 import {
   buildChannelGroups,
+  clearCache,
+  fetchChannelRows,
   normalizeChannels,
   officialStreamUrl,
   probeLive,
@@ -117,6 +119,15 @@ await check('模块不暴露配置且引用范围拒绝路径注入与内部频�
   assert.equal(dalian.claimsRef('dalian-7'), true)
   assert.equal(dalian.claimsRef('dalian-10'), false)
   assert.equal(dalian.claimsRef('dalian-../../secret'), false)
+})
+
+await check('境外出口被官网 404 拦截时报错说明要部署在大陆网络', async () => {
+  clearCache()
+  const fetchImpl = async rawUrl => ({
+    ok: false, status: 404, url: String(rawUrl), json: async () => { throw new Error('html') },
+  })
+  await assert.rejects(fetchChannelRows({ fetchImpl, timeoutMs: 1000 }), /HTTP 404.*中国大陆网络/)
+  clearCache()
 })
 
 console.log(`\n${passed} 项测试全部通过`)

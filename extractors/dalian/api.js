@@ -2,6 +2,7 @@
 import fetch from 'node-fetch'
 import {
   API_BASE, API_HOST, API_ORIGIN, APP_VERSION, UA, buildTicket, buildTokenRequest, decodeTokenPayload,
+  httpFailureText,
 } from './auth.js'
 
 // 令牌与 ticket 是纯计算，挪到 auth.js 与节目单共用；这里照旧导出，原有调用方不用改
@@ -86,7 +87,7 @@ async function timedFetch(url, options = {}, timeoutMs = 10000, fetchImpl = fetc
 }
 
 async function readJson(response) {
-  if (!response?.ok) throw new Error(`HTTP ${response?.status || 0}`)
+  if (!response?.ok) throw new Error(httpFailureText(response?.status))
   try { return await response.json() }
   catch { throw new Error('上游没有返回有效 JSON') }
 }

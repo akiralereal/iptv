@@ -18,6 +18,15 @@ const APP_KEY = 'mediax-dev-app'
 const APP_SECRET = '367bde41-4eae-4c59-b151-47fc1ce83153'
 const CLIENT_TIME_OFFSET_MS = 3 * 60 * 60 * 1000
 
+// 2026-12-13 Globalping 实测：wan-dlrm.dlrm.cn 对大陆出口连不存在的路径都回 HTTP 200 JSON；
+// 美国、日本、新加坡、德国和香港 Prinode 出口一律回 nginx 的 404 拦截页（text/html，约 22KB），
+// 香港 LeaseWeb 放行。约从 11-09 开始拦。所以接口回 404 基本就是出口不在大陆。
+export function httpFailureText(status) {
+  return Number(status) === 404
+    ? '被官网拦截（HTTP 404），通常是服务器不在中国大陆网络（在境外、香港，或出网走了境外代理）'
+    : `HTTP ${status || 0}`
+}
+
 export function ticketPlaintext(token, now = Date.now(), secret = APP_SECRET) {
   return JSON.stringify({ token, timestamp: Number(now) + CLIENT_TIME_OFFSET_MS, secret })
 }

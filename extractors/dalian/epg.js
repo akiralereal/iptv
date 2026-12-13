@@ -18,7 +18,7 @@
  * 和取流链路不共享状态：只共用 auth.js / sm2.js 里的纯计算（令牌请求与 ticket 加密），令牌自己取、
  * 自己缓存，只用调用方注入的 fetch——连同这两个文件拿出去就能单独产出节目单。
  */
-import { API_BASE, UA, buildTicket, buildTokenRequest, decodeTokenPayload } from './auth.js'
+import { API_BASE, UA, buildTicket, buildTokenRequest, decodeTokenPayload, httpFailureText } from './auth.js'
 
 export const EPG_API = `${API_BASE}tv/programs`
 // 一天四十来条、约 7KB；换令牌的响应不到 1KB。留足余量，超出按异常处理
@@ -138,7 +138,7 @@ async function getJson(fetchImpl, url, headers, timeoutMs) {
     })
     if (!response.ok) {
       await response.body?.cancel?.().catch(() => {})
-      throw new Error(`大连云节目单 HTTP ${response.status}`)
+      throw new Error(`大连云节目单：${httpFailureText(response.status)}`)
     }
     try {
       return JSON.parse(await readCapped(response))

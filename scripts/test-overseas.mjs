@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 「海外频道」模块（extractors/overseas）与它的频道表 IPTV-overseas.m3u：
- *   - 频道表完整：42 台、台名不重复、只进约定的现有分组、地址都是 https 的固定 HLS；
+ *   - 频道表完整：41 台、台名不重复、只进约定的现有分组、地址都是 https 的固定 HLS；
  *   - 不和精选列表 IPTV.m3u 重复收台；
  *   - 台标：每台要么写了 tvg-logo（新加的台指向仓库 logo-remote/），要么内置台标库按台名有图；
  *   - 模块：默认关闭（defaultEnabled: false）、排在注册表最后；先从仓库拉，拉不到用镜像自带的那份；频道排到组尾；
@@ -41,8 +41,8 @@ check('模块定义合法，默认关闭，排在注册表最后', () => {
   assert.equal(listModules().at(-1).id, 'overseas')
 })
 
-check('频道表：42 台、台名不重复、只进约定分组、地址都是 https HLS', () => {
-  assert.equal(CHANNELS.length, 42)
+check('频道表：41 台、台名不重复、只进约定分组、地址都是 https HLS', () => {
+  assert.equal(CHANNELS.length, 41)
   const names = CHANNELS.map(channel => channel.name)
   assert.equal(new Set(names).size, names.length, '台名重复')
   for (const channel of CHANNELS) {
@@ -73,7 +73,7 @@ await checkAsync('fetch 按分组输出，频道排到组尾、不透传回看�
   const { groups, meta } = await module.fetch()
   assert.deepEqual(meta, { skipped: [], warnings: [] })
   assert.deepEqual(groups.map(group => [group.name, group.dataList.length]),
-    [['体育', 13], ['娱乐时尚', 12], ['文旅', 7], ['国际', 9], ['韩国', 1]])
+    [['体育', 13], ['娱乐时尚', 12], ['文旅', 6], ['国际', 9], ['韩国', 1]])
   for (const group of groups) {
     for (const channel of group.dataList) {
       assert.ok(channel.name && (channel.url || channel.deferredRef) && !(channel.url && channel.deferredRef))
@@ -85,13 +85,13 @@ await checkAsync('fetch 按分组输出，频道排到组尾、不透传回看�
   assert.match(bein.logo, /^https:\/\/image\.xumo\.com\//)
 })
 
-check('最高档前置：标了 x-top-first 的 14 台都是官方多档主清单或登记过的单档拼装，ref 按台名生成、互不相同、只归海外频道认领', () => {
+check('最高档前置：标了 x-top-first 的 13 台都是官方多档主清单或登记过的单档拼装，ref 按台名生成、互不相同、只归海外频道认领', () => {
   const flagged = CHANNELS.filter(channel => channel.topFirst)
   assert.deepEqual(flagged.map(channel => channel.name).sort(),
-    ['Arirang', 'DW English', 'FIFA+', 'FUEL TV', 'France 24 Español', 'Gusto TV', 'MTRSPT1', 'MovieSphere', 'NASA+', 'Qello Concerts', 'TRT World', 'Terra Mater WILD', 'Thai PBS', 'Wipeout Xtra'])
+    ['Arirang', 'DW English', 'FIFA+', 'FUEL TV', 'France 24 Español', 'Gusto TV', 'MTRSPT1', 'MovieSphere', 'NASA+', 'Qello Concerts', 'TRT World', 'Thai PBS', 'Wipeout Xtra'])
   const refs = flagged.map(channel => refForName(channel.name))
   assert.equal(new Set(refs).size, refs.length, 'ref 不能撞')
-  assert.deepEqual(refs.sort(), ['overseas-arirang', 'overseas-dw-english', 'overseas-fifa', 'overseas-france-24-espanol', 'overseas-fuel-tv', 'overseas-gusto-tv', 'overseas-moviesphere', 'overseas-mtrspt1', 'overseas-nasa', 'overseas-qello-concerts', 'overseas-terra-mater-wild', 'overseas-thai-pbs', 'overseas-trt-world', 'overseas-wipeout-xtra'])
+  assert.deepEqual(refs.sort(), ['overseas-arirang', 'overseas-dw-english', 'overseas-fifa', 'overseas-france-24-espanol', 'overseas-fuel-tv', 'overseas-gusto-tv', 'overseas-moviesphere', 'overseas-mtrspt1', 'overseas-nasa', 'overseas-qello-concerts', 'overseas-thai-pbs', 'overseas-trt-world', 'overseas-wipeout-xtra'])
   assert.ok(refs.every(ref => claimsRef(ref) && resolverFor(ref) === module))
   assert.ok(!flagged.some(channel => !LADDERS.has(channel.url) && /chunklist|\/\d+\.m3u8$|1080p|master_\d+/.test(channel.url)), '标了的要写主清单，不能写死某一档')
   assert.ok([...LADDERS.keys()].every(url => flagged.some(channel => channel.url === url)), 'LADDERS 登记的地址要和频道表一致，对不上就白登记了')
@@ -159,7 +159,7 @@ await checkAsync('先从仓库拉：拉到就用仓库的（推送即生效）�
 
     const fallback = await loadChannels({ url: `${base}/missing.m3u` })
     assert.equal(fallback.from, 'bundled')
-    assert.equal(fallback.channels.length, 42)
+    assert.equal(fallback.channels.length, 41)
     assert.match(fallback.warnings[0], /拉不到，先用镜像自带的/)
   } finally {
     server.close()

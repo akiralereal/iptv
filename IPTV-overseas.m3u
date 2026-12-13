@@ -11,7 +11,7 @@
 #       （同精选列表的 NHL FAST），代价是没有自动降档；或者写官方主清单并标 x-top-first="1"：新镜像播放时由服务端
 #       取一次主清单、把最高档挪到最前再交给播放器，子清单和分片仍由播放器直连，网速不够照常降档、独立字幕轨也在
 #       （extractors/overseas）；服务端取不到主清单时退回直连。最高档地址带会话参数、写死不了的（FUEL TV、MTRSPT1、
-#       Terra Mater WILD、Wipeout Xtra、MovieSphere、FIFA+、Qello Concerts）只能用后者；会话由服务端取主清单时建立，
+#       Wipeout Xtra、MovieSphere、FIFA+、Qello Concerts）只能用后者；会话由服务端取主清单时建立，
 #       10-06 用 Globalping 大陆、德国、日本探针取同一份子清单都通，播放设备换了 IP 也能用。另外标了的：Thai PBS、
 #       DW English、TRT World、NASA+、Gusto TV、Arirang。不是多档主清单的地址别标——播放器每次刷新清单都会打到本机；只有单档地址、要由模块拼主清单的
 #       （France 24 Español）得先在 extractors/overseas 的 LADDERS 里登记。
@@ -94,9 +94,6 @@ https://d3k8wzt41aflvx.cloudfront.net/Mediaset_AU/Live.m3u8
 # 实验台备注：英语历史纪录片 FAST 频道，最高 1080p
 #EXTINF:-1 group-title="文旅",History Hit
 https://lds-timeline-rakuten.amagi.tv/1080p-cc/index.m3u8
-# 实验台备注：英语自然与野生动物纪录片频道，最高 1080p
-#EXTINF:-1 x-top-first="1" group-title="文旅",Terra Mater WILD
-https://amg01775-amg01775c1-amgplt0343.playout.now3.amagi.tv/playlist/amg01775-amg01775c1-amgplt0343/playlist.m3u8
 # 实验台备注：英语法庭纪实与案件报道频道，最高 1080p
 #EXTINF:-1 group-title="文旅",Court TV
 https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01438-ewscrippscompan-courttv-tablo/playlist.m3u8

@@ -95,6 +95,20 @@ export function claimsRef(ref) {
   return typeof ref === 'string' && CHANNEL_BY_REF.has(ref)
 }
 
+/**
+ * 播放器请求的是本机的 http 地址，302 到 https 是跨协议跳转：ExoPlayer 默认不跟、安卓系统
+ * HttpURLConnection 也不跟，电视上这类播放器打不开。主频道（cdn1.cditv.cn）和区县（quxian.pull.cditv.cn）
+ * 的 http 都回 403，换不回 http，只能不让播放器跳（2026-12-13 实测）：
+ * - 区县：分片不绑取清单的 IP（大陆四个不同运营商的探针取本机拿到的分片都是 200），本机直出清单、分片直连；
+ * - 主频道：网宿签名按 IP 绑（wsBindIP=2，同一分片大陆其他 IP 都 403），本机取清单、播放器取分片会对不上，
+ *   清单与分片都由本机转发。cdn1 有 IPv6、子清单主机只有 IPv4，固定走 IPv4，免得两跳出口不同。
+ * 官方给 http 的照旧 302（http 跳 http）。
+ */
+export function playRoute(url, channel) {
+  if (new URL(url).protocol !== 'https:') return {}
+  return channel.main ? { proxyHls: true, upstreamFamily: 4 } : { relayHls: true }
+}
+
 export function createResolver({ fetchImpl = proxyAwareFetch } = {}) {
   return {
     async resolve(ref, ctx = {}) {
@@ -102,7 +116,7 @@ export function createResolver({ fetchImpl = proxyAwareFetch } = {}) {
       if (!channel) return { url: '', desc: '成都频道引用格式错误' }
       try {
         const url = await requestPlayUrl(channel, { fetchImpl: ctx.fetchImpl || fetchImpl, timeoutMs: ctx.timeoutMs ?? 8000 })
-        return { url, desc: `${channel.name} 官方直播地址获取成功` }
+        return { url, desc: `${channel.name} 官方直播地址获取成功`, ...playRoute(url, channel) }
       } catch (error) {
         return { url: '', desc: `${channel.name} 取流失败：${error.message}` }
       }

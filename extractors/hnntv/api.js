@@ -211,6 +211,18 @@ async function cachedLiveStream(row, options = {}) {
   }
 }
 
+/**
+ * 交给播放器的地址改成 http。官方只给 https，可播放器请求的是本机的 http 地址，302 到 https 是跨协议跳转：
+ * ExoPlayer 默认不跟、安卓系统 HttpURLConnection 也不跟，电视上这类播放器打不开。两个 CDN 域名
+ *（live2、livessws）http 清单和分片都能取（2026-12-13 实测），换成 http 就是 http 跳 http，和咪咕一样。
+ * 签名、缓存和地址校验仍按官方 https 原样做，只在交出去时换协议。
+ */
+export function playerUrl(raw) {
+  const url = new URL(raw)
+  url.protocol = 'http:'
+  return url.href
+}
+
 export async function resolveChannel(ref, ctx = {}) {
   try {
     const match = /^hnntv-(\d{1,3})$/.exec(String(ref || ''))
@@ -225,7 +237,7 @@ export async function resolveChannel(ref, ctx = {}) {
       now: ctx.now,
     })
     return {
-      url: stream.url,
+      url: playerUrl(stream.url),
       desc: stream.staleFallback
         ? `${definition.name}播放签名暂时失败，沿用上一份可用地址`
         : `${definition.name}播放地址获取成功`,

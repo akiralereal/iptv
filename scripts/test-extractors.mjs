@@ -751,6 +751,11 @@ check('河南大象新闻模块已注册，使用固定两小时刷新且排除�
   assert.equal(resolverFor('hntv-145')?.id, 'hntv')
   assert.equal(hntv.compatRelay, true, '兼容版订阅的播放器不跟随 302，由本机取清单')
   assert.equal(hntv.relayProxyCompatible, true, '官方 CDN 允许服务器取分片，全代理版整条转发')
+  for (const id of ['hnntv', 'gztv']) {
+    // 海南、广州 302 到换成 http 的官方地址；兼容版本机取清单、全代理版整条转发（签名不绑取清单的 IP）
+    assert.equal(getModule(id).compatRelay, true, id)
+    assert.equal(getModule(id).relayProxyCompatible, true, id)
+  }
 })
 
 check('海南网台模块已注册，频道定时同步且播放时解析签名地址', () => {
@@ -3362,6 +3367,8 @@ await checkAsync('福建：福州固定官方 HLS 逐路探测，单路失败不
     return fakeResponse('#EXTM3U\n#EXT-X-TARGETDURATION:6\n')
   } })
   assert.deepEqual(calls, FUZHOU_CHANNELS.map(channel => channel.url))
+  // 三路的 http 会随机被源站 301 到 https（播放器不跟跨协议跳转），直接写 https
+  assert.ok(FUZHOU_CHANNELS.every(channel => channel.url.startsWith('https://live.zohi.tv/')))
   assert.deepEqual(result.channels.map(channel => channel.name), ['福州综合', '福州少儿'])
   // 直链频道：播放器会把订阅头的回看参数直接接到官方地址后面，逐条关掉
   assert.ok(result.channels.every(channel => channel.catchup === 'none'))
@@ -3517,8 +3524,9 @@ await checkAsync('海南：抓取七套频道，播放时签名并在有效期�
 
   const first = await resolveHnntvChannel('hnntv-13', { fetchImpl, now: startedAt + 1000 })
   const cached = await resolveHnntvChannel('hnntv-13', { fetchImpl, now: startedAt + 2000 })
-  assert.equal(first.url, signedUrl)
-  assert.equal(cached.url, signedUrl)
+  // 官方只给 https；交给播放器的换成 http，302 才不是跨协议跳转（ExoPlayer 等默认不跟 http 跳 https）
+  assert.equal(first.url, signedUrl.replace(/^https:/, 'http:'))
+  assert.equal(cached.url, signedUrl.replace(/^https:/, 'http:'))
   assert.equal(first.upstreamHeaders, undefined)
   assert.equal(listCalls, 1)
   assert.equal(playCalls, 1)
@@ -3619,6 +3627,7 @@ await checkAsync('河南：模块用签名频道接口取流，缓存后播放�
   })
   // 官方给 http 就给 http：本机是 http，302 到 https 是跨协议跳转，ExoPlayer 等播放器默认不跟
   assert.match(resolved.url, /^http:\/\/tvcdn\.stream3\.hndt\.com\//)
+  assert.equal(resolved.relayHls, undefined, 'http 跳 http 照旧 302，不占服务器')
   assert.equal(resolved.upstreamHeaders, undefined)
   assert.equal(calls, 1)
 })
@@ -3634,7 +3643,10 @@ await checkAsync('河南：播放地址照官方协议原样给，只收官方�
   ]
   await getModule('hntv').fetch({}, { fetchImpl: async () => fakeResponse(rows), now: startedAt })
   const ctx = { now: startedAt + 1000, fetchImpl: async () => { throw new Error('有效缓存内不应联网') } }
-  assert.match((await resolveHntvChannel('hntv-145', ctx)).url, /^https:\/\/tvcdn\.stream3\.hndt\.com\//)
+  const https = await resolveHntvChannel('hntv-145', ctx)
+  assert.match(https.url, /^https:\/\/tvcdn\.stream3\.hndt\.com\//)
+  // 官方只给 https 的（梨园等 dxtx.hntv.tv）不 302 跳过去：本机直出清单，分片仍由播放器直连
+  assert.equal(https.relayHls, true)
   assert.equal((await resolveHntvChannel('hntv-149', ctx)).url, '')
   assert.equal((await resolveHntvChannel('hntv-141', ctx)).url, '')
   clearHntvCache()

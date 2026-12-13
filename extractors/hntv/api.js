@@ -170,7 +170,11 @@ export async function resolveChannel(ref, ctx = {}) {
     const rows = await cachedChannelList({ timeoutMs: ctx.timeoutMs, fetchImpl: ctx.fetchImpl, now: ctx.now })
     const row = rows.find(item => item.id === definition.id)
     if (!row) return { url: '', desc: `${definition.name}当前不在官网频道列表中` }
-    return { url: row.url, desc: `${definition.name}播放地址获取成功` }
+    // 梨园、文物宝库、武术世界官方只给 https://dxtx.hntv.tv（http 回 403），302 过去就是跨协议跳转。
+    // 改由本机取回清单直接回给播放器，分片仍由播放器直连（相对地址补成 https 绝对地址，不再跳转）。
+    // 签名不绑取清单的 IP：2026-12-13 本机取的分片地址，大陆四个不同运营商的探针取都是 200。
+    const relay = new URL(row.url).protocol === 'https:' ? { relayHls: true } : {}
+    return { url: row.url, desc: `${definition.name}播放地址获取成功`, ...relay }
   } catch (error) {
     return { url: '', desc: `大象新闻链接请求失败：${error?.message || String(error)}` }
   }

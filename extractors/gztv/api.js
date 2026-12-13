@@ -19,11 +19,15 @@ const CHANNEL_BY_CODE = new Map(CHANNELS.map(channel => [channel.code, channel])
 let streamCache = null
 let streamPending = null
 
+// 交给播放器的一律是 http（官方接口给 https）。播放器请求的是本机的 http 地址，302 到 https 是跨协议跳转：
+// ExoPlayer 默认不跟、安卓系统 HttpURLConnection 也不跟，电视上这类播放器打不开。tencentplaywebsite
+// 的 http 清单和分片都能取（2026-12-13 三路实测），换成 http 就是 http 跳 http，和咪咕一样。
 function validStreamUrl(raw) {
   try {
-    const url = new URL(String(raw || '').trim().replace(/^http:/i, 'https:'))
-    return url.protocol === 'https:'
-      && url.hostname === 'tencentplaywebsite.gztv.com'
+    const url = new URL(String(raw || '').trim())
+    if (!/^https?:$/.test(url.protocol)) return ''
+    url.protocol = 'http:'
+    return url.hostname === 'tencentplaywebsite.gztv.com'
       && /^\/live\/[A-Za-z0-9_-]+\.m3u8$/i.test(url.pathname)
       && /^[A-Fa-f0-9]+$/.test(url.searchParams.get('txSecret') || '')
       && /^[A-Fa-f0-9]+$/.test(url.searchParams.get('txTime') || '')

@@ -111,6 +111,25 @@ test('区县使用 android_url 并保留官方协议；蓉城先锋与金牛使�
   assert.equal(samplePaths(CHANNELS.find(channel => channel.id === 'cdrcxf'))[0], '/dangjiaohigh/dangjiaoHigh.flv/playlist.m3u8')
 })
 
+test('官方只给 https 时不再 302 跳过去：主频道本机全代理走 IPv4，区县本机直出清单；http 照旧 302', async () => {
+  // 播放器请求本机 http 地址，302 到 https 是跨协议跳转，ExoPlayer、安卓 HttpURLConnection 默认都不跟
+  const resolveWith = (channel, data) => createResolver({ fetchImpl: async () => response(data) }).resolve(channel.ref)
+  const mainResult = await resolveWith(main, { ios_HDlive_url: urlFor(main, 'm', samplePaths(main)[0], 'http:') })
+  assert.equal(new URL(mainResult.url).protocol, 'https:', '主频道 http 回 403，仍升 https')
+  assert.equal(mainResult.proxyHls, true, '主频道分片绑取清单的 IP，清单与分片都由本机转发')
+  assert.equal(mainResult.upstreamFamily, 4, 'cdn1 有 IPv6、子清单主机只有 IPv4，两跳固定同一出口')
+  assert.equal(mainResult.relayHls, undefined)
+  const httpsCounty = await resolveWith(county, { android_url: urlFor(county, 'c') })
+  assert.equal(httpsCounty.relayHls, true, '区县分片不绑 IP，本机直出清单、分片直连')
+  assert.equal(httpsCounty.proxyHls, undefined)
+  const httpCounty = await resolveWith(county, { android_url: urlFor(county, 'c', undefined, 'http:') })
+  assert.equal(httpCounty.relayHls, undefined, '官方给 http 是 http 跳 http，照旧 302')
+  assert.equal(httpCounty.proxyHls, undefined)
+  // 兼容版（?relay=1）里不跟随 302 的播放器同样由本机取清单；全代理版区县也可整条转发
+  assert.equal(chengdu.compatRelay, true)
+  assert.equal(chengdu.relayProxyCompatible, true)
+})
+
 test('官方换 CDN 子域或路径形态仍可用，只要在 cditv.cn 域内且频道标识一致', () => {
   for (const host of ['cditv.cn', 'cdn2.cditv.cn', 'new.pull.cditv.cn', 'CDN1.CDITV.CN']) {
     const url = urlFor(main, 'x', undefined, 'https:', host)

@@ -69,7 +69,12 @@ check('广州：只接受代码与名称吻合的三路官方签名 HLS', () => 
     { code: '3002', name: '被复用的名称', httpUrl: 'https://tencentplaywebsite.gztv.com/live/bad.m3u8?txSecret=1&txTime=2' },
   ])
   assert.deepEqual(rows.map(row => row.name), ['广州综合', '广州新闻', '广州南国都市4K'])
-  assert.ok(rows.every(row => row.url.startsWith('https://tencentplaywebsite.gztv.com/live/')))
+  // 官方给 https，交给播放器时换成 http：本机 302 到 https 是跨协议跳转，ExoPlayer、安卓 HttpURLConnection 默认都不跟
+  assert.ok(rows.every(row => row.url.startsWith('http://tencentplaywebsite.gztv.com/live/')))
+  assert.deepEqual(normalizeGztvRows([
+    { code: '3001', name: '综合频道', httpUrl: 'ftp://tencentplaywebsite.gztv.com/live/zonghes.m3u8?txSecret=1&txTime=2',
+      httpBackUrl: 'https://tencentplaywebsite.gztv.com/live/zonghes.m3u8?txSecret=1&txTime=2' },
+  ]).map(row => row.url), ['http://tencentplaywebsite.gztv.com/live/zonghes.m3u8?txSecret=1&txTime=2'], '非 http(s) 的跳过，用备用地址')
   const channels = buildGztvChannels(rows)
   assert.deepEqual(channels.map(channel => channel.deferredRef), ['gztv-3001', 'gztv-3002', 'gztv-3003'])
   assert.ok(channels.every(channel => channel.opts?.[0] === 'network-caching=3000'))

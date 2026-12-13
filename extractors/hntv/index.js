@@ -17,7 +17,7 @@ export default {
   outputGroupName: '河南',
   defaultRefreshMinutes: 120,
   refreshConfigurable: false,
-  refreshDescription: '自动管理：频道与约 4 小时有效的播放地址每 120 分钟刷新；失败后 1 分钟重试。播放器直连官方 CDN，兼容版、全代理版订阅改由本机取清单或整条转发。',
+  refreshDescription: '自动管理：频道与约 4 小时有效的播放地址每 120 分钟刷新；失败后 1 分钟重试。播放器直连官方 CDN（梨园、文物宝库、武术世界官方只有 HTTPS，由本机给清单），兼容版、全代理版订阅改由本机取清单或整条转发。',
 
   configSchema: [],
   // 官网节目单，按频道表里的 cid 取当天；与取流链路互不依赖（见 epg.js）

@@ -296,7 +296,7 @@ export function clearProvinceCache() {
 function isExpectedFuzhouUrl(raw) {
   try {
     const url = new URL(String(raw || ''))
-    return url.protocol === 'http:'
+    return /^https?:$/.test(url.protocol)
       && url.hostname === 'live.zohi.tv'
       && /^\/video\/s10001-fztv-[134]\/index\.m3u8$/.test(url.pathname)
   } catch {

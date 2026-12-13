@@ -27,6 +27,12 @@
  * 没勾「经网络代理转发」的源服务器直连去取，勾了且代理生效的照旧经代理。不在源里、不是 HLS、服务器取不到，
  * 都回出错状态，页面退回浏览器直连（和以前一样）。只影响网页播放，订阅里的地址不变。
  * 只认源里已有的地址、且同样只认公网 http(s)：订阅内容是第三方给的，不能让它指挥服务器去取任意地址或家里的机器。
+ *
+ * 全代理版订阅（?relay=2，issue #271）：用户自己加的订阅 / 直连源里的公网 http(s) 频道，在这一版订阅里
+ * 统一改写成 ${replace}/proxy/cs-<hex>.m3u8（hex 与 cp- 引用相同，按网页播放那份名单查）。cs- 入口总由服务器
+ * 取清单、转发分片：勾了「经网络代理转发」且代理生效的经代理，其余服务器直连；不是 HLS 的照旧 302 回原地址。
+ * 单开一个前缀是因为普通订阅里「经网络代理转发」的频道也写成 /proxy/cp-…，同一个入口分不清是哪一版订阅，
+ * 而两版在「没有生效代理」时该做的不同（普通版 302、全代理版服务器直连转发）。普通版、兼容版的地址都不变。
  */
 import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
@@ -41,7 +47,9 @@ import { describeProxyFailure, outboundFetch, outboundProxyUrl } from './outboun
 import { stripVolatileParams } from './urlIdentity.js'
 
 export const REF_PREFIX = 'cp-'
-const REF_RE = /^cp-[0-9a-f]{16}$/
+// 全代理版订阅专用入口（见文件头）：与 cp- 同一个 hex，只是播放时一律由服务器转发
+export const RELAY_REF_PREFIX = 'cs-'
+const REF_RE = /^c[ps]-[0-9a-f]{16}$/
 // 清单是播放器起播（和每次轮询）时现取的，取不到要尽快告诉播放器，别让它干等
 const MANIFEST_TIMEOUT_MS = 8000
 // 与 appUtils.inlineResolvedManifest 的上限一致：超过它的不当清单处理
@@ -59,6 +67,17 @@ export function proxyRefFor(sourceId, name, url) {
     .update(`${sourceId}\n${name || ''}\n${stripVolatileParams(String(url || ''))}`)
     .digest('hex')
   return REF_PREFIX + digest.slice(0, 16)
+}
+
+/** cp- 引用对应的全代理版入口引用（cs-，同一个 hex）。 */
+export function serverRelayRef(ref) {
+  return RELAY_REF_PREFIX + String(ref || '').slice(REF_PREFIX.length)
+}
+
+// cs- 入口按同一个 hex 的 cp- 查频道
+function indexKeyOf(ref) {
+  const text = String(ref || '')
+  return text.startsWith(RELAY_REF_PREFIX) ? REF_PREFIX + text.slice(RELAY_REF_PREFIX.length) : text
 }
 
 /**
@@ -259,18 +278,26 @@ export function createCustomProxyResolver({
   async function resolve(ref, ctx = {}) {
     // web：后台网页播放（app.js 的 /proxy/web.m3u8 入口才会带）。清单和分片一律由服务器转发，浏览器不直连对方
     const web = ctx.web === true
-    const entry = claimsRef(ref) ? (web ? lookupWeb(String(ref)) : lookup(String(ref))) : null
+    // relay：全代理版订阅的 cs- 入口（见文件头），与网页播放一样清单和分片都由服务器转发
+    const relay = !web && String(ref || '').startsWith(RELAY_REF_PREFIX)
+    const key = indexKeyOf(ref)
+    const entry = !claimsRef(ref) ? null
+      : web ? lookupWeb(key)
+        : relay ? lookupWeb(key) || lookup(key)
+          : lookup(key)
     if (!entry) {
       return web
         ? { url: '', status: 404, silent: true, desc: '这个地址不在已启用的自定义源里' }
-        : { url: '', status: 404, desc: '这个自定义源频道已更新，或已关闭播放处理，请在播放器里刷新订阅' }
+        : relay
+          ? { url: '', status: 404, desc: '这个自定义源频道已更新，或所在的源已停用，请在播放器里刷新订阅' }
+          : { url: '', status: 404, desc: '这个自定义源频道已更新，或已关闭播放处理，请在播放器里刷新订阅' }
     }
     // 直连 / 抓取源只有一个频道，源名就是台名，不重复写两遍
     const label = `${entry.sourceName && entry.sourceName !== entry.name ? entry.sourceName : '自定义源'}「${entry.name}」`
     const url = withQuery(entry.url, ctx.query)
     const proxied = entry.useProxy === true && proxyEnabled()
     const topFirst = entry.topFirst === true
-    if (!web && !proxied && !topFirst) {
+    if (!web && !relay && !proxied && !topFirst) {
       note(`direct|${entry.sourceId || ''}`, `${entry.sourceName || '自定义源'}：没有生效的网络代理，开了「经网络代理转发」的频道暂由播放器直连`)
       // directRedirect：app.js 据此直接 302，不因入口在 /proxy/ 下就改由服务器取清单、转发分片
       return { url, directRedirect: 'no-proxy', desc: `${label} 没有生效的网络代理，改由播放器直连` }
@@ -301,11 +328,11 @@ export function createCustomProxyResolver({
       const manifestUrl = response.url || url
       return {
         url: manifestUrl,
-        ...(proxied || web ? { proxyHls: true } : { relayHls: true }),
+        ...(proxied || web || relay ? { proxyHls: true } : { relayHls: true }),
         manifestText: topFirst ? topVariantFirst(text) : text,
         manifestUrl,
         upstreamHeaders,
-        desc: `${label}${topFirst ? ' 最高画质优先' : ''}${proxied ? ' 经网络代理转发' : ''}${web ? ' 网页播放由服务器转发' : ''}`,
+        desc: `${label}${topFirst ? ' 最高画质优先' : ''}${proxied ? ' 经网络代理转发' : ''}${web ? ' 网页播放由服务器转发' : ''}${relay && !proxied ? ' 全代理版由服务器转发' : ''}`,
       }
     } catch (error) {
       // 和「测试」按钮同一套话：分得清是连代理就失败，还是代理接通后对方那一步失败
@@ -314,7 +341,7 @@ export function createCustomProxyResolver({
         : { stage: '', message: error?.message || String(error) }
       const reason = `${message}${stage === 'target' ? TARGET_FAILURE_HINT : ''}`
       // 开了代理就不悄悄绕过它直连：用户勾这个开关，多半正是因为直连不通
-      const action = proxied ? '经网络代理取清单' : topFirst ? '取最高画质清单' : '取清单'
+      const action = proxied ? '经网络代理取清单' : relay ? '由服务器取清单' : topFirst ? '取最高画质清单' : '取清单'
       note(`fail|${entry.ref}`, `${label} ${action}失败（${hostOf(url)}）：${reason}`)
       return { url: '', status: 502, silent: true, desc: `${label} ${action}失败：${reason}` }
     }
@@ -332,7 +359,8 @@ export function createCustomProxyResolver({
     // /proxy 或浏览器全转发模式也遵守源的出站选择；最高画质标记本身不代表启用网络代理。
     // 网页播放登记的分片也从这里取：没改写入口的频道只在网页名单里
     fetchProxyMedia: (ref, _config, url, options) => {
-      const entry = lookup(ref) || lookupWeb(ref)
+      const key = indexKeyOf(ref)
+      const entry = lookup(key) || lookupWeb(key)
       if (!entry) throw new Error('自定义源频道已更新，请刷新订阅')
       return fetchUpstreamResponse(url, {
         ...options,

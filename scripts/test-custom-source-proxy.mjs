@@ -15,6 +15,9 @@
  *  - 后台网页播放（web 模式）：用户自己加的源里的公网 http(s) 频道，按原地址查得到引用；清单和分片一律由服务器转发，
  *    没勾开关的源服务器直连、勾了且代理生效的经代理；不是 HLS / 取不到 / 不在名单都回出错状态，不 302；
  *    播放器的请求不受这份名单影响；内置精选频道、局域网、非 HTTP、FLV 不在名单里。
+ *  - 全代理版订阅（?relay=2，issue #271）：同一份名单里的频道写成 /proxy/cs-<hex>.m3u8，清单和分片都由服务器转发
+ *    （勾了开关且代理生效的经代理，其余服务器直连，没代理也不 302）；不是 HLS 照旧 302；改名等按原地址生效；
+ *    普通版、兼容版的地址不变，普通版里 cp- 入口的行为不变。
  *
  * 运行： node scripts/test-custom-source-proxy.mjs   （或 npm test）
  */
@@ -476,6 +479,97 @@ try {
     assert.match(unknown.desc, /不在已启用的自定义源里/)
   })
 
+  // ---- 全代理版订阅（?relay=2，issue #271）的 cs- 入口 ----
+  await check('全代理版 cs-：没勾开关的源由服务器直连取清单、转发分片，不擅自走网络代理', async () => {
+    const ref = webByName()['没勾的订阅/直连台'].ref
+    const relayRef = cp.serverRelayRef(ref)
+    assert.match(relayRef, /^cs-[0-9a-f]{16}$/)
+    assert.equal(relayRef.slice(3), ref.slice(3))
+    assert.equal(cp.claimsRef(relayRef), true)
+    assert.equal(resolverFor(relayRef), resolver)
+    connects.length = 0
+    const before = directCalls
+    const r = await resolver.resolve(relayRef, { query: {} })
+    assert.equal(r.proxyHls, true, r.desc)
+    assert.equal(r.relayHls, undefined)
+    assert.equal(r.directRedirect, undefined)
+    assert.match(r.desc, /全代理版由服务器转发/)
+    assert.match(r.manifestText, /seg1\.ts/)
+    assert.equal(directCalls, before + 1)
+    // 分片经 app.js 按入口引用（cs-）回来取，同样服务器直连
+    const seg = await resolver.fetchProxyMedia(relayRef, {}, 'http://cdn.example/live/seg1.ts', {})
+    assert.equal(seg.status, 200)
+    await seg.body.cancel()
+    assert.equal(directCalls, before + 2)
+    assert.equal(connects.length, 0, '没勾开关的源不能擅自走已配置的网络代理')
+    // 普通订阅从没写过这个频道的 cp- 入口：拿 cp- 来问照旧 404，不被全代理名单接住
+    assert.equal((await resolver.resolve(ref, { query: {} })).status, 404)
+    // channel() 外壳：app.js 剥掉 /proxy/ 和 .m3u8 后交来 /cs-…
+    const shell = await channel(`/${relayRef}`, '', '', { key: 'r', tag: 'r' }, {})
+    assert.equal(shell.code, 302, shell.desc)
+    assert.equal(shell.proxyHls, true)
+    assert.equal(shell.directRedirect, '')
+  })
+
+  await check('全代理版 cs-：勾了开关且代理生效的经代理；代理没生效时服务器直连转发，不像普通版那样 302', async () => {
+    const ref = refOf('代理台')
+    const relayRef = cp.serverRelayRef(ref)
+    seen.length = 0
+    const before = directCalls
+    const viaProxy = await resolver.resolve(relayRef, { query: {} })
+    assert.equal(viaProxy.proxyHls, true, viaProxy.desc)
+    assert.match(viaProxy.desc, /经网络代理转发/)
+    assert.ok(seen.some(hit => hit.host === 'cdn.example'), '代理生效时 cs- 也要经代理')
+    assert.equal(seen.find(s => s.url.startsWith('/live/master.m3u8')).ua, 'Own/1.0', '请求头由服务器带上')
+    assert.equal(directCalls, before)
+    proxyOn = false
+    try {
+      const direct = await resolver.resolve(relayRef, { query: {} })
+      assert.equal(direct.proxyHls, true, direct.desc)
+      assert.equal(direct.directRedirect, undefined)
+      assert.equal(directCalls, before + 1)
+      // 普通版订阅里的 cp- 入口：没代理照旧 302 回原地址
+      assert.equal((await resolver.resolve(ref, { query: {} })).directRedirect, 'no-proxy')
+    } finally {
+      proxyOn = true
+    }
+  })
+
+  await check('全代理版 cs-：回看参数接回原地址；不是 HLS 302 回原地址；取不到 502；不在名单 404', async () => {
+    const web = webByName()
+    const catchup = await resolver.resolve(cp.serverRelayRef(web['海外订阅/回看台'].ref), { query: { playseek: '1-2' } })
+    assert.equal(catchup.proxyHls, true, catchup.desc)
+    assert.equal(catchup.manifestUrl, 'http://cdn.example/live/media.m3u8?playseek=1-2')
+    const raw = await resolver.resolve(cp.serverRelayRef(web['海外订阅/裸流台'].ref), { query: {} })
+    assert.equal(raw.directRedirect, 'not-hls')
+    assert.equal(raw.url, 'http://cdn.example/live/raw')
+    proxyOn = false
+    try {
+      const denied = await resolver.resolve(cp.serverRelayRef(web['海外订阅/拒绝台'].ref), { query: {} })
+      assert.equal(denied.status, 502)
+      assert.equal(denied.url, '')
+      assert.match(denied.desc, /由服务器取清单失败.*HTTP 403/)
+    } finally {
+      proxyOn = true
+    }
+    const unknown = await resolver.resolve('cs-00000000000000ff', { query: {} })
+    assert.equal(unknown.status, 404)
+    assert.match(unknown.desc, /刷新订阅/)
+    for (const bad of ['cs-xyz', 'cs-0123456789abcdef0', 'cx-0123456789abcdef']) assert.equal(cp.claimsRef(bad), false, bad)
+  })
+
+  await check('全代理版改写名单：只认用户自己的源；内置精选频道、咪咕即使地址相同也不碰', () => {
+    const SAME = 'http://cdn.example/live/media.m3u8'
+    assert.equal(mgr.serverRelayChannelRef(['ext:sub00002'], '直连台', SAME), webByName()['没勾的订阅/直连台'].ref)
+    // 台名对不上（写盘后被改过）时按地址找回同一路流
+    assert.ok(cp.claimsRef(mgr.serverRelayChannelRef(['ext:sub00002'], '别的名字', SAME)))
+    assert.equal(mgr.serverRelayChannelRef(['ext:bi000001'], '精选台', SAME), '', '内置精选频道不经服务器转发')
+    assert.equal(mgr.serverRelayChannelRef(['migu'], '直连台', SAME), '')
+    assert.equal(mgr.serverRelayChannelRef([], '直连台', SAME), '')
+    assert.equal(mgr.serverRelayChannelRef(['ext:sub00001'], '局域网台', 'http://192.168.1.2:4022/udp/239.0.0.1:5000'), '')
+    assert.equal(mgr.serverRelayChannelRef(['ext:sub00001'], 'FLV台', 'http://cdn.example/live/a.flv'), '')
+  })
+
   await check('网页播放入口：app.js 排在 relay / 分片 / proxy 路由之前，只给站长密码', () => {
     const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8')
     const entry = app.indexOf('const webEntry = routeUrl.match(')
@@ -655,6 +749,92 @@ try {
     assert.equal(proxyCopy.useProxy, true)
     assert.notEqual(proxyCopy.topFirst, true)
     assert.ok(readFileSync(join(DATA_DIR, 'interfaceTXT.txt'), 'utf8').includes(`World Poker Tour,${item.url}`))
+  })
+
+  await check('全代理版订阅（?relay=2，issue #271）：自定义源频道换成 /proxy/cs- 入口，改名按原地址生效；普通版、兼容版不变', async () => {
+    const CATCHUP = '&playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}'
+    externalSourceManager.saveSources({ ...externalSourceManager.sources, sources: [
+      ...externalSourceManager.sources.sources,
+      { id: 'cat00001', name: '回看直连', group: '测试', enabled: true, mode: 'direct', m3u8Url: 'http://cdn.example/live/media.m3u8?c=1',
+        catchup: 'append', catchupSource: CATCHUP, catchupUrl: 'http://cdn.example/live/media.m3u8?c=1' },
+      { id: 'lan00001', name: '家里组播', group: '测试', enabled: true, mode: 'direct', m3u8Url: 'http://192.168.1.2:4022/udp/239.0.0.1:5000' },
+    ] })
+    const update = (await import('../utils/updateData.js')).default
+    await update(0, { regenerateOnly: true })
+    const { interfaceStr } = await import('../utils/appUtils.js')
+    const { saveConfig } = await import('../utils/playlistConfig.js')
+    const headers = { host: '127.0.0.1:1905' }
+    const base = 'http://127.0.0.1:1905'
+    const parsed = parseInterfaceTxt().flatMap(g => g.channels)
+    const pet = webChannels.find(ch => ch.name === 'Pet Club TV')
+    const petItem = parsed.find(ch => ch.name === pet.name)
+    // 「我的频道」改名按原地址算的频道 ID：全代理版里地址换了，改名照样生效
+    assert.ok(saveConfig('relay271', { channelRenameMap: { [`${petItem.originalGroup}::${petItem.id}`]: '宠物台' } }).success)
+    const entries = list => {
+      const lines = list.split('\n')
+      const out = []
+      for (let i = 0; i < lines.length; i++) {
+        if (!lines[i].startsWith('#EXTINF:')) continue
+        const url = lines.slice(i + 1).find(line => line && !line.startsWith('#'))
+        out.push({ head: lines[i], name: lines[i].slice(lines[i].lastIndexOf(',') + 1), url })
+      }
+      return out
+    }
+    const byName = list => Object.fromEntries(entries(list).map(e => [e.name, e]))
+    const relayUrl = ref => `${base}/proxy/${cp.serverRelayRef(ref)}.m3u8`
+    assert.ok(byName(interfaceStr('/interface.m3u', headers, '', '', 'relay271', '', '').content)['宠物台'], '普通版里改名要先生效')
+
+    for (const profile of ['default', 'relay271']) {
+      const list = interfaceStr('/interface.m3u', headers, '', '', profile, '', '2').content
+      const ch = byName(list)
+      const petName = profile === 'default' ? pet.name : '宠物台'
+      assert.ok(ch[petName], `${profile}：${Object.keys(ch)}`)
+      // 没勾任何开关的普通频道
+      assert.equal(ch[petName].url, relayUrl(cp.proxyRefFor('web00001', pet.name, pet.url)))
+      // 最高画质起播（原 /relay/cp-）、经网络代理转发（原 /proxy/cp-）：同一个 hex 换成 cs-。
+      // WPT 和代理兼容各有一份复制到「收藏」的副本，按集合比
+      for (const name of [wpt.name, '代理兼容']) {
+        const before = parsed.filter(c => c.name === name).map(c => c.url.match(/^\$\{replace\}\/(?:relay|proxy)\/cp-([0-9a-f]{16})\.m3u8$/)?.[1])
+        const after = entries(list).filter(e => e.name === name).map(e => e.url.match(/^http:\/\/127\.0\.0\.1:1905\/proxy\/cs-([0-9a-f]{16})\.m3u8$/)?.[1])
+        assert.equal(before.length, 2, name)
+        assert.ok(before.every(Boolean) && after.every(Boolean), `${name}：${after}`)
+        assert.deepEqual(after.sort(), before.sort(), name)
+      }
+      // & 开头的回看模板改成 ? 开头（入口不带 ?），参数到了解析器再接回原地址
+      assert.equal(ch['回看直连'].url, relayUrl(cp.proxyRefFor('cat00001', '回看直连', 'http://cdn.example/live/media.m3u8?c=1')))
+      assert.ok(ch['回看直连'].head.includes('catchup-source="?playseek='), ch['回看直连'].head)
+      // 局域网地址服务器不转发，照旧原样
+      assert.equal(ch['家里组播'].url, 'http://192.168.1.2:4022/udp/239.0.0.1:5000')
+      assert.doesNotMatch(list, /identity-url=|source-ids=|\$\{replace\}/)
+    }
+
+    // 普通版、兼容版：普通频道照旧原地址，回看模板不动；本机入口照旧 cp-
+    for (const mode of ['', '1']) {
+      const ch = byName(interfaceStr('/interface.m3u', headers, '', '', 'default', '', mode).content)
+      assert.equal(ch[pet.name].url, pet.url, `relay=${mode}`)
+      assert.equal(ch['回看直连'].url, 'http://cdn.example/live/media.m3u8?c=1')
+      assert.ok(ch['回看直连'].head.includes(`catchup-source="${CATCHUP}"`))
+      assert.match(ch['代理兼容'].url, /\/proxy\/cp-[0-9a-f]{16}\.m3u8$/)
+      assert.match(ch[wpt.name].url, /\/relay\/cp-[0-9a-f]{16}\.m3u8$/)
+    }
+
+    // 写进全代理版的 cs- 入口，解析者按同一份名单找得到：没有生效代理也由服务器直连转发
+    const own = cp.createCustomProxyResolver({
+      getChannels: () => externalSourceManager.proxiedChannels(),
+      getWebChannels: () => externalSourceManager.webPlaybackChannels(),
+      getVersion: () => externalSourceManager.revision,
+      proxyEnabled: () => false,
+      directFetchImpl: (url, options) => directFetch(url.replace('http://cdn.example', localBase), options),
+      log: () => {},
+    })
+    const full = byName(interfaceStr('/interface.m3u', headers, '', '', 'default', '', '2').content)
+    for (const name of ['代理兼容', '回看直连']) {
+      const ref = full[name].url.match(/cs-[0-9a-f]{16}/)[0]
+      const r = await own.resolve(ref, { query: name === '回看直连' ? { playseek: 'a-b' } : {} })
+      assert.equal(r.proxyHls, true, `${name}：${r.desc}`)
+      assert.match(r.manifestText, /seg1\.ts/)
+      if (name === '回看直连') assert.equal(r.manifestUrl, `${localBase}/live/media.m3u8?c=1&playseek=a-b`)
+    }
   })
 
   console.log(`\n全部通过（${passed} 项）`)

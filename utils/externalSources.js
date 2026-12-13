@@ -1402,6 +1402,36 @@ class ExternalSourceManager {
   }
 
   /**
+   * 全代理版订阅（?relay=2，issue #271）改写自定义源频道时用：播放列表里这一行（源归属、台名、地址）
+   * 对得上网页播放名单里的哪个频道，返回它的 cp- 引用；对不上（内置精选频道、局域网、非 HTTP、FLV、
+   * 源已停用）返回空串，这一行照旧原样输出。台名对不上（同一地址在别的源里）时退回按地址找。
+   */
+  serverRelayChannelRef(sourceIds, name, url) {
+    if (!this.relayIndex || this.relayIndex.revision !== this.revision) {
+      const refs = new Set()
+      const byUrl = new Map()
+      const userSourceIds = new Set()
+      if (this.sources.includeInPlaylists !== false) {
+        for (const ch of this.webPlaybackChannels()) {
+          refs.add(ch.ref)
+          userSourceIds.add(ch.sourceId)
+          if (!byUrl.has(ch.url)) byUrl.set(ch.url, ch.ref)
+        }
+      }
+      this.relayIndex = { revision: this.revision, refs, byUrl, userSourceIds }
+    }
+    const { refs, byUrl, userSourceIds } = this.relayIndex
+    // 不是用户自己的源（咪咕、模块、内置精选频道都不在名单里）的行不碰，哪怕地址碰巧相同
+    const own = (sourceIds || []).map(String).filter(id => userSourceIds.has(id))
+    if (!own.length) return ''
+    for (const sourceId of own) {
+      const ref = proxyRefFor(sourceId.slice(4), name, url)
+      if (refs.has(ref)) return ref
+    }
+    return byUrl.get(url) || ''
+  }
+
+  /**
    * 手动设置 m3u8 链接（用于已知链接的情况）
    */
   setM3u8Url(index, m3u8Url) {

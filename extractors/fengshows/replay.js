@@ -117,9 +117,11 @@ export async function requestReplay(channel, query, options, api, now = Date.now
     }
     cursor = rows.at(-1).stop // 该上海日的次日零点
   }
+  // 有 Token 要 fhd（720p），游客只给 hd（480p）。Token 只发给官方取址接口，不随媒体请求发出。
+  const quality = options.token ? 'fhd' : 'hd'
   const ticket = await api('hub/live/auth-url', {
-    live_id: channel.id, live_qa: 'hd', play_type: 'replay',
+    live_id: channel.id, live_qa: quality, play_type: 'replay',
     ps_time: start.toString(16), pe_time: end.toString(16),
   }, options)
-  return readReplay(ticket?.live_url, start, end, options)
+  return { ...(await readReplay(ticket?.live_url, start, end, options)), quality }
 }

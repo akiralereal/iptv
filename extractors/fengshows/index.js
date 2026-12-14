@@ -20,7 +20,7 @@ export default {
   configSchema: [{
     key: 'token', section: '凤凰秀账号（选填）', label: '凤凰秀 Token / Cookie',
     type: 'text', secret: true, env: 'mFengshowsToken', default: '',
-    hint: '官网普通账号登录后复制 App.user.token，支持粘贴该值或完整 Cookie。游客 480p，已实测普通账号三台均为 720p / 25 帧，无需付费会员。保存后持久保留；过期后三台自动改用游客 480p 继续播放，后台会提示重新获取。直播采用 HTTP-FLV。',
+    hint: '官网普通账号登录后复制 App.user.token，支持粘贴该值或完整 Cookie。游客 480p，已实测普通账号三台直播和回看均为 720p / 25 帧，无需付费会员。保存后持久保留；过期后三台直播和回看自动改用游客 480p 继续播放，后台会提示重新获取。直播采用 HTTP-FLV。',
   }],
   // 官网直播页的节目表，按官方直播 id 取；与取流链路互不依赖（见 epg.js）
   epg,

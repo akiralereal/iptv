@@ -109,7 +109,8 @@ async function api(path, params, { token, fetchImpl = fetch, timeoutMs = 10000, 
     }
     throw error
   }
-  if (!replay && String(body?.status) === '10005') throw new TokenRejectedError()
+  // 回看带 Token 要 720p 时，官网对失效 Token 同样回 10005；游客回看的 10005 不是 Token 问题。
+  if ((!replay || token) && String(body?.status) === '10005') throw new TokenRejectedError()
   if (body?.status !== undefined && String(body.status) !== '0') throw new Error('凤凰秀接口拒绝请求')
   return body?.status === undefined ? body : body.data
 }
@@ -139,9 +140,18 @@ export async function resolveChannel(ref, ctx = {}) {
   if (!channel) return { url: '', desc: '未知的凤凰卫视直播频道' }
   const options = { fetchImpl: ctx.fetchImpl, timeoutMs: ctx.timeoutMs || 10000 }
   if (ref === replayRef(channel) || hasReplayQuery(ctx.query)) {
-    // 回看使用官网已验证的游客档，与直播账号状态相互独立。
+    // 配了 Token 回看也要 720p（2026-12-14 实测普通账号 fhd 为 1280×720）；Token 被拒同直播一样记下，改走游客 480p。
+    let token = ''
+    try { token = parseToken(ctx.config?.token || '') } catch { /* 格式不对按游客 */ }
+    if (token && token === rejectedToken) token = ''
     try {
-      return await requestReplay(channel, ctx.query, { ...options, replay: true }, api, ctx.now)
+      try {
+        return await requestReplay(channel, ctx.query, { ...options, replay: true, token }, api, ctx.now)
+      } catch (error) {
+        if (!token || !(error instanceof TokenRejectedError)) throw error
+        markRejected(token)
+        return await requestReplay(channel, ctx.query, { ...options, replay: true }, api, ctx.now)
+      }
     } catch (error) {
       return {
         url: '', status: error instanceof ReplayError ? error.status : 502,

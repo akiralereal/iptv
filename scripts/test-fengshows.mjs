@@ -411,32 +411,36 @@ function replayApi({ detail = {}, playable = true, media = replayUrl, text = vod
   return {calls, fetchImpl}
 }
 
-test('回看使用游客取址，标准模板、shift、缺结束时间同一档节目，签名与凭证留在服务端', async () => {
+test('回看无 Token 取游客 480p、有 Token 取 720p，标准模板、shift、缺结束时间同一档节目，签名与凭证留在服务端', async () => {
   const { inlineResolvedManifest } = await import('../utils/appUtils.js')
   const { toProxyManifest, lookup } = await import('../utils/hlsProxy.js')
   const original = module.resolve
+  resetTokenState()
   try {
-    for (const path of [
+    for (const token of ['', 'private-test-token']) for (const path of [
       '/fengshows-info-replay?' + new URLSearchParams(replayQuery),
       '/fengshows-info.flv?live=1&utc=' + begin / 1000 + '&lutc=' + now / 1000,
       '/fengshows-info.flv?start=' + begin + '&end=' + stop,
       '/fengshows-info-replay?playbackbegin=20261213220000',
     ]) {
       const { calls, fetchImpl } = replayApi()
-      module.resolve = (id, ctx) => original(id, { ...ctx, fetchImpl, now, config:{token:'private-test-token'} })
+      module.resolve = (id, ctx) => original(id, { ...ctx, fetchImpl, now, config:{token} })
       const result = await channel(path, 'other', 'another-token')
       assert.equal(result.playURL, replayUrl, result.desc)
       assert.equal(result.streamType, 'hls')
       assert.equal(result.proxyHls, true)
       const auth = calls.find(c => c.url.pathname.endsWith('/auth-url'))
       assert.deepEqual(Object.fromEntries(auth.url.searchParams), {
-        live_id: CHANNELS[0].id, live_qa:'hd', play_type:'replay', ps_time:begin.toString(16), pe_time:stop.toString(16),
+        live_id: CHANNELS[0].id, live_qa: token ? 'fhd' : 'hd', play_type:'replay', ps_time:begin.toString(16), pe_time:stop.toString(16),
       })
       assert.equal(calls.at(-1).url.href, replayUrl)
       assert.ok(calls.slice(0,-1).every(c => c.url.href.startsWith('https://m.fengshows.com/api/v3/')))
-      for (const { options } of calls) {
+      for (const { url, options } of calls) {
         assert.ok(['manual','error'].includes(options.redirect))
-        assert.doesNotMatch(JSON.stringify(options.headers || {}), /token|cookie/i)
+        // Token 只发给频道详情和取址两个账号接口；节目单和回看清单、分片都不带
+        const account = url.pathname.includes('/resource/live/') || url.pathname.endsWith('/auth-url')
+        assert.equal(options.headers?.token, account && token ? token : undefined, url.pathname)
+        assert.doesNotMatch(JSON.stringify({ ...(options.headers || {}), token: undefined }), /token|cookie/i)
       }
       const local = toProxyManifest(inlineResolvedManifest(result), 'fengshows-info-replay', undefined, result.upstreamHeaders)
       assert.doesNotMatch(local, /https?:|txSecret|private-test-token/)
@@ -448,6 +452,34 @@ test('回看使用游客取址，标准模板、shift、缺结束时间同一档
       assert.throws(() => last.upstreamHeaders('http://example.com/redirect.ts'))
     }
   } finally { module.resolve = original }
+})
+
+test('回看 Token 被拒（10005）记为失效、本次改走游客 480p，之后不再带它', async () => {
+  resetTokenState()
+  const config = {token:'private-test-token'}
+  const run = async () => {
+    const { calls, fetchImpl } = replayApi()
+    const reject = async (raw, options) => {
+      const url = new URL(raw)
+      if (url.pathname.endsWith('/auth-url') && options.headers?.token) {
+        calls.push({ url, options })
+        return Response.json({ status:'10005', message:'賬號已過期，請重新登錄' })
+      }
+      return fetchImpl(raw, options)
+    }
+    const result = await resolveChannel(ref, {query:replayQuery, now, config, fetchImpl:reject})
+    return { result, tickets: calls.filter(c => c.url.pathname.endsWith('/auth-url'))
+      .map(c => [c.url.searchParams.get('live_qa'), c.options.headers?.token]) }
+  }
+  const first = await run()
+  assert.equal(first.result.url, replayUrl, first.result.desc)
+  assert.equal(first.result.quality, 'hd')
+  assert.deepEqual(first.tickets, [['fhd','private-test-token'],['hd',undefined]])
+  assert.equal(credentialRejected(config), TOKEN_REJECTED_NOTICE)
+  const second = await run()
+  assert.equal(second.result.url, replayUrl)
+  assert.deepEqual(second.tickets, [['hd',undefined]])
+  resetTokenState()
 })
 
 test('过期、非法、未展开或缺失的回看参数不会触发直播或远程请求', async () => {

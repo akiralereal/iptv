@@ -46,7 +46,7 @@ export const DEFAULT_GROUP_ORDER = [
   ...SPORTS_GROUPS,
   '赛事直播',
   '央视', '卫视', '央视频', '亚太', '国际', '影视', '少儿', '教育', '娱乐时尚', '文旅', 'iPanda',
-  'B站', '抖音', '虎牙', '斗鱼',
+  'B站', '抖音', '虎牙', '斗鱼', 'YY直播',
 ]
 
 const LOCAL_GROUP_NAMES = new Set([

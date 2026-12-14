@@ -219,6 +219,7 @@
  * `xt:` 这个前缀格式是注册表层的事，模块不该知道。
  */
 import bilibiliLive from './bilibili-live/index.js'
+import yyLive from './yy-live/index.js'
 import huyaLive from './huya-live/index.js'
 import douyinLive from './douyin-live/index.js'
 import youtubeLive from './youtube-live/index.js'
@@ -323,6 +324,7 @@ const MODULES = [
   huyaLive,
   youtubeLive,
   douyuLive,
+  yyLive,
   websports,
   anhui,
   beijing,

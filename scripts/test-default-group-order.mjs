@@ -23,7 +23,7 @@ console.log('默认分组顺序测试')
 
 check('内容类按固定顺序置顶，不受来源顺序影响', () => {
   const shuffled = [
-    '斗鱼', '卫视', '体育-明天', '国际', '公告', '体育', 'B站', '央视频', '央视',
+    'YY直播', '斗鱼', '卫视', '体育-明天', '国际', '公告', '体育', 'B站', '央视频', '央视',
     '少儿', '文旅', 'iPanda', '体育-昨天', '亚太', '娱乐时尚', '虎牙', '抖音', '影视', '教育', '体育-今天', '赛事直播',
   ]
   assert.deepEqual(sortGroupsByDefault(makeGroups(shuffled)).map(group => group.name), DEFAULT_GROUP_ORDER)

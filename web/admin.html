@@ -5121,7 +5121,7 @@
                 <div class="settings-editor-card" style="margin-top: 4px;">
                     <div>
                         <div style="font-size:16px; font-weight:600; color:var(--ui-text);">频道别名（统一命名规则）</div>
-                        <div class="system-config-hint">给上面的「统一频道显示名」加自定义规则：把若干<strong>别名</strong>都归到一个<strong>规范名</strong>下（如 规范名 <code>CCTV5体育</code>，别名 <code>央视5套, 体育频道</code>）。内置规则（CCTV 系列、清晰度后缀等）已覆盖大部分，这里只补兜不住的写法。保存后下次刷新播放列表即生效。</div>
+                        <div class="system-config-hint">给上面的「统一频道显示名」加自定义规则：把若干<strong>别名</strong>都归到一个<strong>规范名</strong>下（如 规范名 <code>CCTV5体育</code>，别名 <code>央视5套, 体育频道</code>）。内置规则（CCTV 系列、清晰度后缀等）已覆盖大部分，这里只补兜不住的写法。取消勾选可临时停用某条规则，不用删掉。保存后下次刷新播放列表即生效。</div>
                     </div>
                     <div style="margin-top:12px;">
                         <button type="button" class="btn btn-success" onclick="openAliasModal()">＋ 添加规则</button>
@@ -5158,6 +5158,7 @@
                         <li>多条规则从上到下，首条命中生效。</li>
                         <li><strong>手动移动、「我的频道」里给源分组改的名优先</strong>。</li>
                         <li>规则里勾「组内按关键字顺序排列」，整个分组就按关键字的先后排。</li>
+                        <li>取消规则前的勾选可临时停用，规则留着、位置不变，再勾上就恢复。</li>
                         <li>保存后下次刷新播放列表即生效。</li>
                     </ol></div>
                     </div>
@@ -8508,12 +8509,18 @@
 
         // ===== 频道别名（统一命名规则，issue #56）=====
         let aliasesData = {};
+        let aliasesDisabled = new Set();   // 停用的规范名（issue #273）；接口的 data 不管停没停用都是别名数组
+
+        function setAliasesFrom(p) {
+            aliasesData = p.data || {};
+            aliasesDisabled = new Set(Array.isArray(p.disabled) ? p.disabled : []);
+        }
 
         async function loadAliases() {
             try {
                 const res = await fetch(API_PREFIX + '/api/channel-aliases');
                 const p = await res.json();
-                if (p && p.success && p.data) { aliasesData = p.data || {}; renderAliases(); }
+                if (p && p.success && p.data) { setAliasesFrom(p); renderAliases(); }
             } catch (e) { console.error('加载频道别名失败', e); }
         }
 
@@ -8527,14 +8534,28 @@
             }
             box.innerHTML = keys.map(k => {
                 const aliases = Array.isArray(aliasesData[k]) ? aliasesData[k] : [];
-                return `<div style="border:1px solid var(--ui-line);border-radius:6px;padding:10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                    <div style="min-width:0;"><strong>${escapeHtml(k)}</strong> <span style="color:var(--ui-subtle);font-size:12px;">←</span> <span style="font-size:13px;color:var(--ui-text-secondary);word-break:break-all;">${escapeHtml(aliases.join('、'))}</span></div>
+                const kEsc = k.replace(/'/g, "\\'");
+                const off = aliasesDisabled.has(k);
+                // 勾选框 = 启用 / 停用（issue #273），停用的整行变淡，同「用户」列表
+                return `<div style="border:1px solid var(--ui-line);border-radius:6px;padding:10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;${off ? 'opacity:.6;' : ''}">
+                    <div style="min-width:0;"><label style="cursor:pointer;" title="勾选启用，取消勾选停用（规则留着，不生效）"><input type="checkbox" style="vertical-align:middle;margin:0 6px 0 0;" ${off ? '' : 'checked'} onchange="toggleAliasRule('${kEsc}', this.checked)"><strong>${escapeHtml(k)}</strong></label> <span style="color:var(--ui-subtle);font-size:12px;">←</span> <span style="font-size:13px;color:var(--ui-text-secondary);word-break:break-all;">${escapeHtml(aliases.join('、'))}</span>${off ? ' <span style="font-size:12px;color:var(--ui-subtle);white-space:nowrap;">· 已停用</span>' : ''}</div>
                     <div style="display:flex;gap:6px;flex-shrink:0;">
-                        <button class="btn btn-sm" onclick="editAliasRule('${k.replace(/'/g, "\\'")}')">编辑</button>
-                        <button class="btn btn-sm btn-danger" onclick="removeAliasRule('${k.replace(/'/g, "\\'")}')">删除</button>
+                        <button class="btn btn-sm" onclick="editAliasRule('${kEsc}')">编辑</button>
+                        <button class="btn btn-sm btn-danger" onclick="removeAliasRule('${kEsc}')">删除</button>
                     </div>
                 </div>`;
             }).join('');
+        }
+
+        async function toggleAliasRule(canonical, enabled) {
+            try {
+                const r = await aliasesPost({ action: 'toggleRule', canonical, enabled });
+                if (!r.success) { showStatus(r.message || '操作失败', 'error'); renderAliases(); return; }
+                setAliasesFrom(r); renderAliases();
+                showStatus(enabled ? '已启用，下次刷新播放列表生效' : '已停用，下次刷新播放列表生效', 'success');
+            } catch (e) {
+                showStatus('操作失败：' + e.message, 'error'); renderAliases();
+            }
         }
 
         async function aliasesPost(body) {
@@ -8561,7 +8582,7 @@
             const editing = document.getElementById('aliasNewCanonical').readOnly;
             const r = await aliasesPost({ action: 'setRule', canonical, aliases });
             if (r.success) {
-                aliasesData = r.data; renderAliases();
+                setAliasesFrom(r); renderAliases();
                 closeFormModal('aliasModal');
                 showStatus(editing ? '已保存，下次刷新播放列表生效' : '已添加规则，下次刷新播放列表生效', 'success');
             } else showStatus(r.message || '保存失败', 'error');
@@ -8583,7 +8604,7 @@
             const confirmed = await showConfirm('确定删除这条别名规则吗？');
             if (!confirmed) return;
             const r = await aliasesPost({ action: 'removeRule', canonical });
-            if (r.success) { aliasesData = r.data; renderAliases(); showStatus('已删除', 'success'); }
+            if (r.success) { setAliasesFrom(r); renderAliases(); showStatus('已删除', 'success'); }
             else showStatus(r.message || '删除失败', 'error');
         }
 
@@ -8688,8 +8709,12 @@
                 // 上移/下移调整优先级（issue #69）：顺序即优先级，首条命中胜；顶/底禁用对应按钮
                 const upDisabled = i === 0 ? 'disabled style="opacity:.4;cursor:not-allowed;"' : '';
                 const downDisabled = i === groupRulesData.length - 1 ? 'disabled style="opacity:.4;cursor:not-allowed;"' : '';
-                return `<div style="border:1px solid var(--ui-line);border-radius:6px;padding:10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                    <div style="min-width:0;"><span style="color:var(--ui-faint);font-size:12px;margin-right:6px;">${i + 1}.</span><strong>${escapeHtml(g)}</strong> <span style="color:var(--ui-subtle);font-size:12px;">←</span> <span style="font-size:13px;color:var(--ui-text-secondary);word-break:break-all;">${escapeHtml(parts.join('；'))}</span>${r.sortByKeywords ? ' <span style="font-size:12px;color:var(--ui-subtle);white-space:nowrap;">· 组内按关键字顺序排列</span>' : ''}</div>
+                // 勾选框 = 启用 / 停用（issue #273）：停用的留在原位、编号照排，再启用时优先级不变
+                const off = r.enabled === false;
+                const notes = [r.sortByKeywords ? '组内按关键字顺序排列' : '', off ? '已停用' : ''].filter(Boolean)
+                    .map(t => ` <span style="font-size:12px;color:var(--ui-subtle);white-space:nowrap;">· ${t}</span>`).join('');
+                return `<div style="border:1px solid var(--ui-line);border-radius:6px;padding:10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;${off ? 'opacity:.6;' : ''}">
+                    <div style="min-width:0;"><label style="cursor:pointer;" title="勾选启用，取消勾选停用（规则留着，不生效）"><input type="checkbox" style="vertical-align:middle;margin:0 6px 0 0;" ${off ? '' : 'checked'} onchange="toggleGroupRule('${gEsc}', this.checked)"><span style="color:var(--ui-faint);font-size:12px;margin-right:6px;">${i + 1}.</span><strong>${escapeHtml(g)}</strong></label> <span style="color:var(--ui-subtle);font-size:12px;">←</span> <span style="font-size:13px;color:var(--ui-text-secondary);word-break:break-all;">${escapeHtml(parts.join('；'))}</span>${notes}</div>
                     <div style="display:flex;gap:6px;flex-shrink:0;">
                         <button class="btn btn-sm" title="上移（提高优先级）" onclick="moveGroupRule('${gEsc}', 'up')" ${upDisabled}>↑</button>
                         <button class="btn btn-sm" title="下移（降低优先级）" onclick="moveGroupRule('${gEsc}', 'down')" ${downDisabled}>↓</button>
@@ -8705,6 +8730,17 @@
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
             });
             return res.json();
+        }
+
+        async function toggleGroupRule(group, enabled) {
+            try {
+                const r = await groupRulesPost({ action: 'toggleRule', group, enabled });
+                if (!r.success) { showStatus(r.message || '操作失败', 'error'); renderGroupRules(); return; }
+                groupRulesData = r.data; renderGroupRules();
+                showStatus(enabled ? '已启用，下次刷新播放列表生效' : '已停用，下次刷新播放列表生效', 'success');
+            } catch (e) {
+                showStatus('操作失败：' + e.message, 'error'); renderGroupRules();
+            }
         }
 
         function openGroupRuleModal() {
@@ -9376,7 +9412,12 @@
             const merged = [...new Set([...existing, alias])];
             const r = await aliasesPost({ action: 'setRule', canonical, aliases: merged });
             if (r.success) {
-                aliasesData = r.data;
+                setAliasesFrom(r); renderAliases();
+                // 规范名那条规则停用着（issue #273）：别名照样记上，但要打开规则才生效，别让人以为白设了
+                if (aliasesDisabled.has(canonical)) {
+                    showStatus(`已把「${alias}」加到「${canonical}」，但这条规则已停用，到「设置 → 频道别名」勾选启用后生效`, 'info', 6000);
+                    return;
+                }
                 const { id, isDeleted } = currentChannelDetail;
                 showStatus(`已设别名「${alias}」→「${canonical}」，正在刷新配对状态…`, 'success');
                 try { await loadMyPlaylist(false); } catch (e) { /* 刷新失败不影响别名已保存 */ }

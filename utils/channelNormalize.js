@@ -14,6 +14,7 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { dataPath } from "./paths.js"
+import { aliasRuleOf } from "./aliasesAPI.js"
 import { cntvNames } from "./datas.js"
 import { parseXmltvTime } from "./epgXmltv.js"
 
@@ -140,14 +141,16 @@ export function getCanonicalMap() {
     for (const a of aliases) { const k = normalizeKey(a); if (k && !map.has(k)) map.set(k, canonical) }
   }
 
-  // 4) 用户别名表（最高优先级，覆盖前面的）
+  // 4) 用户别名表（最高优先级，覆盖前面的）；停用的规则（issue #273）整条不认，规范名也不认
   if (existsSync(aliasPath)) {
     try {
       const user = JSON.parse(readFileSync(aliasPath, "utf-8"))
-      for (const [canonical, aliases] of Object.entries(user)) {
+      for (const [canonical, value] of Object.entries(user)) {
+        const { aliases, enabled } = aliasRuleOf(value)
+        if (!enabled) continue
         const ck = normalizeKey(canonical)
         if (ck) map.set(ck, canonical)
-        for (const a of (Array.isArray(aliases) ? aliases : [])) {
+        for (const a of aliases) {
           const k = normalizeKey(a)
           if (k) map.set(k, canonical)
         }

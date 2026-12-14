@@ -5,6 +5,7 @@
 //   可选 "sortByKeywords": true —— 这个分组的组内频道按关键字先后排（见 sortChannelsByKeywords）。
 //   可选 "groupKeywords": ["体育", "NBA"] —— 按「源里原来的分组名」匹配：自定义订阅源里原分组名含其中
 //     任一关键字的分组，整组并到这个分组（见 matchSourceGroupByRules）。keywords 可以为空，两者至少有一样。
+//   可选 "enabled": false —— 停用（issue #273）：规则留着、位置不变，但不参与归组和组内排序；没有这个字段即启用。
 //
 // 用途：自定义订阅源里没写分组(group-title)的频道会落到「未分组」，且每次刷新新频道又回到未分组、
 //   手动移动（按频道 ID 存）不顺延。这里按「频道名」配关键字规则，applyConfig 对「未分组」频道
@@ -39,11 +40,12 @@ let _cache = { sig: null, rules: null }
 const trimmedList = v => Array.isArray(v) ? v.map(k => String(k).trim()).filter(Boolean) : []
 
 // 给 applyConfig 用：按 mtime 缓存的规整后规则（每条 {group, keywords[], groupKeywords[], sortByKeywords}，去空）。
-// 只填了原分组名关键字的规则 keywords 为空数组，照样保留。
+// 只填了原分组名关键字的规则 keywords 为空数组，照样保留；停用的规则（enabled: false）不在其中——
+// 归组、整组并入、组内按关键字排序、我的频道里「排序：关键字」都从这里取，停用一条就处处不认它。
 export function getKeywordGroupRules() {
   const sig = String(safeMtime(RULES_PATH))
   if (_cache.sig === sig && _cache.rules) return _cache.rules
-  const rules = load().map(r => ({
+  const rules = load().filter(r => r?.enabled !== false).map(r => ({
     group: typeof r?.group === 'string' ? r.group.trim() : '',
     keywords: trimmedList(r?.keywords),
     groupKeywords: trimmedList(r?.groupKeywords),
@@ -152,6 +154,7 @@ function parseKeywordList(v) {
 
 // 新增 / 更新一条规则（按分组名 upsert，原位更新以保持「首条命中胜」的顺序）。
 // sortByKeywords、groupKeywords 不传（旧前端 / 脚本）时沿用原值，免得改关键字顺手把它们清掉。
+// 启用 / 停用只由 toggleGroupRuleAPI 改：编辑一条停用的规则，保存后仍是停用。
 export function setGroupRuleAPI(group, keywords, sortByKeywords, groupKeywords) {
   try {
     const g = typeof group === 'string' ? group.trim() : ''
@@ -173,10 +176,28 @@ export function setGroupRuleAPI(group, keywords, sortByKeywords, groupKeywords) 
       group: g,
       keywords: list,
       ...(groupList.length ? { groupKeywords: groupList } : {}),
-      ...(sort ? { sortByKeywords: true } : {})
+      ...(sort ? { sortByKeywords: true } : {}),
+      ...(rules[idx]?.enabled === false ? { enabled: false } : {})
     }
     if (idx >= 0) rules[idx] = entry   // 原位更新，保持顺序
     else rules.push(entry)
+    writeJsonFileSync(RULES_PATH, rules)
+    return { success: true, data: rules }
+  } catch (e) {
+    return { success: false, message: e.message }
+  }
+}
+
+// 启用 / 停用一条规则（issue #273）：临时不用的规则不必删掉重填。停用存 enabled: false，启用就去掉这个字段，
+// 和没开过开关的规则一模一样；位置不动，再启用时优先级照旧。
+export function toggleGroupRuleAPI(group, enabled) {
+  try {
+    if (typeof enabled !== 'boolean') return { success: false, message: '缺少启用状态' }
+    const rules = load()
+    const idx = rules.findIndex(r => r && r.group === group)
+    if (idx < 0) return { success: false, message: '规则不存在' }
+    const { enabled: _old, ...rest } = rules[idx]
+    rules[idx] = enabled ? rest : { ...rest, enabled: false }
     writeJsonFileSync(RULES_PATH, rules)
     return { success: true, data: rules }
   } catch (e) {

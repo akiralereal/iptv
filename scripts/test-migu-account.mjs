@@ -16,7 +16,7 @@ import { join } from 'node:path'
 // account.js → androidURL.js 间接 import config.js，后者会读数据目录；指到临时目录避免碰真实数据
 process.env.mdataDir = mkdtempSync(join(tmpdir(), 'iptv-migu-account-test-'))
 const { checkAccount, credentialRejected, noteAuth, resetAccountState, TOKEN_BAD_CHARS_NOTICE, TOKEN_REJECTED_NOTICE } = await import('../extractors/migu/account.js')
-const { cleanAccount, getAndroidURL, sendsAccount } = await import('../extractors/migu/androidURL.js')
+const { cleanAccount, getAndroidURL, getAndroidURL720p, sendsAccount } = await import('../extractors/migu/androidURL.js')
 const { validateConfig } = await import('../utils/extractorManager.js')
 const { resolve, clearCache } = await import('../extractors/migu/resolve.js')
 // 模块经注册表取：直接 import migu/index.js 会撞上注册表的循环依赖
@@ -26,7 +26,7 @@ const migu = getModule('migu')
 const PID = '641886683'
 const config = { userId: '1234567890', token: 'private-test-token' }
 const reply = logined => ({ code: 200, message: 'SUCCESS', body: { urlInfo: { url: 'http://x/y.m3u8', rateType: '2' }, auth: { logined } } })
-// 只给 checkAccount 用的取流桩：记下是否带了账号请求头
+// 记录取流请求头
 function playurl(body) {
   const calls = []
   const fetchUrl = async (url, opts) => { calls.push(opts.headers); return body }
@@ -40,6 +40,97 @@ async function test(name, fn) {
   passed++
   console.log(`  ✓ ${name}`)
 }
+
+await test('普通频道游客和登录取流默认不带 appCode，成功只请求一次', async () => {
+  // 用 CCTV1 验证。旧版只有 CCTV5 和 CCTV5+ 不带这个请求头。
+  for (const account of [undefined, config]) {
+    clearCache()
+    const { calls, fetchUrl } = playurl(reply(!!account))
+    const result = await resolve('608807420', {
+      account, config: { rateType: 3, enableClientDispatch: true }, fetchUrl,
+    })
+    assert.ok(result.url)
+    assert.equal(calls.length, 1)
+    assert.ok(!Object.keys(calls[0]).some(key => key.toLowerCase() === 'appcode'))
+    assert.equal(calls[0].UserId, account?.userId)
+    assert.equal(calls[0].UserToken, account?.token)
+  }
+  clearCache()
+})
+
+const blocked = { rid: 'BLACK_APP_OR_TERMINAL', code: 401, message: '请更新至最新版本' }
+const legacy = 'miguvideo_default_android'
+
+async function probe(pid, rate, ...responses) {
+  const calls = []
+  const fetchUrl = async (url, { headers }) => {
+    calls.push({ url, headers })
+    assert.ok(responses.length, '取流请求次数超出预期')
+    return responses.shift()
+  }
+  const result = rate === 'guest'
+    ? await getAndroidURL720p(pid, { fetchUrl })
+    : await getAndroidURL(config.userId, config.token, pid, rate, { fetchUrl })
+  return { result, calls, modes: calls.map(c => c.headers.appCode) }
+}
+
+await test('终端被拒才切换，保留签名和请求头，成功后记住，旧方式被拒能切回', async () => {
+  const pid = '608807423'
+  for (const rate of ['guest', 3, 2]) {
+    const ok = reply(rate === 3)
+    const first = await probe(pid, rate, blocked, ok)
+    assert.ok(first.result.url)
+    assert.deepEqual(first.modes, [undefined, legacy])
+    const [a, b] = first.calls
+    assert.equal(a.url, b.url)
+    assert.deepEqual(b.headers, { ...a.headers, appCode: legacy })
+    assert.equal(b.headers.UserToken, rate === 3 ? config.token : undefined)
+    assert.deepEqual((await probe(pid, rate, ok)).modes, [legacy])
+    assert.deepEqual((await probe('651632648', rate, ok)).modes, [undefined])
+  }
+  for (const rate of ['guest', 3, 2]) {
+    const ok = reply(rate === 3)
+    assert.deepEqual((await probe(pid, rate, blocked, ok)).modes, [legacy, undefined])
+    assert.deepEqual((await probe(pid, rate, ok)).modes, [undefined])
+  }
+})
+
+await test('旧方式偏好 6 小时过期，命中不续期', async () => {
+  const pid = '651632657'
+  const now = Date.now
+  const start = now()
+  try {
+    Date.now = () => start
+    await probe(pid, 'guest', blocked, reply(false))
+    Date.now = () => start + 4 * 3600000
+    assert.deepEqual((await probe(pid, 'guest', reply(false))).modes, [legacy])
+    Date.now = () => start + 6 * 3600000
+    assert.deepEqual((await probe(pid, 'guest', reply(false))).modes, [undefined])
+  } finally {
+    Date.now = now
+  }
+})
+
+await test('双重拒绝不循环，不记失败方式，登录、版权、网络错误不触发切换', async () => {
+  for (const rate of ['guest', 3]) {
+    const failed = await probe(PID, rate, blocked, blocked)
+    assert.deepEqual(failed.modes, [undefined, legacy])
+    assert.equal(failed.result.url, '')
+    assert.equal(failed.result.content.message, blocked.message)
+    for (const error of [undefined, { code: 401 }, { rid: 'TIPS_NEED_LOGIN' }, { rid: 'COPYRIGHT_SHIELD_INVALID' }]) {
+      assert.deepEqual((await probe(PID, rate, error)).modes, [undefined])
+    }
+  }
+})
+
+await test('会员降档保留切换结果，整条链只允许一次请求头重试', async () => {
+  const member = { rid: 'TIPS_NEED_MEMBER', body: { urlInfo: { rateType: 4 } } }
+  const { modes, calls, result } = await probe(PID, 9, blocked, member, blocked)
+  assert.deepEqual(modes, [undefined, legacy, legacy])
+  assert.deepEqual(calls.map(c => new URL(c.url).searchParams.get('rateType')), ['9', '9', '4'])
+  assert.equal(result.url, '')
+  assert.deepEqual((await probe(PID, 9, member, reply(true))).modes, [undefined, undefined])
+})
 
 await test('刷新检查：带账号要 720p，回未登录即判失效，回已登录即通过', async () => {
   const rejected = playurl(reply(false))

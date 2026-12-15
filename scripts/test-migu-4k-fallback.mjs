@@ -195,6 +195,25 @@ try {
       assert.ok(res.content?.message, '失败结果要带可展示的 message')
     }
   })
+  await check('投屏被拒时只对投屏重试并记忆，手机端仍按默认方式请求', async () => {
+    const modes = []
+    const fetchUrl = async (url, { headers }) => {
+      const cast = new URL(url).searchParams.has('ott')
+      modes.push([cast, headers.appCode])
+      if (!cast) return ok(7, MATCH)
+      return headers.appCode ? ok(8) : { rid: 'BLACK_APP_OR_TERMINAL' }
+    }
+    for (let i = 0; i < 2; i++) {
+      const result = await getAndroidURL('u', 't', PID, 9, { ...OPTS, fetchUrl })
+      assert.equal(result.rateType, 8)
+    }
+    const legacy = 'miguvideo_default_android'
+    assert.deepEqual(modes, [
+      [false, undefined], [true, undefined], [true, legacy],
+      [false, undefined], [true, legacy],
+    ])
+  })
+
   // ---- 取流摘要日志（替代原来的「登录认证成功」+ 红字「认证失败 视频内容不完整」）----
   const RED = '\x1B[31m', GREEN = '\x1B[32m', YELLOW = '\x1B[33m'
   const stream = ({ url = 'http://x/y.m3u8', logined = true, authResult = 'SUCCESS', rateType = '9', rateDesc = '臻享 超高清', trySeeDuration = '0' } = {}) => ({

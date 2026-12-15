@@ -69,6 +69,17 @@ test('自动房间改播即移除，手填仍跟随新标题，控制字符和�
   assert.throws(()=>parsePage(pages[id], {room:'789'}))
   assert.throws(()=>parsePage(pages[id], {room:id+'/45'}))
 })
+test('同名房间补房间号，不重名的不改（#277）', async () => {
+  const unnamed = sid => '<script>var pageInfo = {nick: "YY用户", sid : "' + sid + '", ssid : "' + sid +
+    '", shortSid : "' + sid + '", roomName: decodeURIComponent("YY%E7%94%A8%E6%88%B7")};</script>'
+  const named = { ...pages, '1382851591': unnamed('1382851591'), '1382735624': unnamed('1382735624') }
+  const fetchNamed = async url => {
+    const page = named[new URL(url).pathname.slice(1)]
+    return page ? new Response(page) : new Response('', { status: 404 })
+  }
+  const { groups } = await yy.fetch({ films: false, rooms: '1382851591\nhttps://www.yy.com/1382735624\n' + second }, { fetchImpl: fetchNamed })
+  assert.deepEqual(groups[0].dataList.map(c => c.name), ['YY用户 1382851591', 'YY用户 1382735624', '正阳门下'])
+})
 test('无效域名、账号和超长编号不会触发浏览器或发出请求', async () => {
   const rooms = 'https://yy.com.invalid/12\nhttps://user@www.yy.com/22\nhttp://127.0.0.1/99\n12345678901'
   const {groups,meta} = await yy.fetch({films:false,rooms}, {fetchImpl:assert.fail})

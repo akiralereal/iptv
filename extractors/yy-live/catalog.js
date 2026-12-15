@@ -81,19 +81,25 @@ export async function catalog(config, { fetchImpl = fetch, timeoutMs = 10000, is
   await Promise.all(Array.from({ length: Math.min(3, entries.length) }, worker))
   if (failures && failures === entries.length) throw Error(warnings.at(-1))
   const seen = new Set()
-  const dataList = []
+  const picked = []
   for (const row of rows) {
     if (!row) continue
     const key = row.sid + '/' + row.ssid
     if (seen.has(key)) continue
     seen.add(key)
-    dataList.push({
-      name: row.name,
-      deferredRef: refFor(row.entry),
-      groupTitle: 'YY直播',
-      catchup: 'none',
-    })
+    picked.push(row)
   }
+  // #277：没起名的房间网页上都叫「YY用户」。同组同名的频道会被播放列表去重和播放器合并成一个，
+  // 所以重名时在名字后补上填写的房间号。
+  const nameKey = row => row.name.toLowerCase()
+  const counts = new Map()
+  for (const row of picked) counts.set(nameKey(row), (counts.get(nameKey(row)) || 0) + 1)
+  const dataList = picked.map(row => ({
+    name: counts.get(nameKey(row)) > 1 ? row.name + ' ' + row.entry.room : row.name,
+    deferredRef: refFor(row.entry),
+    groupTitle: 'YY直播',
+    catchup: 'none',
+  }))
   return { groups: dataList.length ? [{ name: 'YY直播', dataList }] : [], meta: { warnings, skipped: warnings } }
 }
 

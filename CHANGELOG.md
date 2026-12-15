@@ -2,7 +2,7 @@
 
 本文件记录 iPTV 各版本的更新内容，最新版本在最上方。自 v4.4.0 起每个版本也同步发布在 [GitHub Releases](https://github.com/akiralereal/iptv/releases)。
 
-### v5.19.1 (2026-12-15)
+### v5.20.0 (2026-12-15)
 
 本次为「**修复咪咕只剩 CCTV5、CCTV5+ 能播**」版本：12 月 15 日起咪咕拒绝了我们原来的取流方式，除 CCTV5、CCTV5+ 外的咪咕频道都播不了（issue 278、279），现在已恢复；TXT 订阅加 `?relay=1`、`?relay=2` 后，自己添加的源和广播也和同版本的 M3U 订阅一样改写（issue 276）。从 v5.19.0 之前的版本直接升级的，[v5.19.0](https://github.com/akiralereal/iptv/releases/tag/v5.19.0)（凤凰三台回看配了 Token 后为 720p）、[v5.18.0](https://github.com/akiralereal/iptv/releases/tag/v5.18.0)（新增 YY 直播，频道别名和自动分组的规则可以单独停用）和 [v5.17.0](https://github.com/akiralereal/iptv/releases/tag/v5.17.0)（凤凰三台支持 72 小时回看，自动分组可按原分组名整组归并）的内容同样生效。拉取新镜像、重建容器后即生效（只重启容器不会换成新版本）。用 TXT 全代理版订阅的，自己添加的 HLS 直播源以后也经服务器转发，会多占服务器上行带宽。现有配置无需改动。
 

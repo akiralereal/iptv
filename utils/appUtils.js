@@ -258,6 +258,9 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
     contentType: 'text/plain;charset=UTF-8'
   }
   const radioMode = url !== '/txt' && url !== '/playback.xml' && ['1', '2'].includes(String(relay))
+  // 兼容版、全代理版的 TXT 改从 M3U 总表生成：interfaceTXT.txt 没有源归属和广播标记，
+  // 认不出哪些是自己加的源、哪些是广播，下面的改写就漏了它们（#271 只修了 M3U）
+  const txtFromM3u = url === '/txt' && ['1', '2'].includes(String(relay))
   let fileName = dataPath("interface.txt")
   switch (url) {
     case "/playback.xml":
@@ -266,7 +269,7 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
       break;
 
     case "/txt":
-      fileName = dataPath("interfaceTXT.txt")
+      if (!txtFromM3u) fileName = dataPath("interfaceTXT.txt")
       break;
 
     case "/m3u":
@@ -287,6 +290,9 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
     if (url !== "/txt" && url !== "/playback.xml") {
       result.content = markFengshowsLiveUrls(String(result.content))
       if (radioMode) result.content = rewriteCustomPlaylistUrls(result.content, relay)
+    } else if (txtFromM3u) {
+      // 凤凰台的 ?live=1 只给 M3U（TiviMate 按后缀认片），TXT 不加
+      result.content = rewriteCustomPlaylistUrls(String(result.content), relay)
     }
   } catch (error) {
     printRed("文件获取失败")
@@ -298,6 +304,7 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
   }
   
   // 对于播放列表，应用用户配置
+  let txtBuilt = false
   if (url === "/" || url === "/m3u" || url === "/interface.m3u" || url === "/interface.txt" || url === "/txt") {
     try {
       const config = readConfig(profile)
@@ -327,14 +334,19 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
         getNameSuffixRules().length > 0 ||       // 去掉名称后缀：同为全局规则
         hasSourceFallbackGroups())) {
         printGrey("应用播放列表自定义配置")
-        const groups = parseInterfaceTxt({ forTxt: url === "/txt", content: url === "/txt" ? undefined : result.content, withStatus: false })
+        const groups = parseInterfaceTxt({ forTxt: url === "/txt", content: url === "/txt" && !txtFromM3u ? undefined : result.content, withStatus: false })
         const configuredGroups = applyConfig(groups, config)
         result.content = url === "/txt" ? generateTxt(configuredGroups) : generateM3u8(configuredGroups)
+        txtBuilt = txtFromM3u
       }
     } catch (error) {
       printYellow(`应用配置失败，使用原始播放列表: ${error.message}`)
       // 失败时继续使用原始content
     }
+  }
+  // 从 M3U 总表读进来的 TXT 没走上面的配置（或配置失败），手上还是 M3U，转成 TXT 再发
+  if (txtFromM3u && !txtBuilt) {
+    result.content = generateTxt(parseInterfaceTxt({ forTxt: true, content: `${result.content}`, withStatus: false }))
   }
 
   // 生成频道 URL 前缀（根据访问来源自动适配，内网/外网互不影响）

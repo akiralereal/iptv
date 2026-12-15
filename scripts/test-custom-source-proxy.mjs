@@ -808,6 +808,27 @@ try {
       assert.doesNotMatch(list, /identity-url=|source-ids=|\$\{replace\}/)
     }
 
+    // TXT 订阅同样改写：以前 /txt 读 interfaceTXT.txt，里面没有源归属，认不出自己加的源，relay=2 等于没加
+    const txtUrls = (txt, name) => txt.split('\n')
+      .filter(line => line && !line.endsWith(',#genre#') && line.slice(0, line.indexOf(',')) === name)
+      .map(line => line.slice(line.indexOf(',') + 1))
+    for (const profile of ['default', 'relay271']) {
+      const txt = interfaceStr('/txt', headers, '', '', profile, '', '2').content
+      const petName = profile === 'default' ? pet.name : '宠物台'
+      assert.deepEqual(txtUrls(txt, petName), [relayUrl(cp.proxyRefFor('web00001', pet.name, pet.url))], `${profile} TXT`)
+      for (const name of [wpt.name, '代理兼容']) {
+        const urls = txtUrls(txt, name)
+        assert.ok(urls.length === 2 && urls.every(u => /^http:\/\/127\.0\.0\.1:1905\/proxy\/cs-[0-9a-f]{16}\.m3u8$/.test(u)), `${profile} TXT ${name}：${urls}`)
+      }
+      assert.deepEqual(txtUrls(txt, '家里组播'), ['http://192.168.1.2:4022/udp/239.0.0.1:5000'])
+      assert.doesNotMatch(txt, /#EXT|identity-url=|source-ids=|\$\{replace\}/)
+    }
+    for (const mode of ['', '1']) {
+      const txt = interfaceStr('/txt', headers, '', '', 'default', '', mode).content
+      assert.deepEqual(txtUrls(txt, pet.name), [pet.url], `TXT relay=${mode}`)
+      assert.match(txtUrls(txt, '代理兼容')[0], /\/proxy\/cp-[0-9a-f]{16}\.m3u8$/)
+    }
+
     // 普通版、兼容版：普通频道照旧原地址，回看模板不动；本机入口照旧 cp-
     for (const mode of ['', '1']) {
       const ch = byName(interfaceStr('/interface.m3u', headers, '', '', 'default', '', mode).content)

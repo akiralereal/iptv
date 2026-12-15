@@ -10,12 +10,14 @@ function reasonFor(message) {
   const status = /\bHTTP(?:\/[\d.]+)?\s*[:：]?\s*([45]\d\d)\b/i.exec(message)
   if (status) return 'HTTP ' + status[1]
   if (/收到网页|不是 HLS|清单无效/.test(message)) return '上游返回格式异常'
+  // FLV 转发开播后上游停了（flvProxy.js）：没新数据、中途断开、关连接，和连不上分开
+  if (/没有新数据|中途断开|结束了直播/.test(message)) return '播放中途中断'
   if (/超时|ETIMEDOUT|timeout/i.test(message)) return '连接超时'
   if (/熔断|限流|过于频繁|批量探测/.test(message)) return '请求受限'
   if (/停用|未启用/.test(message)) return '来源已停用'
   if (/登录|账号|凭据|会员|权益/.test(message)) return '账号或观看权限异常'
-  if (/DNS|ENOTFOUND|EAI_AGAIN/i.test(message)) return '域名解析异常'
-  if (/ECONN|网络|不可达|fetch failed/i.test(message)) return '网络连接异常'
+  if (/DNS|ENOTFOUND|EAI_AGAIN|域名解析/i.test(message)) return '域名解析异常'
+  if (/ECONN|网络|不可达|连不上|fetch failed/i.test(message)) return '网络连接异常'
   return '未取得有效媒体'
 }
 

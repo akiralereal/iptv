@@ -25,6 +25,18 @@ for (let n = 0; n <= 1000; n++) recordRoute('test-' + n, '测试')
 assert.equal(playbackSnapshot('test-0').route, null)
 recordFailure(pid, '取流', 'HTTP 418 https://example.org/?token=' + secret)
 assert.equal(playbackSnapshot(pid).failure.reason, 'HTTP 418')
+for (const [message, reason] of [
+  ['上游中途断开，连接超时（已播 5 秒、700 KB，qctv.fengshows.cn）', '播放中途中断'],
+  ['上游 20 秒没有新数据（已播 3 秒、1.2 MB，qctv.fengshows.cn）', '播放中途中断'],
+  ['上游结束了直播（已播 8 秒、1.1 MB，qctv.fengshows.cn）', '播放中途中断'],
+  ['连接上游超时（20 秒没有响应），上游 dispatch.fengshows.cn:8484', '连接超时'],
+  ['连不上上游（域名解析失败），上游 dispatch.fengshows.cn:8484', '域名解析异常'],
+  ['连不上上游（拒绝连接），上游 dispatch.fengshows.cn:8484', '网络连接异常'],
+  ['直播媒体 HTTP 403，上游 qctv.fengshows.cn', 'HTTP 403'],
+]) {
+  recordFailure('fengshows-info.flv', 'FLV 媒体', message)
+  assert.equal(playbackSnapshot('fengshows-info.flv').failure.reason, reason, message)
+}
 
 const html = readFileSync(new URL('../web/admin.html', import.meta.url), 'utf8')
 const functions = ['diagnosticRef', 'diagnosticReport', 'previewFailure', 'loadPlaybackDiagnostics'].map(name =>

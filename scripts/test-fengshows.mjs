@@ -382,6 +382,54 @@ test('禁止越界重定向与假 FLV，客户端断开会取消上游', async t
   assert.equal(cancelled,true)
 })
 
+// 日志要分清断法：开播后没数据、中途断开、上游关连接、连不上；带已播时长和上游主机，不带路径和签名
+async function flvResult(t, fetchImpl, stallMs = 1000) {
+  let result
+  const done = new Promise(resolve => {
+    const server = http.createServer(async (req, res) => { result = await pipeFlv(signed, req, res, officialMediaUrl, { fetchImpl, stallMs }); resolve() })
+    server.listen(0, '127.0.0.1')
+    t.after(() => { server.closeAllConnections(); return new Promise(r => server.close(r)) })
+    once(server, 'listening').then(() => fetch(`http://127.0.0.1:${server.address().port}`).then(r => r.arrayBuffer()).catch(() => {}))
+  })
+  await done
+  assert.doesNotMatch(result.error, /txSecret|live\/|0701/)
+  return result
+}
+const flvHeader = () => Buffer.from('FLV\x01\x05\0\0\0\x09\0\0\0\0')
+const viaCdn = body => { let calls = 0; return async (url, { signal }) => {
+  if (calls++ === 0) return new Response(null, { status: 301, headers: { Location: 'http://qctv.fengshows.cn/live/0701pin72.flv?txSecret=x' } })
+  return typeof body === 'function' ? body(signal) : body
+} }
+
+test('FLV 转发失败的日志写明断法、已播时长和上游主机', async t => {
+  const netError = code => Object.assign(new TypeError('terminated'), { cause: Object.assign(new Error('socket ' + code), { code }) })
+  const reset = await flvResult(t, viaCdn(() => new Response(new ReadableStream({
+    start(c) { c.enqueue(flvHeader()); c.enqueue(new Uint8Array(4096)); setTimeout(() => c.error(netError('ECONNRESET')), 20) },
+  }))))
+  assert.equal(reset.ok, false); assert.equal(reset.disconnected, false)
+  assert.match(reset.error, /^上游中途断开，连接被重置（已播 \d+ 秒、4 KB，qctv\.fengshows\.cn）$/)
+
+  const closed = await flvResult(t, viaCdn(new Response(new ReadableStream({ start(c) { c.enqueue(flvHeader()); c.close() } }))))
+  assert.equal(closed.ok, false)
+  assert.match(closed.error, /^上游结束了直播（已播 \d+ 秒、0 KB，qctv\.fengshows\.cn）$/)
+
+  // 没数据要靠 fetch 把超时信号接到响应体上，用真实上游测：发完文件头就不再发
+  const upstream = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'video/x-flv' }); res.write(flvHeader()) })
+  upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening')
+  t.after(() => { upstream.closeAllConnections(); return new Promise(r => upstream.close(r)) })
+  const stalled = await flvResult(t, viaCdn(signal => fetch(`http://127.0.0.1:${upstream.address().port}/`, { signal })))
+  assert.match(stalled.error, /^上游 1 秒没有新数据（已播 1 秒、0 KB，qctv\.fengshows\.cn）$/)
+
+  const forbidden = await flvResult(t, viaCdn(new Response('denied', { status: 403 })))
+  assert.equal(forbidden.error, '直播媒体 HTTP 403，上游 qctv.fengshows.cn')
+
+  const dns = await flvResult(t, async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }) })
+  assert.equal(dns.error, '连不上上游（域名解析失败），上游 dispatch.fengshows.cn:8484')
+
+  const silent = await flvResult(t, (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))))
+  assert.equal(silent.error, '连接上游超时（1 秒没有响应），上游 dispatch.fengshows.cn:8484')
+})
+
 const begin = Date.parse('2026-12-13T22:00:00+08:00')
 const stop = begin + 120000
 const now = begin + 26 * 3600000

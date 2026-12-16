@@ -50,6 +50,16 @@ check('括号里的后缀也认（半角 / 全角 / 方括号 / 黑括号）', (
   assert.equal(stripNameSuffixes('民視 【备用】', SUFFIXES), '民視')
 })
 
+check('其余中英文括号也认（#280）；左右不成对的不去', () => {
+  for (const [l, r] of [['{', '}'], ['［', '］'], ['｛', '｝'], ['〖', '〗'], ['〔', '〕'], ['「', '」'], ['『', '』'], ['《', '》'], ['〈', '〉']]) {
+    assert.equal(stripNameSuffixes(`民視${l}备用${r}`, SUFFIXES), '民視', `${l}备用${r}`)
+  }
+  assert.equal(stripNameSuffixes('睛彩竞技「移动」', ['移动']), '睛彩竞技')   // 公开订阅里的真实写法
+  assert.equal(stripNameSuffixes('民視 HD「备用」', SUFFIXES), '民視')
+  assert.equal(stripNameSuffixes('民視「备用》', SUFFIXES), '民視「备用》')
+  assert.equal(stripNameSuffixes('民視《新闻》', SUFFIXES), '民視《新闻》')     // 括号里不是所列后缀
+})
+
 check('反复去到底；长的先比', () => {
   assert.equal(stripNameSuffixes('民視 HD (备用)', SUFFIXES), '民視')
   assert.equal(stripNameSuffixes('民視 1080P HD', SUFFIXES), '民視')
@@ -123,4 +133,4 @@ try {
   else if (existsSync(GP)) unlinkSync(GP)
 }
 
-console.log(`\n全部通过：${passed}/11 ✅`)
+console.log(`\n全部通过：${passed}/12 ✅`)

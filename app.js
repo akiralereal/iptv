@@ -52,6 +52,7 @@ import { cleanUserAgent, userAgentOf } from "./utils/channelOpts.js";
 import { SYSTEM_ASSET_PATHS, readAnnouncementAsset } from "./utils/announcement.js";
 import { cleanCoreDumps } from "./utils/coreDumpCleanup.js";
 import { proxiedPublicBase } from "./utils/publicOrigin.js";
+import { wantsHtml, renderAccessDeniedPage } from "./utils/accessDeniedPage.js";
 import { checkForUpdate } from "./utils/updateCheck.js";
 import { removeRetiredData } from "./utils/retiredData.js";
 
@@ -268,6 +269,16 @@ let sourceIdsHealAttempted = false
 // 节目单的 gzip 版本，文件没变就复用（utils/gzipResponse.js）
 const gzipPlayback = createGzipFileCache()
 
+// 未带访问密码时给浏览器看的 403 提示页（utils/accessDeniedPage.js）
+function sendAccessDenied(res, formats) {
+  res.writeHead(403, {
+    'Content-Type': 'text/html;charset=UTF-8',
+    'Cache-Control': 'no-store',
+    'X-Robots-Tag': 'noindex, nofollow',
+  })
+  res.end(renderAccessDeniedPage({ formats }))
+}
+
 /**
  * 请求处理主体。
  *
@@ -342,8 +353,7 @@ async function handleRequest(req, res) {
   if (routePath === `/${adminPath}`) {
     if (!passAuthed) {
       printRed(`管理后台访问需要密码，已拒绝未授权访问`)
-      res.writeHead(403, { 'Content-Type': 'text/html;charset=UTF-8' });
-      res.end(`<html><body><p>访问需要密码，请使用正确的密码路径访问管理后台。</p><p>格式: <code>/你的密码/${adminPath}</code></p></body></html>`);
+      sendAccessDenied(res, [{ label: '管理后台', path: `/你的密码/${adminPath}` }])
       return
     }
     // 返回管理页面
@@ -378,8 +388,7 @@ async function handleRequest(req, res) {
   // 播放器页面路由（支持 /player 和 /密码/player）
   if (routePath === '/player') {
     if (!passAuthed) {
-      res.writeHead(403, { 'Content-Type': 'text/html;charset=UTF-8' });
-      res.end(`<html><body><p>访问需要密码，请使用正确的密码路径访问。</p><p>格式: <code>/你的密码/player</code></p></body></html>`);
+      sendAccessDenied(res, [{ label: '播放器', path: '/你的密码/player' }])
       return
     }
     try {
@@ -1167,7 +1176,16 @@ async function handleRequest(req, res) {
       client: { ip: viewerIp(req.socket?.remoteAddress, headers['x-forwarded-for']), ua: headers['user-agent'] },
     })
     if (line) printRed(line)
-    res.writeHead(403, { 'Content-Type': 'application/json;charset=UTF-8' });
+    // 浏览器打开给一张提示页（#281）；播放器照旧拿纯文字，会当失败说明显示
+    if (wantsHtml(method, headers)) {
+      sendAccessDenied(res, [
+        { label: '订阅地址', path: '/你的密码/m3u' },
+        // 改过后台路径的不在这里写出来，免得未授权访问的人看到
+        { label: '管理后台', path: adminPath === 'admin' ? '/你的密码/admin' : '/你的密码/你设的后台路径' },
+      ])
+      return
+    }
+    res.writeHead(403, { 'Content-Type': 'text/plain;charset=UTF-8' });
     res.end(`身份认证失败`);
     return
   }

@@ -158,7 +158,7 @@ export function createResolver({ fetchImpl = outboundFetch, load = loadChannels,
     } catch (error) {
       // 有代理时不能让失败请求绕过代理；无代理保留原有 302 回退。
       const reason = ['AbortError', 'TimeoutError'].includes(error?.name) ? '请求超时' : (error?.message || String(error))
-      if (proxied) return { url: '', status: 502, desc: `${channel.name} 代理取清单失败：${reason}` }
+      if (proxied) return { url: '', status: 502, desc: `${channel.name} 代理取播放地址失败：${reason}` }
       return { url: channel.url, desc: `${channel.name} 主清单本机取不到（${reason}），改由播放器直连` }
     }
   }

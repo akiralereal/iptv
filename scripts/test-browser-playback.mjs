@@ -86,7 +86,7 @@ for (const file of ['admin.html', 'player.html']) {
   assert.equal(calls[0].url, expected)
   reply = { status: 404, body: '这个地址不在已启用的自定义源里' }
   assert.deepEqual({ ...await forward.pickWebPlayback(raw) }, { url: raw, reason: '' }, `${file}: 不在源里 → 原地址，不带原因`)
-  reply = { status: 502, body: '我的订阅「CCTV1」 取清单失败：对方回 HTTP 403' }
+  reply = { status: 502, body: '我的订阅「CCTV1」 取播放地址失败：对方回 HTTP 403' }
   assert.deepEqual({ ...await forward.pickWebPlayback(raw) }, { url: raw, reason: reply.body }, `${file}: 服务器没取到 → 原地址，原因留着`)
   reply = { status: 502, body: '<html><body>Bad Gateway</body></html>' }
   assert.deepEqual({ ...await forward.pickWebPlayback(raw) }, { url: raw, reason: '' }, `${file}: 反代的网页式报错不显示`)

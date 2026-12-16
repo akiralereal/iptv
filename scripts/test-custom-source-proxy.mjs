@@ -301,11 +301,11 @@ try {
     const r2 = cp.createCustomProxyResolver({ getChannels: () => entries, getVersion: () => 1, proxyEnabled: () => true, log: l => lines.push(l) })
     const cut = await r2.resolve('cp-00000000000000a1', { query: {} })
     assert.equal(cut.status, 502)
-    assert.match(cut.desc, /^联通「CCTV1」 经网络代理取清单失败：代理已接通，往对方站点的连接被断开（UND_ERR_SOCKET）。从代理出去连不上这个地址：/)
+    assert.match(cut.desc, /^联通「CCTV1」 经网络代理取播放地址失败：代理已接通，往对方站点的连接被断开（UND_ERR_SOCKET）。从代理出去连不上这个地址：/)
     assert.match(cut.desc, /不用勾「经网络代理转发」/)
     const gw = await r2.resolve('cp-00000000000000a2', { query: {} })
     assert.equal(gw.status, 502)
-    assert.match(gw.desc, /经网络代理取清单失败：代理已接通，但它连不上对方站点（代理回 HTTP 502）。从代理出去/)
+    assert.match(gw.desc, /经网络代理取播放地址失败：代理已接通，但它连不上对方站点（代理回 HTTP 502）。从代理出去/)
     assert.doesNotMatch(gw.desc, /fetch failed|Request was cancelled/)
     assert.ok(lines.some(l => /unreachable\.example/.test(l) && /代理已接通/.test(l)), lines.join('\n'))
     // 拉订阅经代理失败：卡片和日志上也是这句话，不是错误码
@@ -470,10 +470,10 @@ try {
     const missing = await resolver.resolve(web['抓取台/抓取台'].ref, { query: {}, web: true })
     assert.equal(missing.status, 502)
     assert.equal(missing.silent, true)
-    assert.match(missing.desc, /^自定义源「抓取台」 经网络代理取清单失败：对方回 HTTP 404$/)
+    assert.match(missing.desc, /^自定义源「抓取台」 经网络代理取播放地址失败：对方回 HTTP 404$/)
     const denied = await resolver.resolve(web['海外订阅/拒绝台'].ref, { query: {}, web: true })
     assert.equal(denied.status, 502)
-    assert.match(denied.desc, /经网络代理取清单失败.*HTTP 403/)
+    assert.match(denied.desc, /经网络代理取播放地址失败.*HTTP 403/)
     const unknown = await resolver.resolve('cp-00000000000000ff', { query: {}, web: true })
     assert.equal(unknown.status, 404)
     assert.match(unknown.desc, /不在已启用的自定义源里/)
@@ -548,7 +548,7 @@ try {
       const denied = await resolver.resolve(cp.serverRelayRef(web['海外订阅/拒绝台'].ref), { query: {} })
       assert.equal(denied.status, 502)
       assert.equal(denied.url, '')
-      assert.match(denied.desc, /由服务器取清单失败.*HTTP 403/)
+      assert.match(denied.desc, /由服务器取播放地址失败.*HTTP 403/)
     } finally {
       proxyOn = true
     }
@@ -700,7 +700,7 @@ try {
     assert.equal((await topResolver.resolve(topRef)).relayHls, true)
   })
 
-  await check('单档媒体清单正常转发；非 HLS 交回播放器；取清单失败返回 502', async () => {
+  await check('单档媒体清单正常转发；非 HLS 交回播放器；取播放地址失败返回 502', async () => {
     const ref = 'cp-00000000000000b1'
     const entry = { ref, name: '单档', topFirst: true, url: `${localBase}/live/media.m3u8` }
     const r = cp.createCustomProxyResolver({ getChannels: () => [entry], proxyEnabled: () => true, log: () => {} })
@@ -712,7 +712,7 @@ try {
     entry.url = `${localBase}/denied`
     const failed = await r.resolve(ref)
     assert.equal(failed.status, 502)
-    assert.match(failed.desc, /取最高画质清单失败.*HTTP 403/)
+    assert.match(failed.desc, /取最高画质播放地址失败.*HTTP 403/)
     assert.equal(failed.url, '')
   })
 

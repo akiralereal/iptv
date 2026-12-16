@@ -341,7 +341,7 @@ export function createCustomProxyResolver({
         : { stage: '', message: error?.message || String(error) }
       const reason = `${message}${stage === 'target' ? TARGET_FAILURE_HINT : ''}`
       // 开了代理就不悄悄绕过它直连：用户勾这个开关，多半正是因为直连不通
-      const action = proxied ? '经网络代理取清单' : relay ? '由服务器取清单' : topFirst ? '取最高画质清单' : '取清单'
+      const action = proxied ? '经网络代理取播放地址' : relay ? '由服务器取播放地址' : topFirst ? '取最高画质播放地址' : '取播放地址'
       note(`fail|${entry.ref}`, `${label} ${action}失败（${hostOf(url)}）：${reason}`)
       return { url: '', status: 502, silent: true, desc: `${label} ${action}失败：${reason}` }
     }

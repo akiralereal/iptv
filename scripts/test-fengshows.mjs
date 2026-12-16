@@ -430,6 +430,53 @@ test('FLV 转发失败的日志写明断法、已播时长和上游主机', asyn
   assert.equal(silent.error, '连接上游超时（1 秒没有响应），上游 dispatch.fengshows.cn:8484')
 })
 
+// 上游一直在发（每 20ms 一块）的真实 HTTP 上游，看「没数据」是不是误报
+async function steadyUpstream(t) {
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'video/x-flv' }); res.write(flvHeader())
+    const ticker = setInterval(() => res.write(Buffer.alloc(8192, 1)), 20)
+    res.on('close', () => clearInterval(ticker))
+  })
+  upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening')
+  t.after(() => { upstream.closeAllConnections(); return new Promise(r => upstream.close(r)) })
+  return viaCdn(signal => fetch(`http://127.0.0.1:${upstream.address().port}/`, { signal }))
+}
+
+test('播放器不读时记成播放器没读取，不算上游没数据', async t => {
+  const fetchImpl = await steadyUpstream(t)
+  let result
+  const done = new Promise(resolve => {
+    const server = http.createServer(async (req, res) => { result = await pipeFlv(signed, req, res, officialMediaUrl, { fetchImpl, stallMs: 1000 }); resolve() })
+    server.listen(0, '127.0.0.1')
+    t.after(() => { server.closeAllConnections(); return new Promise(r => server.close(r)) })
+    // 播放器读到响应头后就不再读：连接还开着，数据堆满缓冲区
+    once(server, 'listening').then(() => http.get(`http://127.0.0.1:${server.address().port}/`, res => res.pause()))
+  })
+  await done
+  assert.equal(result.ok, false); assert.equal(result.disconnected, false)
+  assert.match(result.error, /^播放器 1 秒没有读取，停止转发（已播 \d+ 秒、[\d.]+ (?:KB|MB)，qctv\.fengshows\.cn）$/)
+})
+
+test('服务器卡住后计时器迟到，不把卡顿算成上游没数据', async t => {
+  const fetchImpl = await steadyUpstream(t)
+  let result
+  const done = new Promise(resolve => {
+    const server = http.createServer(async (req, res) => { result = await pipeFlv(signed, req, res, officialMediaUrl, { fetchImpl, stallMs: 500, lateMs: 300, graceMs: 300 }); resolve() })
+    server.listen(0, '127.0.0.1')
+    t.after(() => { server.closeAllConnections(); return new Promise(r => server.close(r)) })
+    once(server, 'listening').then(() => http.get(`http://127.0.0.1:${server.address().port}/`, res => {
+      res.resume()
+      // 播了一会儿，事件循环被同步任务占住 1.5 秒（比 stallMs 长），之后再播 1 秒由播放器断开
+      setTimeout(() => {
+        const end = Date.now() + 1500; while (Date.now() < end) { /* 模拟整点更新里的长同步计算 */ }
+        setTimeout(() => res.destroy(), 1000)
+      }, 300)
+    }))
+  })
+  await done
+  assert.equal(result.disconnected, true, '没被误判成上游没数据，最后是播放器自己断开')
+})
+
 const begin = Date.parse('2026-12-13T22:00:00+08:00')
 const stop = begin + 120000
 const now = begin + 26 * 3600000

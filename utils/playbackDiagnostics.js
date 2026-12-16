@@ -12,6 +12,8 @@ function reasonFor(message) {
   if (/收到网页|不是 HLS|清单无效/.test(message)) return '上游返回格式异常'
   // FLV 转发开播后上游停了（flvProxy.js）：没新数据、中途断开、关连接，和连不上分开
   if (/没有新数据|中途断开|结束了直播/.test(message)) return '播放中途中断'
+  // 上游还在发、播放器不读了（flvProxy.js）：问题在播放端，不算上游中断
+  if (/播放器 \d+ 秒没有读取/.test(message)) return '播放器停止读取'
   if (/超时|ETIMEDOUT|timeout/i.test(message)) return '连接超时'
   if (/熔断|限流|过于频繁|批量探测/.test(message)) return '请求受限'
   if (/停用|未启用/.test(message)) return '来源已停用'

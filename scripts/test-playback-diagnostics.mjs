@@ -29,6 +29,8 @@ for (const [message, reason] of [
   ['上游中途断开，连接超时（已播 5 秒、700 KB，qctv.fengshows.cn）', '播放中途中断'],
   ['上游 20 秒没有新数据（已播 3 秒、1.2 MB，qctv.fengshows.cn）', '播放中途中断'],
   ['上游结束了直播（已播 8 秒、1.1 MB，qctv.fengshows.cn）', '播放中途中断'],
+  ['上游 20 秒没有新数据（已播 36 秒、1.6 MB，qctv.fengshows.cn；服务器曾卡住 21 秒）', '播放中途中断'],
+  ['播放器 20 秒没有读取，停止转发（已播 31 秒、872 KB，qctv.fengshows.cn）', '播放器停止读取'],
   ['连接上游超时（20 秒没有响应），上游 dispatch.fengshows.cn:8484', '连接超时'],
   ['连不上上游（域名解析失败），上游 dispatch.fengshows.cn:8484', '域名解析异常'],
   ['连不上上游（拒绝连接），上游 dispatch.fengshows.cn:8484', '网络连接异常'],

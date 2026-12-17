@@ -270,10 +270,11 @@ export function parseInterfaceTxt({ forTxt = false, content, withStatus = true }
           const url = lines[urlIndex].trim()
           
           const tvgName = tvgNameMatch ? tvgNameMatch[1] : channelName
+          const managedId = line.match(/ source-channel-id="([a-zA-Z0-9_.-]{1,80})"/)
           // 内部目录可声明迁移前的地址作为身份依据；真实播放仍使用下面的 url。
           let identityUrl = ''
           try { identityUrl = decodeURIComponent(line.match(/ identity-url="([^"\s]*)"/)?.[1] || '') } catch { /* 忽略坏属性 */ }
-          const channelId = buildChannelId({
+          const channelId = managedId ? managedId[1] : buildChannelId({
             groupName,
             channelName,
             tvgName,
@@ -292,6 +293,7 @@ export function parseInterfaceTxt({ forTxt = false, content, withStatus = true }
 
           groups[groupName].push({
             id: channelId,
+            ...(managedId ? { managedAlternateId: line.match(/ source-channel-alternate-id="(ext-[a-f0-9]{16})"/)?.[1] } : {}),
             name: channelName,
             tvgId: tvgIdMatch ? tvgIdMatch[1] : '',
             tvgName: tvgName,
@@ -306,6 +308,7 @@ export function parseInterfaceTxt({ forTxt = false, content, withStatus = true }
             // 源归属（issue #29/#68 按档过滤）：来自哪些源（migu / bi:<id> / ext:<id>，去重并集）。
             // 分号分隔（见 updateData 写入处）；旧数据无该属性 → 空数组=不过滤。
             sourceIds: sourceIdsMatch ? sourceIdsMatch[1].split(';').filter(Boolean) : [],
+            ...(/ source-channel-name-edited="1"/.test(line) ? { sourceNameEdited: true } : {}),
             ...catchup,
             // 频道级播放选项（#EXTVLCOPT）：无则不带该字段，保持旧频道对象形状不变
             ...(opts.length ? { opts } : {})
@@ -316,6 +319,17 @@ export function parseInterfaceTxt({ forTxt = false, content, withStatus = true }
       }
     }
     
+    // 原先合并的同名同地址频道，经某个源单独编辑后可能拆成两条。
+    // 此时保留未编辑条目的旧 ID，编辑条目使用源内稳定 ID，避免 Map 静默覆盖另一来源。
+    for (const channels of Object.values(groups)) {
+      const byId = new Map()
+      for (const c of channels) { if (!byId.has(c.id)) byId.set(c.id, []); byId.get(c.id).push(c) }
+      for (const list of byId.values()) if (new Set(list.map(c => JSON.stringify([c.name, c.url]))).size > 1) {
+        for (const c of list) if (c.managedAlternateId) c.id = c.managedAlternateId
+      }
+      channels.forEach(c => { delete c.managedAlternateId })
+    }
+
     // 转换为数组格式
     return Object.entries(groups).map(([name, channels]) => ({
       name,
@@ -591,7 +605,7 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
             channel.tvgId = canonical
             channel.tvgName = canonical
           }
-          if (enableDisplayNameUnify && !renamedName) {
+          if (enableDisplayNameUnify && !renamedName && !channel.sourceNameEdited) {
             channel.name = canonical
           }
         }

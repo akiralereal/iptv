@@ -446,7 +446,7 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
   // 必须先展开占位符再剥离：反过来的话，第三方地址行 / #EXTVLCOPT 里可以写
   // `${re source-ids="x"place}`，剥掉中间一段正好拼出 `${replace}`，紧接着被换成带访问密码 /
   // 令牌的本机地址发给第三方——汇总时只拦得住字面量（见 replaceToken.js）。
-  result.content = `${result.content}`.replaceAll("${replace}", replaceHost).replace(/ (?:source-ids|identity-url)="[^"\s]*"/g, "");
+  result.content = `${result.content}`.replaceAll("${replace}", replaceHost).replace(/ (?:source-ids|identity-url|source-channel-id|source-channel-name-edited|source-channel-alternate-id)="[^"\s]*"/g, "");
 
   // 原始缓存直出和配置档重生成都在这里处理；TXT 没有 M3U 选项，EPG 已提前返回。
   if (url !== '/txt') result.content = omitPlayerOnlyOpts(result.content)

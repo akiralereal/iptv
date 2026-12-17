@@ -24,6 +24,7 @@ process.env.mblank = 'true'
 
 const seed = {
   'system-config.json': { userId: 'u1', token: 't1', port: 1905, pass: 'p' },
+  'source-channel-edits.json': {version:1,sources:{test:{'0123456789abcdef01234567-0':{identity:{name:'原台',group:'原组',url:'https://example.test/raw.m3u8'},playlistId:'ext-0123456789abcdef',fields:{name:'本地台',hidden:true}}}}},
   'external-sources.json': { sources: [{ id: 'ext1', name: '测试源', mode: 'subscription', parsedChannels: [] }] },
   'my-playlist-config.json': { hiddenChannels: ['组::a'], channelOrder: {} },
   'my-playlist-config.fam01.json': { hiddenChannels: [], channelOrder: {} },
@@ -98,6 +99,16 @@ check('非法格式与超版本备份被拒绝', () => {
   assert.equal(importConfigAPI({ format: BACKUP_FORMAT, version: 99, files: { 'users.json': {} } }).success, false)
 })
 
+// 源内频道覆盖同样是用户数据：备份里带着一份坏结构时，写盘前就该拒掉
+check('损坏的源内频道覆盖备份在写盘前拒绝，不改变其它配置', () => {
+  const before = readFileSync(join(DIR, 'system-config.json'), 'utf8')
+  const result = importConfigAPI({ format: BACKUP_FORMAT, version: 1, files: {
+    'system-config.json': { port: 29998 },
+    'source-channel-edits.json': { version: 1, sources: { test: { bad: 'oops' } } },
+  } })
+  assert.equal(result.success, false)
+  assert.equal(readFileSync(join(DIR, 'system-config.json'), 'utf8'), before)
+})
 // 5) 往返无损：改乱所有配置后导入第 1 步的导出，内容应恢复。
 // 注意：external-sources.json 导入后会过 loadSources 的迁移/规范化（补默认字段、发 id、
 // 内置订阅治愈）——这是刻意行为（导入旧备份自动治愈），故断言口径是「用户数据不丢、迁移可增补」，

@@ -17,6 +17,7 @@ import { reloadConfig, pass, adminPath } from "../config.js"
 import { clearUrlCache } from "./appUtils.js"
 import { getExtractorManager } from "./extractorManager.js"
 import { externalSourceManager } from "./channelMerger.js"
+import { validateSourceChannelEdits } from "./sourceChannelEdits.js"
 import { userManager } from "./userManager.js"
 import update from "./updateData.js"
 import { printGreen, printRed, printYellow } from "./colorOut.js"
@@ -28,6 +29,7 @@ export const BACKUP_VERSION = 1
 const FIXED_FILES = [
   'system-config.json',        // 含咪咕账号 token 与访问密码（敏感，前端导出时需提示）
   'external-sources.json',
+  'source-channel-edits.json', // 用户的源内频道覆盖，不能当作可再生订阅缓存丢弃
   'my-playlist-profiles.json',
   'my-playlist-config.json',
   'epg-sources.json',
@@ -144,6 +146,7 @@ export function importConfigAPI(payload) {
         skipped.push(name)
         continue
       }
+      if (name === 'source-channel-edits.json') validateSourceChannelEdits(content)
       accepted.push([name, name === 'system-config.json' ? sanitizeSystemConfig(content) : content])
     }
     if (accepted.length === 0) {

@@ -966,6 +966,25 @@
         }
 
         /* 自定义源的展开详情区。280px 那一栏是使用说明。 */
+        .source-channel-manager { scroll-margin-top:100px; margin-top:22px; padding:20px; border:1px solid var(--ui-line); border-radius:14px; background:var(--ui-surface); min-width:0; }
+        .source-channel-manager[hidden], .source-channel-editor[hidden] { display:none; }
+        .source-manager-heading, .source-manager-toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:12px 0; }
+        .source-manager-heading { justify-content:space-between; }
+        .source-manager-heading h3 { margin:0; overflow-wrap:anywhere; }
+        .source-manager-toolbar input, .source-manager-toolbar select, .source-channel-fields input { min-height:34px; max-width:100%; box-sizing:border-box; padding:7px 9px; border:1px solid var(--ui-line); border-radius:7px; background:var(--ui-surface); color:var(--ui-text); }
+        .source-channel-row { display:grid; grid-template-columns:20px minmax(0,1fr) auto; align-items:start; gap:10px; border-top:1px solid var(--ui-line); padding:14px 0; }
+        .source-channel-row.is-hidden { opacity:.65; }
+        .source-channel-data { min-width:0; overflow-wrap:anywhere; }
+        .source-channel-address { display:flex; gap:6px; margin:7px 0; }
+        .source-channel-address input { min-width:0; width:100%; padding:6px; border:1px solid var(--ui-line); border-radius:6px; background:var(--ui-surface); color:var(--ui-muted); font:12px monospace; }
+        .source-channel-address .btn { flex:0 0 auto; white-space:nowrap; }
+        .source-channel-actions { display:flex; gap:5px; flex-wrap:wrap; max-width:240px; }
+        .source-channel-editor { scroll-margin-top:100px; border:1px solid var(--ui-line); border-radius:10px; padding:16px; margin:16px 0; }
+        .source-channel-fields { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px; }
+        .source-channel-fields label { display:flex; flex-direction:column; gap:5px; min-width:0; }
+        .source-channel-wide { grid-column:1 / -1; }
+        .source-channel-editor pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto; font-size:12px; }
+        @media(max-width:768px) { .source-channel-manager { padding:12px; scroll-margin-top:160px; } .source-channel-editor { scroll-margin-top:160px; } .source-channel-actions { grid-column:2; max-width:none; } .source-channel-fields { grid-template-columns:minmax(0,1fr); } }
         .external-detail-wrap {
             display: grid;
             grid-template-columns: 1fr 280px;
@@ -4979,6 +4998,8 @@
                     </div>
 
                     <div class="source-grid" id="externalSourceList"></div>
+
+                    <section id="sourceChannelManager" class="source-channel-manager" hidden></section>
 
                     <!-- 详情默认收起（hidden），避免打开分类时立即被长表单占满。 -->
                     <div class="external-detail-wrap hidden" id="externalDetailWrap">
@@ -9800,6 +9821,7 @@
                     </div>
                     <div class="source-card-foot">
                         <span>${escapeHtml(metaInfo)}</span>
+                        ${source.mode === 'subscription' ? `<button class="btn btn-sm" data-source-channel-manager="${index}" onclick="event.stopPropagation(); openSourceChannelManager(${index})">管理频道</button>` : ''}
                         <span class="card-open-hint">${selectedExternalIndex === index ? '收起 ⌃' : '✎ 编辑 ›'}</span>
                     </div>
                 `;
@@ -9842,6 +9864,187 @@
                 wrap.classList.add('hidden');
                 detail.innerHTML = '';
             }
+        }
+
+        // 自定义订阅源的全局频道覆盖；与“我的频道”的配置档规则分开保存。
+        let sourceChannelView = null;
+        let sourceChannelSearchTimer = null;
+        function scrollSourceChannelPanel(panel, behavior = 'smooth') {
+            const header = document.querySelector('.header-shell');
+            panel.style.scrollMarginTop = Math.ceil(header?.getBoundingClientRect().height || 80) + 16 + 'px';
+            panel.scrollIntoView({ block: 'start', behavior });
+        }
+        function closeSourceChannelManager() {
+            clearTimeout(sourceChannelSearchTimer);
+            sourceChannelView = null;
+            document.getElementById('sourceChannelManager').hidden = true;
+            renderExternalSources();
+        }
+        async function openSourceChannelManager(index) {
+            const source = externalConfig.sources[index];
+            if (!source || !source.id || dirtySaveScopes.has('ext')) { showStatus('请先保存订阅源设置，再管理频道', 'error'); return; }
+            if (source.mode !== 'subscription' || isBuiltInSubscription(source)) return;
+            clearTimeout(sourceChannelSearchTimer);
+            sourceChannelView = { sourceId: source.id, selected: new Set(), page: 1, group: '', status: 'all', q: '', seq: 0, busy: false, data: null };
+            const panel = document.getElementById('sourceChannelManager');
+            panel.hidden = false;
+            document.getElementById('externalDetailWrap').classList.add('hidden');
+            panel.innerHTML = `<div class="source-manager-heading"><h3 id="sourceChannelTitle">${escapeHtml(source.name)} · 管理频道</h3><button class="btn" onclick="closeSourceChannelManager()">关闭</button></div>
+                <p class="form-hint">修改只作用于本订阅源，对所有配置档生效，自动刷新后保留。“我的频道”的配置档规则会继续叠加；换组后可按需调整对应配置档的分组设置。</p>
+                <div class="source-manager-toolbar">
+                    <input id="sourceChannelSearch" type="search" aria-label="搜索源内频道" placeholder="搜索名称、分组、地址或源EPG" oninput="searchSourceChannels(this.value)">
+                    <select id="sourceChannelGroup" aria-label="筛选频道分组" onchange="sourceChannelFilter('group', this.value)"><option value="">全部分组</option></select>
+                    <select id="sourceChannelStatus" aria-label="筛选频道状态" onchange="sourceChannelFilter('status', this.value)"><option value="all">全部状态</option><option value="visible">未隐藏</option><option value="hidden">已隐藏</option><option value="edited">有本地修改</option></select>
+                    <button class="btn" onclick="loadSourceChannels()">刷新列表</button>
+                </div>
+                <div id="sourceChannelSummary" role="status">正在读取频道…</div>
+                <div class="source-manager-toolbar" id="sourceChannelBatch"></div>
+                <form id="sourceChannelEditor" class="source-channel-editor" hidden onsubmit="event.preventDefault(); saveSourceChannelEditor()">
+                    <h4 id="sourceChannelEditorTitle">频道详情 / 编辑</h4>
+                    <div class="source-channel-fields">
+                        <label>频道名称<input id="sourceChannelEditName" required maxlength="200"></label>
+                        <label>分组<input id="sourceChannelEditGroup" maxlength="100" list="sourceChannelGroupNames"></label>
+                        <label class="source-channel-wide">播放地址<input id="sourceChannelEditUrl" required maxlength="8192"></label>
+                        <label class="source-channel-wide">台标地址（可留空）<input id="sourceChannelEditLogo" maxlength="8192"></label>
+                    </div>
+                    <label><input type="checkbox" id="sourceChannelEditHidden"> 在本源中隐藏此频道</label>
+                    <details><summary>查看上游解析数据、EPG 和播放选项</summary><pre id="sourceChannelOriginal"></pre></details>
+                    <p class="form-hint">更换播放地址后，不再沿用旧地址专用的请求头和回看参数。恢复上游值可撤销本地修改。</p>
+                    <div class="source-manager-toolbar"><button class="btn btn-primary" type="submit">保存频道修改</button><button class="btn" type="button" onclick="document.getElementById('sourceChannelEditor').hidden=true">收起详情</button></div>
+                </form>
+                <datalist id="sourceChannelGroupNames"></datalist><div id="sourceChannelPagerTop" class="source-manager-toolbar"></div><div id="sourceChannelRows"></div><div id="sourceChannelPager" class="source-manager-toolbar"></div>`;
+            scrollSourceChannelPanel(panel);
+            await loadSourceChannels();
+        }
+        function searchSourceChannels(q) {
+            if (!sourceChannelView) return;
+            sourceChannelView.q = q; sourceChannelView.page = 1;
+            clearTimeout(sourceChannelSearchTimer); sourceChannelSearchTimer = setTimeout(loadSourceChannels, 250);
+        }
+        function sourceChannelFilter(key, value) {
+            if (!sourceChannelView) return;
+            sourceChannelView[key] = value; sourceChannelView.page = 1; loadSourceChannels();
+        }
+        async function loadSourceChannels() {
+            const view = sourceChannelView;
+            if (!view) return;
+            const seq = ++view.seq, query = new URLSearchParams({ sourceId: view.sourceId, page: String(view.page), q: view.q, group: view.group, status: view.status });
+            try {
+                const response = await fetch(API_PREFIX + '/api/source-channels?' + query), result = await response.json();
+                if (sourceChannelView !== view || view.seq !== seq) return;
+                if (!response.ok || !result.success) throw new Error(result.message || '读取频道失败');
+                view.data = result.data; view.page = result.data.page;
+                renderSourceChannelRows();
+            } catch (error) {
+                if (sourceChannelView === view && view.seq === seq) {
+                    document.getElementById('sourceChannelSummary').textContent = '读取失败：' + error.message;
+                    showStatus('源内频道读取失败：' + error.message, 'error');
+                }
+            }
+        }
+        function renderSourceChannelRows() {
+            const view = sourceChannelView, data = view?.data;
+            if (!data) return;
+            document.getElementById('sourceChannelTitle').textContent = data.source.name + ' · 管理频道';
+            document.getElementById('sourceChannelSummary').textContent = `上游解析 ${data.count} 条 · 未隐藏 ${data.count - data.hiddenCount} 条 · 已隐藏 ${data.hiddenCount} 条 · 本地修改 ${data.editedCount} 条${data.source.enabled === false ? ' · 本源已停用（仍可管理缓存）' : ''}${data.unmatchedCount ? ` · 另有 ${data.unmatchedCount} 条修改暂未匹配，已保留待源恢复` : ''}`;
+            const group = document.getElementById('sourceChannelGroup'), groups = [...new Set([...data.groups, ...(view.group ? [view.group] : [])])];
+            group.innerHTML = '<option value="">全部分组</option>' + groups.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join(''); group.value = view.group;
+            document.getElementById('sourceChannelGroupNames').innerHTML = data.groups.map(g => `<option value="${escapeHtml(g)}"></option>`).join('');
+            document.getElementById('sourceChannelRows').innerHTML = data.channels.length ? data.channels.map((row, i) => `<div class="source-channel-row ${row.hidden ? 'is-hidden' : ''}">
+                <input type="checkbox" aria-label="选择频道 ${escapeHtml(row.channel.name)}" onchange="selectSourceChannel(${i}, this.checked)" ${view.selected.has(row.key) ? 'checked' : ''}>
+                <div class="source-channel-data"><strong>${escapeHtml(row.channel.name)}</strong><span class="channel-source-badge">${escapeHtml(row.channel.group)}</span>
+                    <span class="form-hint">${row.hidden ? '已隐藏' : '未隐藏'}${row.edited ? ' · 本地修改' : ''}</span>
+                    <div class="source-channel-address"><input aria-label="频道播放地址" readonly value="${escapeHtml(row.channel.url)}"><button class="btn btn-sm" onclick="copySourceChannelUrl(${i})">复制</button></div>
+                    <div class="form-hint">源 EPG：${escapeHtml(row.channel.tvgName || row.channel.tvgId || '缓存未提供')} · 台标：${row.channel.logo ? '有' : '无'}</div>
+                </div>
+                <div class="source-channel-actions"><button class="btn btn-sm" onclick="editSourceChannel(${i})">详情 / 编辑</button><button class="btn btn-sm" onclick="toggleSourceChannelHidden(${i})" ${view.busy ? 'disabled' : ''}>${row.hidden ? '恢复显示' : '隐藏'}</button><button class="btn btn-sm" onclick="resetSourceChannel(${i})" ${!row.edited || view.busy ? 'disabled' : ''}>恢复上游值</button></div>
+            </div>`).join('') : '<p class="form-hint">没有匹配频道。未解析时，请先在源设置中导入订阅。</p>';
+            renderSourceChannelBatch();
+            const pager = `<span>筛选 ${data.total} 条 · 第 ${data.page} / ${data.pages} 页 · 每页 ${data.pageSize} 条</span><button class="btn" onclick="pageSourceChannels(-1)" ${data.page <= 1 ? 'disabled' : ''}>上一页</button><button class="btn" onclick="pageSourceChannels(1)" ${data.page >= data.pages ? 'disabled' : ''}>下一页</button>`;
+            document.getElementById('sourceChannelPagerTop').innerHTML = pager;
+            document.getElementById('sourceChannelPager').innerHTML = pager;
+        }
+        function renderSourceChannelBatch() {
+            const view = sourceChannelView;
+            if (!view?.data) return;
+            const disabled = !view.selected.size || view.busy ? 'disabled' : '';
+            document.getElementById('sourceChannelBatch').innerHTML = `<button class="btn" onclick="selectSourceChannelPage()">全选本页</button><button class="btn" onclick="sourceChannelView.selected.clear();renderSourceChannelRows()">清空选择</button><span>已选 ${view.selected.size} 条</span>
+                <input id="sourceChannelBatchGroup" aria-label="批量分组" placeholder="批量改到分组" list="sourceChannelGroupNames" value="${escapeHtml(view.batchGroup || '')}" oninput="sourceChannelView.batchGroup=this.value">
+                <button class="btn" onclick="batchSourceChannels('group')" ${disabled}>设置分组</button><button class="btn" onclick="batchSourceChannels('hide')" ${disabled}>隐藏选中</button><button class="btn" onclick="batchSourceChannels('show')" ${disabled}>恢复选中显示</button><button class="btn" onclick="batchSourceChannels('reset')" ${disabled}>选中恢复上游值</button>
+                <button class="btn" onclick="resetAllSourceChannels()" ${!view.data.editedCount && !view.data.unmatchedCount || view.busy ? 'disabled' : ''}>恢复本源全部修改</button>`;
+        }
+        function selectSourceChannel(i, selected) {
+            const view = sourceChannelView, row = view?.data?.channels[i];
+            if (!row) return;
+            if (selected) view.selected.add(row.key); else view.selected.delete(row.key);
+            renderSourceChannelBatch();
+        }
+        function selectSourceChannelPage() {
+            const view = sourceChannelView;
+            if (!view?.data) return;
+            view.data.channels.forEach(row => view.selected.add(row.key)); renderSourceChannelRows();
+        }
+        async function pageSourceChannels(step) {
+            const view = sourceChannelView;
+            if (!view) return;
+            view.page += step;
+            await loadSourceChannels();
+            if (sourceChannelView === view) scrollSourceChannelPanel(document.getElementById('sourceChannelManager'), 'instant');
+        }
+        function copySourceChannelUrl(i) { const row = sourceChannelView?.data?.channels[i]; if (row) copyToClipboard(row.channel.url, '频道地址'); }
+        function editSourceChannel(i) {
+            const view = sourceChannelView, row = view?.data?.channels[i];
+            if (!row || view.busy) return;
+            view.editKey = row.key;
+            for (const key of ['name', 'group', 'url', 'logo']) document.getElementById('sourceChannelEdit' + key[0].toUpperCase() + key.slice(1)).value = row.channel[key] || '';
+            document.getElementById('sourceChannelEditHidden').checked = row.hidden;
+            document.getElementById('sourceChannelOriginal').textContent = JSON.stringify(row.upstream, null, 2);
+            document.getElementById('sourceChannelEditorTitle').textContent = row.channel.name + ' · 详情 / 编辑';
+            const editor = document.getElementById('sourceChannelEditor'); editor.hidden = false; scrollSourceChannelPanel(editor);
+        }
+        async function saveSourceChannelEditor() {
+            const view = sourceChannelView;
+            if (!view?.editKey) return;
+            const patch = {};
+            for (const key of ['name', 'group', 'url', 'logo']) patch[key] = document.getElementById('sourceChannelEdit' + key[0].toUpperCase() + key.slice(1)).value;
+            patch.hidden = document.getElementById('sourceChannelEditHidden').checked;
+            if (await mutateSourceChannels({ action: 'update', keys: [view.editKey], patch })) {
+                if (sourceChannelView === view) document.getElementById('sourceChannelEditor').hidden = true;
+            }
+        }
+        async function toggleSourceChannelHidden(i) {
+            const row = sourceChannelView?.data?.channels[i];
+            if (row) await mutateSourceChannels({ action: 'update', keys: [row.key], patch: { hidden: !row.hidden } });
+        }
+        async function resetSourceChannel(i) {
+            const row = sourceChannelView?.data?.channels[i];
+            if (row && await showConfirm(`恢复「${row.channel.name}」的上游值？将撤销此频道在本源的改名、分组、地址、台标和隐藏修改。`)) await mutateSourceChannels({ action: 'reset', keys: [row.key] });
+        }
+        async function batchSourceChannels(kind) {
+            const view = sourceChannelView;
+            if (!view?.selected.size) return;
+            if (kind === 'reset' && !await showConfirm(`将选中的 ${view.selected.size} 个频道恢复上游值？只影响本订阅源。`)) return;
+            const patch = kind === 'group' ? { group: document.getElementById('sourceChannelBatchGroup').value.trim() } : { hidden: kind === 'hide' };
+            if (kind === 'group' && !patch.group) { showStatus('请填写分组名称', 'error'); return; }
+            await mutateSourceChannels({ action: kind === 'reset' ? 'reset' : 'update', keys: [...view.selected], ...(kind === 'reset' ? {} : { patch }) });
+        }
+        async function resetAllSourceChannels() {
+            const view = sourceChannelView;
+            if (!view?.data || !await showConfirm(`撤销「${view.data.source.name}」的全部源内频道修改（含暂未匹配项）？上游订阅和其它源不受影响。`)) return;
+            await mutateSourceChannels({ action: 'resetAll' });
+        }
+        async function mutateSourceChannels(operation) {
+            const view = sourceChannelView;
+            if (!view || view.busy) return false;
+            view.busy = true; renderSourceChannelBatch();
+            try {
+                const response = await fetch(API_PREFIX + '/api/source-channels', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...operation, sourceId: view.sourceId }) }), result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || '保存失败');
+                if (sourceChannelView === view) { view.selected.clear(); await loadSourceChannels(); }
+                showStatus(result.warning || '源内频道修改已保存', result.warning ? 'error' : 'success');
+                return true;
+            } catch (error) { showStatus('源内频道保存失败：' + error.message, 'error'); return false; }
+            finally { view.busy = false; if (sourceChannelView === view) renderSourceChannelRows(); }
         }
 
         // ===== 外部源排序（issue #94）=====
@@ -10133,6 +10336,7 @@
          * 还照常提示「已定位到源」，看起来就是编辑按钮坏了。
          */
         function toggleExternalSource(index) {
+            if (sourceChannelView) { sourceChannelView = null; clearTimeout(sourceChannelSearchTimer); document.getElementById('sourceChannelManager').hidden = true; }
             if (selectedExternalIndex === index) {
                 collapseExternalDetail();
                 return;
@@ -10297,6 +10501,7 @@
                 // 订阅模式：填写m3u播放列表URL，自动解析多频道
                 const channelCount = (source.parsedChannels && source.parsedChannels.length) || 0;
                 const channelInfo = channelCount > 0 ? `<div class="form-hint" style="color: var(--ui-success);">\u2714 已解析 ${channelCount} 个频道（上次更新: ${source.lastUpdated ? new Date(source.lastUpdated).toLocaleString() : '从未'}\uff09</div>` : '';
+                const manageChannels = `<button class="btn btn-sm" type="button" onclick="openSourceChannelManager(${index})">查看 / 管理本源频道</button>`;
                 // 上次拉取失败了就说明原因和下次重试时间：「上次更新」只记成功，光看它不知道这个源已经拉不到了
                 const fetchFail = source.id ? externalFetchStatus[source.id] : null;
                 const fetchFailInfo = fetchFail ? `<div class="form-hint" style="color: #fa8c16;">\u26a0 上次拉取失败（第 ${fetchFail.failCount} 次）：${escapeHtml(String(fetchFail.lastError || '').slice(0, 200))}。${new Date(fetchFail.nextRetryAt).toLocaleTimeString()} 后自动重试</div>` : '';
@@ -10330,7 +10535,7 @@
                             <textarea oninput="updateExternalField(${index}, 'subscriptionContent', this.value)" placeholder="选择本地 .m3u/.m3u8/.txt 文件，或直接把播放列表内容粘贴到这里（支持 m3u/m3u8 与 txt「频道名,地址」格式，自动识别 GBK/UTF-8 编码）" style="width: 100%; min-height: 120px; font-family: monospace; font-size: 12px; box-sizing: border-box;">${(source.subscriptionContent || '').replace(/&/g, '&amp;').replace(/</g, '&lt;')}</textarea>
                             <div class="form-hint">选择文件或粘贴内容后，点下方「导入并保存」即可解析入库；本地导入不发起网络请求</div>
                             `}
-                            ${channelInfo}${fetchFailInfo}
+                            ${channelInfo}${manageChannels}${fetchFailInfo}
                         </div>
                         <div class="external-field">
                             <label>User-Agent（可选）</label>

@@ -26,6 +26,7 @@ import {
   primarySourceId,
 } from '../utils/channelMerger.js'
 import { applyConfig } from '../utils/playlistConfig.js'
+import { SourceChannelEdits } from '../utils/sourceChannelEdits.js'
 
 for (const k of ['log', 'info', 'warn']) {
   const orig = console[k]
@@ -336,6 +337,7 @@ check('getValidChannels：只有内置「精选频道」订阅的频道带 built
       parsedChannels: [{ name: '优漫卡通', group: '', url: 'http://user.example/ym' }] },
     { id: 'copy', enabled: true, name: '广东体育', group: '我的收藏', m3u8Url: 'http://user.example/gd' },
   ] }
+  manager.sourceChannelEdits = { read: () => ({ version: 1, sources: {} }), rows: SourceChannelEdits.prototype.rows }
   const flags = manager.getValidChannels()
     .flatMap(group => group.dataList.map(channel => `${channel.sourceId}:${channel.builtInSubscription === true}`))
   assert.deepEqual(flags, ['ext:cur:true', 'ext:mine:false', 'ext:copy:false'])

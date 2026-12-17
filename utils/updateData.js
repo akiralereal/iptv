@@ -545,6 +545,10 @@ async function updateTV(hours, options = {}) {
       const allSourceIds = [...new Set([ownSourceId, ...(channelItem.sourceIds || [])].filter(Boolean))]
       // 多源用分号分隔（早先回读按「第一个逗号」切频道名，属性值不能带逗号；沿用至今）
       const sourceAttr = allSourceIds.length ? ` source-ids="${allSourceIds.join(';')}"` : ''
+      const managedAlternateAttr = /^ext-[a-f0-9]{16}$/.test(channelItem.sourceChannelAlternateId || '') ? ` source-channel-alternate-id="${channelItem.sourceChannelAlternateId}"` : ''
+      const managedNameAttr = channelItem.sourceChannelNameEdited ? ' source-channel-name-edited="1"' : ''
+      const epgName = channelItem.sourceChannelEpgName || channelItem.name
+      const managedAttr = /^[a-zA-Z0-9_.-]{1,80}$/.test(channelItem.sourceChannelId || '') ? ` source-channel-id="${channelItem.sourceChannelId}"` : ''
       // 模块从直链迁到代理时可保留旧地址作为身份依据，避免旧隐藏/改名/排序失配。
       // URI 编码只用于内部属性，不影响真正的播放 URL，也不允许属性注入。
       // 自定义源改写成本机入口的频道同理：身份留在原地址上，开关一开一关用户的编排都不丢
@@ -565,7 +569,7 @@ async function updateTV(hours, options = {}) {
       const catchupAttr = catchupAttrsFor(isExternal && claimsCustomProxyRef(channelItem.proxyRef)
         ? catchupForProxyEntry(channelItem)
         : channelItem)
-      m3u.push(`#EXTINF:-1 tvg-id="${channelItem.name}" tvg-name="${channelItem.name}" tvg-logo="${logoUrl}"${channelItem.radio === true ? ' radio="true"' : ''}${sourceAttr}${identityAttr}${catchupAttr} group-title="${datas[i].name}",${channelItem.name}\n${optLines}${playUrl}\n`)
+m3u.push(`#EXTINF:-1 tvg-id="${epgName}" tvg-name="${epgName}" tvg-logo="${logoUrl}"${channelItem.radio === true ? ' radio="true"' : ''}${sourceAttr}${managedAttr}${managedAlternateAttr}${managedNameAttr}${identityAttr}${catchupAttr} group-title="${datas[i].name}",${channelItem.name}\n${optLines}${playUrl}\n`)
       writtenChannels++
       // txt：diyp/TVBox 格式只有「频道名,地址」两列，放不下请求头，依赖请求头的
       // 频道写进去必定 403——缺一个台好过一个死台，整条跳过。

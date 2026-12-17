@@ -41,6 +41,7 @@ import { getGroupRulesAPI, setGroupRuleAPI, removeGroupRuleAPI, moveGroupRuleAPI
 import { getNameSuffixAPI, setNameSuffixAPI, previewNameSuffixes } from "./utils/nameSuffixAPI.js";
 import { getSystemConfigAPI, saveSystemConfigAPI, testProxyAPI } from "./utils/systemConfigAPI.js";
 import { exportConfigAPI, importConfigAPI } from "./utils/configBackupAPI.js";
+import { getSourceChannelsAPI, mutateSourceChannelsAPI } from "./utils/sourceChannelsAPI.js";
 import { readConfig, saveConfig, parseInterfaceTxt, collectGroupConflicts, applyConfig,
          listProfiles, createProfile, renameProfile, deleteProfile } from "./utils/playlistConfig.js";
 import { updateBuiltInSources, updateExternalSources, updateExtractors, hasChangedResult, changedSourceNames, externalSourceManager, builtInSourceManager } from "./utils/channelMerger.js";
@@ -515,6 +516,21 @@ async function handleRequest(req, res) {
         printMagenta("正在退出进程，等待守护进程（Docker/pm2/systemd）拉起...")
         void shutdownProcess()
       }, 2000)
+      return
+    }
+
+    // 源内频道覆盖独立于订阅缓存，对该源的全部配置档生效。
+    if (routePath === '/api/source-channels' && (method === 'GET' || method === 'POST')) {
+      try {
+        const result = method === 'GET'
+          ? getSourceChannelsAPI(new URL(url, 'http://localhost').searchParams)
+          : await mutateSourceChannelsAPI(JSON.parse(await readBody(req)))
+        res.writeHead(200, { 'Content-Type': 'application/json;charset=UTF-8' })
+        res.end(JSON.stringify(result))
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json;charset=UTF-8' })
+        res.end(JSON.stringify({ success: false, message: error.message }))
+      }
       return
     }
 

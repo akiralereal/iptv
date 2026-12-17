@@ -9,6 +9,7 @@ import { collectOptsUntilUrl, cleanUserAgent, sanitizeOpts, withUserAgent } from
 import { parseCatchupAttrs, resolveCatchup, sanitizeCatchup, withSourceCatchup } from "./channelCatchup.js"
 import { radioRegionGroup } from "./sourceGroupFallback.js"
 import { FailureBackoff } from "./refreshBackoff.js"
+import { SourceChannelEdits } from "./sourceChannelEdits.js"
 import fetch from 'node-fetch'
 import { customSourceFetch, proxiableUrl, proxyRefFor } from "./customSourceProxy.js"
 import { outboundProxyUrl, requiredProxyFetch, outboundProxyKey } from "./outboundProxy.js"
@@ -62,6 +63,9 @@ function parseM3uContent(content) {
     // 解析 #EXTINF 行
     const groupMatch = line.match(/group-title="([^"]*)"/)
     const logoMatch = line.match(/tvg-logo="([^"]*)"/)
+    // tvg-id / tvg-name 是部分订阅的频道身份依据，源内改写后仍要能对上原频道，解析时留着
+    const tvgId = line.match(/tvg-id="([^"]*)"/)?.[1]
+    const tvgName = line.match(/tvg-name="([^"]*)"/)?.[1]
     // 海外模块和自定义订阅共用：服务端现取主清单，把最高档挪到最前。
     const topFirst = /\sx-top-first="(?:1|true)"/i.test(line)
     const name = extractExtinfName(line)
@@ -80,6 +84,8 @@ function parseM3uContent(content) {
         group: groupMatch ? groupMatch[1] : '未分组',
         logo: logoMatch ? logoMatch[1] : '',
         url: url,
+        ...(tvgId ? { tvgId } : {}),
+        ...(tvgName ? { tvgName } : {}),
         ...(opts.length ? { opts } : {}),
         ...((radio ?? hasAudioSuffix(url)) ? { radio: true } : {}),
         ...(topFirst ? { topFirst: true } : {}),
@@ -757,6 +763,9 @@ class ExternalSourceManager {
   constructor() {
     this.revision = 0
     this.sources = this.loadSources()
+    // 源内频道覆盖（改名 / 分组 / 隐藏 / 换地址 / 换台标）独立保存，
+    // parsedChannels 继续只存上游解析结果（issue #268 那类「刷新即丢」的反面）
+    this.sourceChannelEdits = new SourceChannelEdits(dataPath('source-channel-edits.json'))
     // 网页抓取失败的退避（内存态）。抓取失败不会更新 lastUpdated，否则到期的源
     // 会在每个 5 分钟 tick 都起一次 Chromium 重抓（见 refreshBackoff.js）
     this.fetchBackoff = new FailureBackoff()
@@ -1266,6 +1275,7 @@ class ExternalSourceManager {
 
     const channels = []
     const groupMap = new Map()
+    const edits = this.sourceChannelEdits.read()
 
     this.sources.sources.forEach(source => {
       if (!source.enabled) return
@@ -1279,9 +1289,13 @@ class ExternalSourceManager {
         const builtInSubscription = isBuiltInSubscriptionSource(source)
         // 「播放时也带上」：在这里补而不是解析时补——开关一改、保存即生效，不必重新拉订阅（issue #170）
         const playbackUa = source.playWithUserAgent === true ? source.userAgent : ''
-        source.parsedChannels.forEach(ch => {
+        const rows = builtInSubscription
+          ? source.parsedChannels.map(channel => ({ channel }))
+          : this.sourceChannelEdits.rows(source, { state: edits, resolveGroup: ch => resolveSubscriptionGroup(ch, source) })
+        rows.filter(row => !row.hidden).forEach(row => {
+          const ch = row.channel
           const opts = withUserAgent(ch.opts, playbackUa, ch.url)
-          const group = resolveSubscriptionGroup(ch, source)
+          const group = builtInSubscription ? resolveSubscriptionGroup(ch, source) : ch.group
           if (!groupMap.has(group)) {
             groupMap.set(group, {
               name: group,
@@ -1296,6 +1310,9 @@ class ExternalSourceManager {
             ...(ch.radio === true ? { radio: true } : {}),
             sourceId: source.id ? `ext:${source.id}` : undefined,  // 源归属（issue #29/#68）
             ...(builtInSubscription ? { builtInSubscription: true } : {}),
+            // 被改过的频道带上「源内稳定 ID」与「原始台名」：刷新换了地址、或同名同址两条被拆开时，
+            // 播放列表仍能靠它们认出是哪一条，用户的改名 / 排序不会错位
+            ...(row.edited ? { sourceChannelId: row.playlistId, sourceChannelAlternateId: row.alternateId, sourceChannelEpgName: row.original.name, sourceChannelNameEdited: Object.hasOwn(row.fields, 'name') } : {}),
             ...(opts && opts.length ? { opts } : {}),
             ...customPlaybackFields(source, ch.name, ch.url, ch.topFirst),
             // 源自带的回看声明（issue #190）；订阅没写的用订阅源卡片上填的回看模板 / 不支持回看，

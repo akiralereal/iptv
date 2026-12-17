@@ -4,7 +4,7 @@ import { writeJsonFileSync } from "./fileUtil.js"
 import { dataPath } from "./paths.js"
 import { printBlue, printGreen, printYellow, printRed } from "./colorOut.js"
 import { enableTvgNormalize, enableDisplayNameUnify, externalLogoBase } from "../config.js"
-import { getCanonicalMap, normalizeKey, getPlaybackStatusLookup } from "./channelNormalize.js"
+import { getCanonicalMap, normalizeKey, displayNameWithQuality, getPlaybackStatusLookup } from "./channelNormalize.js"
 import { getKeywordGroupRules, getKeywordSortGroups, matchGroupByRules, matchSourceGroupByRules, sortChannelsByKeywords } from "./groupRulesAPI.js"
 import { getNameSuffixRules, stripNameSuffixes } from "./nameSuffixAPI.js"
 import { normalizeHiddenRules, matchHiddenRule, createKeepFilter } from "./hiddenRules.js"
@@ -592,7 +592,9 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
             channel.tvgName = canonical
           }
           if (enableDisplayNameUnify && !renamedName) {
-            channel.name = canonical
+            // 4K / 8K 版本单独显示：显示名补画质标记，避免与普通频道同名被播放器合并成一个台。
+            // tvg-id / tvg-name 仍用规范名，EPG 节目单不受影响（issue #56 补充）。
+            channel.name = displayNameWithQuality(canonical, channel.name, channel.tvgName)
           }
         }
       }

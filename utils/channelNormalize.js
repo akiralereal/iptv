@@ -94,6 +94,35 @@ export function normalizeKey(name) {
   return s
 }
 
+// 频道名里的「画质版本」标记：CCTV16奥林匹克 4K / 湖南卫视 4K / cctv16-4k → '4K'
+// 用于「统一显示名」时把 4K / 8K 线路和普通线路区分开（issue #56 的补充：
+// 之前只保护了 CCTV4K / CCTV8K 这种「数字后紧跟 K」的写法，而「频道名 + 空格 + 4K」
+// 会被 QUALITY 正则剥掉，4K 版与普通版归一成同一个名字，播放器按名字合并成一个频道）。
+// CCTV4K / CCTV8K 这类本身就是独立频道的写法不算「画质版本」，返回空串。
+export function qualityTag(name) {
+  if (!name) return ""
+  const s = yangshiToCctv(toSimplified(toHalfWidth(String(name)).trim().toUpperCase()))
+  if (/CCTV[-\s]*\d{1,2}\s*K/.test(s)) return ""     // CCTV4K / CCTV-8K 超高清：频道号自带 K
+  if (/8K/.test(s)) return "8K"
+  if (/4K|UHD|超高清/.test(s)) return "4K"
+  return ""
+}
+
+// 「统一显示名」用的显示名：4K / 8K 版本在规范名后补画质标记，避免与普通频道同名被播放器合并。
+// 只影响显示名；tvg-id / tvg-name 仍走 normalizeKey，EPG 节目单照常匹配（4K 版节目单同普通版）。
+// originals 传频道名和 tvg-name：源里常出现 name 带「 4K」而 tvg-name 已写成规范名的情况，两者任一命中就算。
+export function displayNameWithQuality(canonical, ...originals) {
+  if (!canonical) return canonical
+  // 规范名本身就是 4K 频道（CCTV4K超高清 / 四川卫视4K），不再重复追加
+  if (/4K|8K|超高清|UHD/i.test(canonical)) return canonical
+  let tag = ""
+  for (const name of originals) {
+    tag = qualityTag(name)
+    if (tag) break
+  }
+  return tag ? `${canonical} ${tag}` : canonical
+}
+
 // XML 实体反转义（playback.xml 里频道 id 可能含 &amp; 等）
 function decodeXml(s) {
   return s

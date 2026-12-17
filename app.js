@@ -1562,6 +1562,7 @@ async function handleRequest(req, res) {
   // application/json 会被判定不可播）。至于 Content-Length，直播清单每几秒滚动一次、
   // 长度本就在变，HEAD 报的值与随后 GET 的必然对不上，为这个达不到的准确性付整条解析链
   // 的代价并不划算。
+  const gzipEpg = routeUrl.split('?')[0] === '/playback.xml.gz'
   if (method === "OPTIONS" || method === "HEAD") {
     const probePath = routeUrl.split('?')[0]
     const owner = resolverFor(probePath.slice(1))
@@ -1579,7 +1580,7 @@ async function handleRequest(req, res) {
     res.writeHead(200, {
       // 清单直出地址按 HLS 类型应答 HEAD 探测：部分播放器播放前先 HEAD 判断类型，
       // 回 application/json 会被判定「不可播放」（issue #98）
-      'Content-Type': (relayMode || proxyMode || replay) ? 'application/vnd.apple.mpegurl' : streamType === 'flv' ? 'video/x-flv'
+      'Content-Type': gzipEpg ? 'application/gzip' : (relayMode || proxyMode || replay) ? 'application/vnd.apple.mpegurl' : streamType === 'flv' ? 'video/x-flv'
         : 'application/json;charset=UTF-8',
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, HEAD, OPTIONS',
@@ -1596,6 +1597,28 @@ async function handleRequest(req, res) {
       data: '请使用GET或POST请求',
     }));
     printRed(`使用非GET/POST请求:${method}`)
+    return
+  }
+
+  // /playback.xml.gz：把节目单当成一个 .gz 文件直接下载。和 /playback.xml 的透明压缩不同，
+  // 这里不看 Accept-Encoding（客户端要的就是 gzip 文件），也**不设** Content-Encoding——
+  // 设了浏览器/播放器会自动解压，另存下来就不再是 gzip 文件。压缩复用同一份按「修改时间 + 大小」
+  // 缓存的 gzipPlayback，节目单更新后立刻生效；文件还没生成时回 503，不能伪装成有效 gzip。
+  if (routeUrlPath === '/playback.xml.gz') {
+    try {
+      const zipped = await gzipPlayback(dataPath("playback.xml"))
+      res.writeHead(200, {
+        'Content-Type': 'application/gzip',
+        'Content-Disposition': 'inline; filename="playback.xml.gz"',
+        'Content-Length': zipped.length,
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': '*'
+      })
+      res.end(zipped)
+    } catch {
+      res.writeHead(503, { 'Content-Type': 'text/plain;charset=UTF-8' })
+      res.end('节目单暂不可用')
+    }
     return
   }
 

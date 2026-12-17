@@ -15,6 +15,16 @@
 
 单独产出 / 核对某个模块：`node scripts/build-epg.mjs <模块 id> [-o 文件]`，只用模块节目单产出一份 XMLTV，不经过播放列表。流水线的 iptv 一侧在 `utils/moduleEpg.js`（模块节目单）与 `utils/epgAggregator.js`（外部源）。
 
+## 下载为 gzip 文件：`/playback.xml.gz`
+
+除了 `/playback.xml` 的透明压缩（客户端声明 `Accept-Encoding: gzip` 才压，传输层用 `Content-Encoding`），还提供 `/playback.xml.gz`：同一份节目单当成一个 gzip 文件直接下载。
+
+- **不看 `Accept-Encoding`**：要的就是 `.gz` 文件；响应 `Content-Type: application/gzip` + `Content-Disposition: inline; filename="playback.xml.gz"`。
+- **不设 `Content-Encoding`**：设了浏览器和播放器会自动解压，另存下来就不再是 gzip 文件，客户端按后缀解压反而失败。
+- **压缩复用同一份缓存**：与透明压缩共用按「修改时间 + 大小」记账的 gzip 缓存，节目单落盘更新后下一个请求就是新内容，不额外维护第二份文件。
+- **节目单还没生成时回 503**（`text/plain`），不返回一个能下载但解不开的空壳 gzip。
+- 鉴权、密码前缀、用户令牌、`?profile=` 与 `/playback.xml` 完全一致；`HEAD` 回 `application/gzip`，方便客户端先探类型再下载。
+
 ## 关闭直播后保留官方节目单
 
 如果北京卫视的直播来自自己的订阅，可以关闭北京广播电视台的直播模块，再到「设置 → EPG 聚合 → 独立保留模块官方节目单」勾选「北京广播电视台」。选择即时保存，下次完整更新生效。要立即生成节目单，点「立即刷新并应用」。

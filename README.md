@@ -264,6 +264,7 @@ sudo docker inspect iptv --format '{{ index .Config.Labels "com.docker.compose.p
 | M3U 播放列表 | `http://your-ip:1905/interface.m3u`（推荐带 `.m3u` 后缀；裸 `/m3u` 内容相同） |
 | TXT 播放列表 | `http://your-ip:1905/txt` |
 | EPG 节目单 | `http://your-ip:1905/playback.xml` |
+| EPG 节目单（gzip 文件） | `http://your-ip:1905/playback.xml.gz`（要另存 `.gz` 文件的客户端用，与上面同一份内容） |
 | **管理后台** | `http://your-ip:1905/admin`（设了密码则 `http://your-ip:1905/密码/admin`） |
 
 > 🧩 平台账号、画质等内容配置**不用写进 compose**：部署后进后台「**🌐 源管理**」在对应模块卡片里设置（支持扫码登录 / 书签工具），保存即时生效。备份 / 换机迁移用后台「设置 → 备份迁移」一键导出导入（`logos/` 自定义台标需单独拷贝），或直接备份 `./data` 目录。更多环境变量与玩法见[配置与进阶](#-配置与进阶)。

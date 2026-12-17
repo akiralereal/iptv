@@ -2869,6 +2869,10 @@
         .subscribe-bar .sb-group { min-width: 0; gap: 7px; }
         .subscribe-bar .sb-group-main { flex: 1.5 1 410px; }
         .subscribe-bar .sb-group-epg { flex: 1 1 280px; max-width: none; }
+        .subscribe-bar .sb-epg-links { display: grid; gap: 6px; min-width: 0; flex: 1; }
+        .subscribe-bar .sb-epg-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+        .subscribe-bar .sb-epg-row code.sb-epg { flex: 1 1 auto; white-space: normal; overflow-wrap: anywhere; }
+        .subscribe-bar .sb-epg-row .sb-copy { flex: 0 0 auto; }
         .sb-copy {
             min-height: 30px;
             padding: 5px 10px;
@@ -5174,7 +5178,7 @@
                     <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
                         <div>
                             <div style="font-size:16px; font-weight:600; color:var(--ui-text);">EPG 节目单源（聚合）</div>
-                            <div class="system-config-hint">把外部 XMLTV 源的节目单归一后合并进 <code>/playback.xml</code>，给咪咕和各模块官方节目单都没覆盖的频道补节目单。<ol class="hint-list">
+                            <div class="system-config-hint">把外部 XMLTV 源的节目单归一后合并进 <code>/playback.xml</code>，另提供相同内容的压缩下载 <code>/playback.xml.gz</code>（沿用访问密码或用户令牌前缀）。给咪咕和各模块官方节目单都没覆盖的频道补节目单。<ol class="hint-list">
                         <li>默认已开启，但不带内置外部源；需要更广覆盖时点「＋ 添加 EPG 源」自己加。</li>
                         <li>勾了「优先于官方节目单」的源，对它当前有节目的频道会覆盖咪咕和各模块的官方节目单；源停更只剩旧数据时自动让回官方。</li>
                         <li>每轮节目单更新都会重新下载各源（间隔见「系统配置 → 节目单更新间隔」，另外每天 0:10 补一次）。</li>
@@ -12744,6 +12748,7 @@ if(success){
             const m3uCompat = m3u + (q ? '&relay=1' : '?relay=1');   // 兼容版：清单直出，给不跟随 302 的播放器（issue #98）
             const m3uProxy = m3u + (q ? '&relay=2' : '?relay=2');    // 全代理版：清单 + 分片都经服务器，给兼容版仍播不了的播放器（issue #98）
             const epg = base + '/playback.xml';
+            const epgGzip = epg + '.gz';
             // 分成「订阅 / 节目单 / 公网」三组，窄了整组换行，不会把某个复制按钮单独甩到下一行
             let html =
                 `<span class="sb-group sb-group-main">`
@@ -12754,8 +12759,13 @@ if(success){
                 + `<button class="sb-copy sb-copy-muted" onclick="copyToClipboard('${m3uProxy.replace(/'/g, "\\'")}', '全代理版订阅地址')" title="播放清单和媒体都由服务器转发，会占用服务器带宽。">全代理版</button>`
                 + `</span><span class="sb-group sb-group-epg">`
                 + `<span class="sb-sep">节目单 EPG</span>`
-                + `<code class="sb-epg" title="${escapeHtml(epg)}">${escapeHtml(epg)}</code>`
-                + `<button class="sb-copy sb-copy-muted" onclick="copyToClipboard('${epg.replace(/'/g, "\\'")}', 'EPG 地址')">复制</button>`
+                + `<span class="sb-epg-links">`
+                + [[epgGzip, '压缩 EPG 地址'], [epg, 'EPG 地址']].map(([url, label]) =>
+                    `<span class="sb-epg-row">`
+                    + `<code class="sb-epg" title="${escapeHtml(url)}">${escapeHtml(url)}</code>`
+                    + `<button class="sb-copy sb-copy-muted" onclick="copyToClipboard('${url.replace(/'/g, "\\'")}', '${label}')" aria-label="复制${label}">复制</button>`
+                    + `</span>`).join('')
+                + `</span>`
                 + `</span>`;
             // 公网地址（系统配置里的「公网地址」mhost）：给别人用时复制公网版，免得复制出内网 IP 还要手动替换（issue #62）
             const cfgHost = (systemConfig && (systemConfig.host || (systemConfig.data && systemConfig.data.host))) || '';

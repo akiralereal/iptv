@@ -3911,6 +3911,29 @@
             .my-playlist-detail-actions { flex: 1 1 100%; max-width: none; justify-content: flex-start; }
             .external-detail-wrap { grid-template-columns: 1fr 250px; }
         }
+        /* 窗口较矮（多数笔记本）时压缩「我的频道」：标题、订阅地址、分组工具少占高度，频道行变矮，
+           省下的都留给频道列表（issue #286）。768 以下整页滚动，不需要。 */
+        @media (min-width: 769px) and (max-height: 900px) {
+            .my-playlist-container { row-gap: 12px; }
+            .my-playlist-header-row { min-height: 0; padding-bottom: 10px; }
+            .subscribe-bar { padding-block: 7px; }
+            .subscription-help { margin-top: 4px; }
+            .my-playlist-detail-header { margin-bottom: 10px; padding: 0 0 8px; }
+            .my-playlist-detail-info { gap: 3px; }
+            .group-action-grid { row-gap: 4px; }
+            .my-playlist-channels { gap: 6px 9px; }
+            .my-playlist-channel { min-height: 42px; padding-block: 5px; }
+        }
+        /* 宽度放得下时，「第一次用？」收到订阅地址右边，不再单占一行；展开后仍在下面整行显示。
+           再窄放进去会把订阅地址挤成两行，反而更高 */
+        @media (min-width: 1320px) and (max-height: 900px) {
+            .my-playlist-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
+            .my-playlist-header-row, .subscription-help[open],
+            .my-playlist-header:has(.subscription-help[open]) .subscribe-bar { grid-column: 1 / -1; }
+            .subscription-help { margin-top: 0; }
+            .subscription-help[open] { margin-top: 6px; }
+            .subscription-help summary { white-space: nowrap; }
+        }
         @media (max-width: 900px) {
             body { padding: 0 20px 20px; }
             .header-shell { --header-inset: 0px; }

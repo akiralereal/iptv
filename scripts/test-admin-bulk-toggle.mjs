@@ -496,9 +496,10 @@ await check('关内置订阅源的提醒写精选列表实际解析出的数量�
   assert.equal(h.elements.extractorBulkWarning.textContent, '含「内置订阅源」：精选频道将不再出现在播放列表里，随时可以开回来。', '还没拉到就省掉数字，不显示 0')
 })
 
-await check('「内置源」页签已撤，两个开关只在批量开关；内置单频道源清单为空时不列这一项，全不选也不碰它', async () => {
-  assert.doesNotMatch(admin, /id="sourceSub2"|switchSourceTab\(2/, '源管理不再有「内置源」页签')
-  assert.doesNotMatch(admin, /function (renderContentFlags|setContentFlag|renderBuiltInSubscriptionCount)\b/, '页签专用的回填 / 开关函数一并删掉')
+await check('本地定制保留「内置源」页签，两个开关同时出现在批量开关；内置单频道源清单为空时不列这一项，全不选也不碰它', async () => {
+  assert.match(admin, /id="sourceSub2"/, '本地定制保留内置源页签')
+  assert.match(admin, /switchSourceTab\(2/, '内置源页签仍可切换')
+  assert.match(admin, /function renderContentFlags\b/, '内置源页签的回填函数保留')
   assert.doesNotMatch(admin, /源管理 → 内置源/, '提示不再指向已撤的页签')
   assert.doesNotMatch(admin, /约 150 个/, '提醒不写死频道数')
 

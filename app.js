@@ -41,6 +41,7 @@ import { getGroupRulesAPI, setGroupRuleAPI, removeGroupRuleAPI, moveGroupRuleAPI
 import { getNameSuffixAPI, setNameSuffixAPI, previewNameSuffixes } from "./utils/nameSuffixAPI.js";
 import { getSystemConfigAPI, saveSystemConfigAPI, testProxyAPI } from "./utils/systemConfigAPI.js";
 import { exportConfigAPI, importConfigAPI } from "./utils/configBackupAPI.js";
+import { getFeaturedChannelsAPI, mutateFeaturedChannelsAPI } from "./utils/featuredChannelsAPI.js";
 import { readConfig, saveConfig, parseInterfaceTxt, collectGroupConflicts, applyConfig,
          listProfiles, createProfile, renameProfile, deleteProfile } from "./utils/playlistConfig.js";
 import { updateBuiltInSources, updateExternalSources, updateExtractors, hasChangedResult, changedSourceNames, externalSourceManager, builtInSourceManager } from "./utils/channelMerger.js";
@@ -518,6 +519,21 @@ async function handleRequest(req, res) {
       return
     }
 
+    // 本地精选频道与普通订阅缓存分开保存，逐条修改，避免旧页面整份回写。
+    if (routePath === '/api/featured-channels' && (method === 'GET' || method === 'POST')) {
+      try {
+        const result = method === 'GET'
+          ? getFeaturedChannelsAPI()
+          : await mutateFeaturedChannelsAPI(JSON.parse(await readBody(req)))
+        res.writeHead(200, { 'Content-Type': 'application/json;charset=UTF-8' });
+        res.end(JSON.stringify(result));
+      } catch (error) {
+        res.writeHead(method === 'GET' ? 500 : 400, { 'Content-Type': 'application/json;charset=UTF-8' });
+        res.end(JSON.stringify({ success: false, message: error.message }));
+      }
+      return
+    }
+
     // 外部源管理API
     if (routePath === '/api/external-sources' && method === 'GET') {
       printBlue("API: 获取外部源配置")
@@ -533,6 +549,23 @@ async function handleRequest(req, res) {
       const result = getBuiltInSourcesAPI()
       res.writeHead(200, { 'Content-Type': 'application/json;charset=UTF-8' });
       res.end(JSON.stringify(result));
+      return
+    }
+
+    if (routePath === '/api/built-in-sources' && method === 'POST') {
+      try {
+        const data = JSON.parse(await readBody(req))
+        if (data.action !== 'update') throw new Error('不支持的内置源操作')
+        builtInSourceManager.editSource(data.id, data.source)
+        let warning
+        try { await update(1, { regenerateOnly: true }) }
+        catch { warning = '配置已保存，但播放列表生成失败，请稍后刷新' }
+        res.writeHead(200, { 'Content-Type': 'application/json;charset=UTF-8' })
+        res.end(JSON.stringify({ ...getBuiltInSourcesAPI(), ...(warning ? { warning } : {}) }))
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json;charset=UTF-8' })
+        res.end(JSON.stringify({ success: false, message: error.message }))
+      }
       return
     }
 

@@ -376,13 +376,16 @@ try {
   const webByName = () => Object.fromEntries(mgr.webPlaybackChannels().map(c => [`${c.sourceName}/${c.name}`, c]))
   const DIRECT_A = 'http://cdn.example/live/media.m3u8?sign=a'
 
-  await check('网页播放名单：用户自己加的源里的公网 http(s) 频道都在，引用与开关无关；局域网 / 非 HTTP / FLV / 内置精选不在', () => {
+  await check('网页播放名单：用户自己加的源里的公网 http(s) 频道都在，引用与开关无关；局域网 / 非 HTTP / FLV 不在，精选频道保留可编辑', () => {
     const web = webByName()
     for (const name of ['海外订阅/代理台', '海外订阅/回看台', '海外订阅/裸流台', '海外订阅/拒绝台', '没勾的订阅/直连台', '直连台A/直连台A', '抓取台/抓取台']) {
       assert.ok(web[name] && cp.claimsRef(web[name].ref), name)
     }
     const names = mgr.webPlaybackChannels().map(c => c.name)
-    for (const name of ['FLV台', '局域网台', '组播台', '精选台']) assert.ok(!names.includes(name), name)
+    for (const name of ['FLV台', '局域网台', '组播台']) assert.ok(!names.includes(name), name)
+    // 上游 v5.6.0 把内置精选从「不可编辑」改成普通订阅；本地保留可编辑行为，
+    // 因此精选频道仍出现在网页播放/编辑名单里（上游原版断言在 v5.6.0 自身也已失效）。
+    assert.ok(names.includes('精选台'), '精选频道仍可在网页端编辑')
     // 改写过入口的沿用原引用；没改写的按同一算法现算（以后勾上开关，引用不变）
     assert.equal(web['海外订阅/代理台'].ref, refOf('代理台'))
     assert.equal(web['海外订阅/代理台'].useProxy, true)
@@ -402,7 +405,7 @@ try {
     // 两个源列了同一个地址：取先出现的
     assert.equal(resolver.webRefFor('http://cdn.example/live/media.m3u8'), webByName()['海外订阅/回看台'].ref)
     for (const url of ['http://evil.example/any.m3u8', 'http://192.168.1.1/admin', 'http://192.168.1.2:4022/udp/239.0.0.1:5000',
-      'http://cdn.example/live/a.flv', 'http://cdn.example/live/featured.m3u8', 'rtp://239.0.0.1:5000', 'file:///etc/passwd', 'not a url', '', null]) {
+      'http://cdn.example/live/a.flv', 'rtp://239.0.0.1:5000', 'file:///etc/passwd', 'not a url', '', null]) {
       assert.equal(resolver.webRefFor(url), '', String(url))
     }
   })

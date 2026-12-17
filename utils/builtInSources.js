@@ -6,6 +6,7 @@ import { printBlue, printGreen, printYellow, printRed } from "./colorOut.js"
 import { extractM3u8FromWeb, validateM3u8 } from "./webSourceExtractor.js"
 import { decodeM3u8FromWeb } from "./playerPageSandbox.js"
 import { FailureBackoff } from "./refreshBackoff.js"
+import { editBuiltInSource, validateBuiltInLocalConfig } from './builtInSourceConfig.js'
 import fetch from "node-fetch"
 
 // 内置源配置的远程地址：运行时优先从此拉取（含 GitHub 镜像回退），让 webUrl 等配置「push 即更新」、无需重建镜像。
@@ -87,7 +88,7 @@ export function shouldInvalidateFetchCache(oldSource, newSource, cacheEntry) {
  * 内置源管理器
  * 内置源特点：
  * 1. 打包在项目中，不可删除
- * 2. 用户只能启用/禁用，不能编辑
+ * 2. 用户可编辑；首次保存后以本地配置为准，网页抓取仍可自动更新播放地址
  * 3. 版本更新时可以添加新的内置源
  * 4. 支持直连和抓取两种模式
  */
@@ -96,6 +97,8 @@ class BuiltInSourceManager {
     this.configPath = `${process.cwd()}/built-in-sources.json`       // 随镜像分发的只读配置（兜底），留在代码目录
     this.remoteConfigPath = dataPath('built-in-sources-remote.json') // 上次成功拉取的远程配置缓存，持久化到数据目录
     this.cachePath = dataPath('built-in-sources-cache.json')         // 运行时抓取缓存（m3u8），持久化到数据目录
+    this.localConfigPath = dataPath('built-in-sources-local.json')
+    this.configRevision = 0
     this.sources = { enabled: true, sources: [] }
     this.cache = {} // { sourceId: { m3u8Url, lastUpdate } }
     // 抓取失败的退避（内存态）。失败会清缓存，而「没缓存 = 需要刷新」会让一个当前
@@ -113,6 +116,14 @@ class BuiltInSourceManager {
    * 远程关闭(mbuiltInSourcesUrl=)时：只用镜像内置的本地配置（便于本地开发调试）。
    */
   loadConfig() {
+    if (existsSync(this.localConfigPath)) {
+      // 用户配置损坏时不回退到上游覆盖；保留文件并报告错误。
+      const config = validateBuiltInLocalConfig(JSON.parse(readFileSync(this.localConfigPath, 'utf8')))
+      this.invalidateChangedFetchCaches(config)
+      this.sources = config
+      this.configRevision++
+      return
+    }
     if (BUILT_IN_SOURCES_URL && this.applyConfigFromFile(this.remoteConfigPath, '远程缓存')) return
     this.applyConfigFromFile(this.configPath, '本地内置')
   }
@@ -174,8 +185,11 @@ class BuiltInSourceManager {
    * @returns {Promise<boolean>} 生效的配置是否变了（调用方据此决定要不要重新生成播放列表）
    */
   async refreshRemoteConfig() {
+    if (existsSync(this.localConfigPath)) { this.loadConfig(); return false }
     if (!BUILT_IN_SOURCES_URL) return false
     const text = await this.fetchRemoteText(BUILT_IN_SOURCES_URL)
+    // 等待远程响应时可能刚保存了编辑，旧请求不能再覆盖本地配置。
+    if (existsSync(this.localConfigPath)) { this.loadConfig(); return }
     if (!text) {
       printYellow("内置源远程配置拉取失败，沿用当前配置（本地/缓存兜底）")
       return false
@@ -196,6 +210,7 @@ class BuiltInSourceManager {
     if (JSON.stringify(parsed) === JSON.stringify(this.sources)) return false
     this.invalidateChangedFetchCaches(parsed) // webUrl 变了就清旧抓取缓存、强制重抓
     this.sources = parsed
+    this.configRevision++
     try {
       writeJsonFileSync(this.remoteConfigPath, parsed)
     } catch (e) {
@@ -446,6 +461,8 @@ class BuiltInSourceManager {
     let hasWork = false
 
     for (const source of fetchSources) {
+      if (!this.sources.sources.includes(source)) { skipped++; continue }
+      const revision = this.configRevision
       // autoOnly 模式下检查是否需要刷新
       if (autoOnly && !forceAll && !startupMode) {
         if (!this.needsRefresh(source)) {
@@ -465,6 +482,7 @@ class BuiltInSourceManager {
 
         // 多个抓取网址依次重试，见 extractWithFallback
         const { m3u8Url, webUrl, error: extractError } = await this.extractWithFallback(source)
+        if (revision !== this.configRevision) { skipped++; continue }
 
         if (m3u8Url) {
           // 地址没变就不必重新生成播放列表：纬来体育这类源的 m3u8 多日不变（见 dropCacheUnlessStillValid）
@@ -492,6 +510,7 @@ class BuiltInSourceManager {
           const reason = extractError || '未找到m3u8链接'
           printRed(`✗ ${source.name} 更新失败: ${reason}`)
           const changed = await this.dropCacheAfterFailure(source)
+          if (revision !== this.configRevision) { skipped++; continue }
           this.noteFailure(source, reason)
           results.push({ 
             id: source.id, 
@@ -502,8 +521,10 @@ class BuiltInSourceManager {
           })
         }
       } catch (error) {
+        if (revision !== this.configRevision) { skipped++; continue }
         printRed(`✗ ${source.name} 更新失败: ${error.message}`)
         const changed = await this.dropCacheAfterFailure(source)
+        if (revision !== this.configRevision) { skipped++; continue }
         this.noteFailure(source, error.message)
         results.push({ 
           id: source.id, 
@@ -549,6 +570,7 @@ class BuiltInSourceManager {
    * @returns {Promise<boolean>} 是否保留了缓存
    */
   async dropCacheUnlessStillValid(source, validate = validateM3u8) {
+    const revision = this.configRevision
     const cached = this.cache[source.id]
     if (!cached?.m3u8Url) return false
     let stillValid = false
@@ -557,6 +579,7 @@ class BuiltInSourceManager {
     } catch {
       stillValid = false
     }
+    if (revision !== this.configRevision || this.cache[source.id] !== cached) return false
     if (stillValid) {
       printYellow(`✗ ${source.name} 本轮抓取失败，但缓存的直播地址仍可用，继续沿用`)
       return true
@@ -610,6 +633,7 @@ class BuiltInSourceManager {
           builtIn: true,
           mode: source.mode || 'direct',
           description: source.description || '',
+          ...(source.logo ? { logo: source.logo } : {}),
           // 源归属（issue #29/#68）。id 来自远程下发的 built-in-sources.json → 白名单消毒，
           // 防含引号等字符破坏 interface.txt 的 EXTINF 属性或后台 HTML
           sourceId: source.id ? `bi:${String(source.id).replace(/[^\w.-]/g, '')}` : undefined
@@ -625,6 +649,7 @@ class BuiltInSourceManager {
   getSourceList() {
     return {
       enabled: this.sources.enabled,
+      locallyManaged: existsSync(this.localConfigPath),
       sources: this.sources.sources.map(source => {
         const cachedUrl = this.cache[source.id]?.m3u8Url
         return {
@@ -653,6 +678,27 @@ class BuiltInSourceManager {
       fetchCount,
       cachedCount
     }
+  }
+
+  editSource(id, patch) {
+    const current = existsSync(this.localConfigPath)
+      ? validateBuiltInLocalConfig(JSON.parse(readFileSync(this.localConfigPath, 'utf8')))
+      : this.sources
+    const index = current.sources.findIndex(source => source.id === id)
+    if (index < 0) throw new Error('内置频道已不存在，请刷新列表')
+    const before = current.sources[index]
+    const after = editBuiltInSource(before, patch)
+    const config = { ...current, version: 1, sources: current.sources.map((source, i) => i === index ? after : source) }
+    validateBuiltInLocalConfig(config)
+    writeJsonFileSync(this.localConfigPath, config)
+    this.sources = config
+    this.configRevision++
+    if (before.mode !== after.mode || JSON.stringify(getWebUrlCandidates(before)) !== JSON.stringify(getWebUrlCandidates(after))) {
+      delete this.cache[id]
+      this.saveCache()
+      this.backoff.clear(id)
+    }
+    return this.getSourceList()
   }
 }
 

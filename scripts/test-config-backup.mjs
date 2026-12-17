@@ -25,6 +25,7 @@ process.env.mblank = 'true'
 const seed = {
   'system-config.json': { userId: 'u1', token: 't1', port: 1905, pass: 'p' },
   'external-sources.json': { sources: [{ id: 'ext1', name: '测试源', mode: 'subscription', parsedChannels: [] }] },
+  'featured-channels.json': { version: 1, channels: [{ id: 'featured-1', name: '我的精选', group: '自定义', logo: '', url: 'https://example.test/live.m3u8' }] },
   'my-playlist-config.json': { hiddenChannels: ['组::a'], channelOrder: {} },
   'my-playlist-config.fam01.json': { hiddenChannels: [], channelOrder: {} },
   'my-playlist-profiles.json': { profiles: [{ id: 'fam01', name: '家人' }] },
@@ -96,6 +97,17 @@ check('无任何合法文件时导入失败', () => {
 check('非法格式与超版本备份被拒绝', () => {
   assert.equal(importConfigAPI({ files: {} }).success, false)
   assert.equal(importConfigAPI({ format: BACKUP_FORMAT, version: 99, files: { 'users.json': {} } }).success, false)
+})
+
+// 5) 往返无损：改乱所有配置后导入第 1 步的导出，内容应恢复。
+check('损坏的精选频道备份在写盘前拒绝，不改变其它配置', () => {
+  const before = readFileSync(join(DIR, 'system-config.json'), 'utf8')
+  const result = importConfigAPI({ format: BACKUP_FORMAT, version: 1, files: {
+    'system-config.json': { port: 29999 },
+    'featured-channels.json': { version: 1, channels: [{ id: 'x', name: '无播放地址' }] },
+  } })
+  assert.equal(result.success, false)
+  assert.equal(readFileSync(join(DIR, 'system-config.json'), 'utf8'), before)
 })
 
 // 5) 往返无损：改乱所有配置后导入第 1 步的导出，内容应恢复。

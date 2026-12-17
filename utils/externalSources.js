@@ -9,6 +9,7 @@ import { collectOptsUntilUrl, cleanUserAgent, sanitizeOpts, withUserAgent } from
 import { parseCatchupAttrs, resolveCatchup, sanitizeCatchup, withSourceCatchup } from "./channelCatchup.js"
 import { radioRegionGroup } from "./sourceGroupFallback.js"
 import { FailureBackoff } from "./refreshBackoff.js"
+import { FeaturedChannelStore } from "./featuredChannels.js"
 import fetch from 'node-fetch'
 import { customSourceFetch, proxiableUrl, proxyRefFor } from "./customSourceProxy.js"
 import { outboundProxyUrl, requiredProxyFetch, outboundProxyKey } from "./outboundProxy.js"
@@ -757,9 +758,23 @@ class ExternalSourceManager {
   constructor() {
     this.revision = 0
     this.sources = this.loadSources()
+    // 精选频道改为用户可编辑的本地配置：首次读取时用自带清单播种，此后只接受逐条编辑。
+    this.featuredChannels = new FeaturedChannelStore(dataPath('featured-channels.json'), () => {
+      const cached = this.sources.sources.find(isBuiltInSubscriptionSource)?.parsedChannels
+      if (Array.isArray(cached) && cached.length) return cached
+      return parsePlaylistContent(readFileSync(new URL('../IPTV.m3u', import.meta.url), 'utf8'))
+    })
     // 网页抓取失败的退避（内存态）。抓取失败不会更新 lastUpdated，否则到期的源
     // 会在每个 5 分钟 tick 都起一次 Chromium 重抓（见 refreshBackoff.js）
     this.fetchBackoff = new FailureBackoff()
+  }
+
+  getFeaturedChannels() {
+    return this.featuredChannels.read()
+  }
+
+  mutateFeaturedChannels(operation) {
+    return this.featuredChannels.mutate(operation)
   }
 
   /**
@@ -968,6 +983,9 @@ class ExternalSourceManager {
       return { success: false, message: '索引无效' }
     }
     const source = this.sources.sources[index]
+    if (isBuiltInSubscriptionSource(source)) {
+      return { success: true, skipped: true, message: '精选频道由本地管理，不从上游刷新' }
+    }
     if (!source.enabled) {
       return { success: false, message: '源已禁用' }
     }
@@ -1081,6 +1099,9 @@ class ExternalSourceManager {
    */
   async updateSubscriptionSource(index) {
     const source = this.sources.sources[index]
+    if (isBuiltInSubscriptionSource(source)) {
+      return { success: true, skipped: true, message: '精选频道由本地管理，不从上游刷新' }
+    }
     // 本地导入源：内容已内联在 subscriptionContent，直接本地解析、不发网络请求（issue #43）
     if (typeof source.subscriptionContent === 'string' && source.subscriptionContent.trim()) {
       const channels = parsePlaylistContent(source.subscriptionContent)
@@ -1142,6 +1163,7 @@ class ExternalSourceManager {
    * 检查源是否需要刷新
    */
   needsRefresh(source) {
+    if (isBuiltInSubscriptionSource(source)) return false
     // 未设置自动刷新
     if (source.autoRefresh === false) {
       return false
@@ -1184,6 +1206,11 @@ class ExternalSourceManager {
     const snapshot = [...this.sources.sources]
     for (let i = 0; i < snapshot.length; i++) {
       const source = snapshot[i]
+
+      if (isBuiltInSubscriptionSource(source)) {
+        skipped++
+        continue
+      }
 
       // 跳过禁用的源
       if (!source.enabled) {
@@ -1273,13 +1300,13 @@ class ExternalSourceManager {
       if (!enableBuiltInSubscriptions && isBuiltInSubscriptionSource(source)) return
 
       // 订阅模式：展开 parsedChannels
-      if (source.mode === 'subscription' && Array.isArray(source.parsedChannels)) {
-        // 内置「精选频道」与地方官方同台时可被去重；其余外部源都是用户自己配的，
-        // channelMerger 的内容组归并据此不替换、不删除（邮件反馈：粘贴的少儿组播被顶掉）
-        const builtInSubscription = isBuiltInSubscriptionSource(source)
+      const featured = isBuiltInSubscriptionSource(source)
+      const parsedChannels = featured ? this.getFeaturedChannels() : source.parsedChannels
+      if ((featured || source.mode === 'subscription') && Array.isArray(parsedChannels)) {
+        // 精选频道已成为用户持有的本地配置，不能再被官方模块当作预置缓存替换。
         // 「播放时也带上」：在这里补而不是解析时补——开关一改、保存即生效，不必重新拉订阅（issue #170）
         const playbackUa = source.playWithUserAgent === true ? source.userAgent : ''
-        source.parsedChannels.forEach(ch => {
+        parsedChannels.forEach(ch => {
           const opts = withUserAgent(ch.opts, playbackUa, ch.url)
           const group = resolveSubscriptionGroup(ch, source)
           if (!groupMap.has(group)) {
@@ -1295,7 +1322,6 @@ class ExternalSourceManager {
             groupTitle: group,
             ...(ch.radio === true ? { radio: true } : {}),
             sourceId: source.id ? `ext:${source.id}` : undefined,  // 源归属（issue #29/#68）
-            ...(builtInSubscription ? { builtInSubscription: true } : {}),
             ...(opts && opts.length ? { opts } : {}),
             ...customPlaybackFields(source, ch.name, ch.url, ch.topFirst),
             // 源自带的回看声明（issue #190）；订阅没写的用订阅源卡片上填的回看模板 / 不支持回看，
@@ -1411,8 +1437,15 @@ class ExternalSourceManager {
       const refs = new Set()
       const byUrl = new Map()
       const userSourceIds = new Set()
+      // 精选频道改成用户可编辑的本地配置后不再带 builtInSubscription，会出现在
+      // webPlaybackChannels 里；但全代理版仍不改写它们（精选多为 4K / 海外直链，过服务器转发
+      // 会把 J4125 打满），所以这里按来源把内置精选订阅排除在改写名单外。
+      const builtInSubIds = new Set((this.sources.sources || [])
+        .filter(s => s && s.id && isBuiltInSubscriptionSource(s))
+        .map(s => `ext:${s.id}`))
       if (this.sources.includeInPlaylists !== false) {
         for (const ch of this.webPlaybackChannels()) {
+          if (builtInSubIds.has(ch.sourceId)) continue
           refs.add(ch.ref)
           userSourceIds.add(ch.sourceId)
           if (!byUrl.has(ch.url)) byUrl.set(ch.url, ch.ref)

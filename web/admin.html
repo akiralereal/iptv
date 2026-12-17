@@ -4293,7 +4293,14 @@
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { transition: none !important; }
         }
-
+        .featured-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+        .featured-fields label { display:flex; flex-direction:column; gap:6px; }
+        .featured-fields input { width:100%; box-sizing:border-box; padding:8px; border:1px solid #ddd; border-radius:5px; }
+        .featured-table-wrap { overflow-x:auto; }
+        .featured-table { width:100%; min-width:620px; border-collapse:collapse; }
+        .featured-table th, .featured-table td { padding:10px 8px; border-bottom:1px solid #eee; text-align:left; }
+        .featured-url { max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        @media(max-width:640px) { .featured-fields { grid-template-columns:1fr; } }
     </style>
 </head>
 <body>
@@ -4962,6 +4969,7 @@
             <div class="panel sources-panel">
                 <div class="source-subtabs" role="tablist" aria-label="源管理分类">
                     <button type="button" class="mode-switch-btn active" role="tab" aria-selected="true" aria-controls="sourceSub1" onclick="switchSourceTab(1)">电视与直播 <span class="source-tab-count" id="sourceTabExtractorCount"></span><span class="attention-dot" data-alert-where="extractors" data-media="tv" role="img" hidden></span></button>
+                    <button type="button" class="mode-switch-btn" role="tab" aria-selected="false" aria-controls="sourceSub2" onclick="switchSourceTab(2)">内置源 <span class="source-tab-count" id="sourceTabBuiltInCount"></span></button>
                     <button type="button" class="mode-switch-btn" role="tab" aria-selected="false" aria-controls="sourceSub3" onclick="switchSourceTab(3)">广播 <span class="source-tab-count" id="sourceTabRadioCount"></span><span class="attention-dot" data-alert-where="extractors" data-media="radio" role="img" hidden></span></button>
                     <button type="button" class="mode-switch-btn" role="tab" aria-selected="false" aria-controls="sourceSub0" onclick="switchSourceTab(0)">自定义源 <span class="source-tab-count" id="sourceTabExternalCount"></span></button>
                 </div>
@@ -5018,6 +5026,106 @@
                     <div class="extractor-filter" id="extractorFilter"></div>
                     <div class="source-category-list" id="extractorList"></div>
                 </div>
+                </div>
+
+                <!-- ③ 内置源 -------------------------------------------------- -->
+                <div class="source-subpanel" id="sourceSub2" role="tabpanel">
+                <div class="source-section">
+                    <div class="source-section-head">
+                        <div>
+                            <div class="source-section-hint">
+                                内置单频道源可编辑，首次保存后以本地配置为准；精选频道可自行添加、编辑和删除。关闭开关只暂停输出，已保存的频道仍会保留。
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="source-grid">
+                        <div class="source-card static">
+                            <div class="source-card-title">
+                                <span class="name">内置单频道源</span>
+                                <span class="source-badge builtin">内置</span>
+                            </div>
+                            <div class="source-card-desc">可编辑名称、分组、播放或抓取网址及台标。保存后不受上游覆盖，网页抓取仍按原设置自动更新播放地址。</div>
+                            <div class="source-card-foot">
+                                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                                    <input type="checkbox" id="cfBuiltInSources" onchange="setContentFlag('enableBuiltInSources', this.checked)">
+                                    启用
+                                </label>
+                                <button type="button" class="btn btn-primary" onclick="openBuiltInManager()">管理频道</button>
+                            </div>
+                        </div>
+
+                        <div class="source-card static">
+                            <div class="source-card-title">
+                                <span class="name">精选频道</span>
+                                <span class="source-badge builtin">本地管理</span>
+                            </div>
+                            <div class="source-card-desc">初始保留 30 条精选频道，可自行添加、编辑和删除。保存到本地，不再从上游自动更新。</div>
+                            <div class="source-card-foot">
+                                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                                    <input type="checkbox" id="cfBuiltInSubscriptions" onchange="setContentFlag('enableBuiltInSubscriptions', this.checked)">
+                                    启用
+                                </label>
+                                <span>关闭后这些频道不再出现在播放列表里，随时可以开回来</span>
+                                <button type="button" class="btn btn-primary" onclick="openFeaturedManager()">管理频道</button>
+                            </div>
+                        </div>
+                    </div>
+                    </div>
+                    <section id="builtInManager" hidden style="margin-top:20px;">
+                        <div class="source-section-head"><h3>内置单频道源管理</h3><button type="button" class="btn" onclick="document.getElementById('builtInManager').hidden=true">收起</button></div>
+                        <p id="builtInManageNotice" style="color:#666;"></p>
+                        <div id="builtInManageError" role="alert" style="color:#cf1322;"></div>
+                        <form id="builtInEditForm" hidden onsubmit="saveBuiltInChannel(event)" style="margin-bottom:18px;">
+                            <h4>编辑内置频道</h4><input type="hidden" id="builtInEditId">
+                            <div class="featured-fields">
+                                <label>频道名称<input id="builtInEditName" required maxlength="200"></label>
+                                <label>分组<input id="builtInEditGroup" maxlength="200"></label>
+                                <label>取流方式<select id="builtInEditMode" onchange="toggleBuiltInMode()"><option value="fetch">网页抓取</option><option value="direct">固定播放地址</option></select></label>
+                                <label>台标地址（可选）<input id="builtInEditLogo" type="url" maxlength="8192"></label>
+                                <label id="builtInDirectField">播放地址<input id="builtInEditUrl" type="url" maxlength="8192"></label>
+                                <label id="builtInWebField">抓取网址<input id="builtInEditWeb" type="url" maxlength="8192"></label>
+                                <label id="builtInWebUrlsField">备用抓取网址（每行一个）<textarea id="builtInEditWebUrls" rows="4"></textarea></label>
+                                <label>刷新间隔（分钟）<input id="builtInEditInterval" type="number" min="1" max="10080"></label>
+                                <label>说明<input id="builtInEditDescription" maxlength="1000"></label>
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; gap:16px; margin:12px 0;">
+                                <label><input id="builtInEditEnabled" type="checkbox"> 启用此频道</label>
+                                <label><input id="builtInEditAuto" type="checkbox"> 自动刷新</label>
+                                <label><input id="builtInEditStartup" type="checkbox"> 启动时抓取</label>
+                            </div>
+                            <p style="color:#666;">首次保存会将当前内置源清单保存在本地，此后不再从上游覆盖。抓取网址变更后清除旧取流缓存，按刷新设置重新抓取；固定播放地址保存即生效。</p>
+                            <button type="submit" class="btn btn-success">保存频道</button>
+                            <button type="button" class="btn" onclick="document.getElementById('builtInEditForm').hidden=true">取消</button>
+                        </form>
+                        <div id="builtInManageList" class="featured-table-wrap"></div>
+                    </section>
+                    <section id="featuredManager" hidden style="margin-top:20px;">
+                        <div class="source-section-head">
+                            <h3>精选频道管理 <span id="featuredChannelCount"></span></h3>
+                            <div>
+                                <button type="button" class="btn btn-primary" onclick="editFeaturedChannel()">添加频道</button>
+                                <button type="button" class="btn" onclick="document.getElementById('featuredManager').hidden=true">收起</button>
+                            </div>
+                        </div>
+                        <p id="featuredChannelNotice" style="color:#666;"></p>
+                        <div id="featuredChannelError" role="alert" style="color:#cf1322; margin-bottom:12px;"></div>
+                        <form id="featuredChannelForm" hidden onsubmit="saveFeaturedChannel(event)" style="margin-bottom:18px;">
+                            <h4 id="featuredFormTitle">添加频道</h4>
+                            <input type="hidden" id="featuredChannelId">
+                            <div class="featured-fields">
+                                <label>频道名称<input id="featuredChannelName" required maxlength="200" autocomplete="off"></label>
+                                <label>分组<input id="featuredChannelGroup" maxlength="100" placeholder="未分组" autocomplete="off"></label>
+                                <label>播放地址<input id="featuredChannelUrl" type="url" required maxlength="8192" placeholder="https://example.com/live.m3u8" autocomplete="off"></label>
+                                <label>台标地址（可选）<input id="featuredChannelLogo" type="url" maxlength="8192" placeholder="https://example.com/logo.png" autocomplete="off"></label>
+                            </div>
+                            <div style="margin-top:12px;">
+                                <button type="submit" class="btn btn-success">保存频道</button>
+                                <button type="button" class="btn" onclick="document.getElementById('featuredChannelForm').hidden=true">取消</button>
+                            </div>
+                        </form>
+                        <div id="featuredChannelList" class="featured-table-wrap"></div>
+                    </section>
                 </div>
 
                 <div class="source-subpanel" id="sourceSub3" role="tabpanel">
@@ -5457,7 +5565,7 @@
         let systemConfig = {};
         let updatingSourceIndex = null; // 记录正在更新的源索引
         let epgConfig = { enabled: true, sources: [] }; // EPG 聚合源配置（issue #38）
-        const sourceTabIndexes = [0, 1, 3];
+        const sourceTabIndexes = [0, 1, 2, 3];
         let selectedSourceTab = 1;
         try {
             const savedSourceTab = localStorage.getItem('iptv-source-tab');
@@ -5566,6 +5674,171 @@
                 extractorFilterHold.clear();
                 renderExtractors();
                 loadExtractors();
+            }
+        }
+
+        function renderBuiltInManager() {
+            document.getElementById('builtInManageNotice').textContent = builtInConfig.locallyManaged
+                ? '当前使用本地保存的配置，上游不会覆盖。全局开关关闭时仍可编辑，保存不会自动打开开关。'
+                : '当前使用程序清单；首次保存后转为本地配置，保留现有频道和开关。';
+            const list = document.getElementById('builtInManageList');
+            list.innerHTML = `<table class="featured-table"><thead><tr><th>频道名称</th><th>分组</th><th>方式 / 状态</th><th>操作</th></tr></thead><tbody>${(builtInConfig.sources || []).map(source => `<tr>
+                <td>${escapeHtml(source.name)}</td><td>${escapeHtml(source.group || '未分组')}</td>
+                <td>${source.mode === 'fetch' ? '网页抓取' : '固定地址'} / ${source.enabled ? '已启用' : '已关闭'}</td>
+                <td><button type="button" class="btn" data-built-in-edit="${escapeHtml(source.id)}">编辑</button></td></tr>`).join('')}</tbody></table>`;
+            list.querySelectorAll('[data-built-in-edit]').forEach(button => button.onclick = () => editBuiltInChannel(button.dataset.builtInEdit));
+        }
+
+        async function openBuiltInManager() {
+            document.getElementById('builtInManager').hidden = false;
+            document.getElementById('builtInManageError').textContent = '';
+            try {
+                const response = await fetch(API_PREFIX + '/api/built-in-sources');
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || '读取失败');
+                builtInConfig = result.data;
+                renderBuiltInManager();
+            } catch (error) { document.getElementById('builtInManageError').textContent = error.message; }
+        }
+
+        function toggleBuiltInMode() {
+            const direct = document.getElementById('builtInEditMode').value === 'direct';
+            document.getElementById('builtInDirectField').hidden = !direct;
+            document.getElementById('builtInWebField').hidden = direct;
+            document.getElementById('builtInWebUrlsField').hidden = direct;
+            document.getElementById('builtInEditUrl').required = direct;
+            document.getElementById('builtInEditWeb').required = !direct;
+        }
+
+        function editBuiltInChannel(id) {
+            const source = (builtInConfig.sources || []).find(s => s.id === id);
+            if (!source) return;
+            const values = { Id: source.id, Name: source.name, Group: source.group || '', Mode: source.mode || 'direct', Logo: source.logo || '', Url: source.m3u8Url || '', Web: source.webUrl || '', WebUrls: (source.webUrls || []).filter(url => url !== source.webUrl).join('\n'), Interval: source.refreshInterval || 240, Description: source.description || '' };
+            Object.entries(values).forEach(([key, value]) => { document.getElementById('builtInEdit' + key).value = value; });
+            for (const [field, value] of [['Enabled', source.enabled !== false], ['Auto', source.autoRefresh !== false], ['Startup', source.updateOnStartup === true]]) document.getElementById('builtInEdit' + field).checked = value;
+            document.getElementById('builtInEditForm').hidden = false;
+            toggleBuiltInMode();
+            document.getElementById('builtInEditName').focus();
+        }
+
+        async function saveBuiltInChannel(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            if (form.dataset.saving) return;
+            form.dataset.saving = 'true';
+            const button = form.querySelector('[type="submit"]'); button.disabled = true;
+            document.getElementById('builtInManageError').textContent = '';
+            const value = key => document.getElementById('builtInEdit' + key).value;
+            const source = { name: value('Name'), group: value('Group'), mode: value('Mode'), logo: value('Logo'), description: value('Description'), enabled: document.getElementById('builtInEditEnabled').checked, autoRefresh: document.getElementById('builtInEditAuto').checked, updateOnStartup: document.getElementById('builtInEditStartup').checked, refreshInterval: Number(value('Interval')) };
+            if (source.mode === 'direct') source.m3u8Url = value('Url');
+            else { source.webUrl = value('Web'); source.webUrls = value('WebUrls').split('\n').map(url => url.trim()).filter(Boolean); }
+            try {
+                const response = await fetch(API_PREFIX + '/api/built-in-sources', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'update', id: value('Id'), source }) });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || '保存失败');
+                builtInConfig = result.data; renderBuiltInManager(); form.hidden = true;
+                showStatus(result.warning || '内置频道已保存', result.warning ? 'info' : 'success');
+                await loadMyPlaylist();
+            } catch (error) { document.getElementById('builtInManageError').textContent = error.message; }
+            finally { delete form.dataset.saving; button.disabled = false; }
+        }
+
+        // 精选频道由专门的逐条 API 管理，不把频道列表放进 externalConfig 整份保存。
+        let featuredChannelsState = [];
+        let featuredBusy = false;
+
+        function renderFeaturedNotice(enabled) {
+            document.getElementById('featuredChannelNotice').textContent = enabled
+                ? '精选频道开关已开启。频道保存在本地，保存后自动更新播放列表，不从上游刷新。'
+                : '精选频道开关已关闭，保存的频道仍会保留；需要输出时打开上方“启用”开关。';
+        }
+
+        function renderFeaturedChannels(data) {
+            featuredChannelsState = data.channels || [];
+            document.getElementById('featuredChannelCount').textContent = `（${featuredChannelsState.length} 条）`;
+            renderFeaturedNotice(data.enabled);
+            const list = document.getElementById('featuredChannelList');
+            list.innerHTML = featuredChannelsState.length
+                ? `<table class="featured-table"><thead><tr><th>频道名称</th><th>分组</th><th>播放地址</th><th>操作</th></tr></thead><tbody>${featuredChannelsState.map(ch => `<tr>
+                    <td>${escapeHtml(ch.name)}</td><td>${escapeHtml(ch.group)}</td>
+                    <td class="featured-url" title="${escapeHtml(ch.url)}">${escapeHtml(ch.url)}</td>
+                    <td style="white-space:nowrap;"><button type="button" class="btn btn-primary" data-featured-action="edit" data-id="${escapeHtml(ch.id)}">编辑</button>
+                    <button type="button" class="btn btn-danger" data-featured-action="remove" data-id="${escapeHtml(ch.id)}">删除</button></td>
+                </tr>`).join('')}</tbody></table>`
+                : '<p>暂无精选频道，点击“添加频道”开始。已删除的频道不会自动恢复。</p>';
+            list.onclick = event => {
+                const button = event.target.closest('button[data-featured-action]');
+                if (!button || featuredBusy) return;
+                if (button.dataset.featuredAction === 'edit') editFeaturedChannel(button.dataset.id);
+                else removeFeaturedChannel(button.dataset.id);
+            };
+        }
+
+        async function openFeaturedManager() {
+            document.getElementById('featuredManager').hidden = false;
+            const error = document.getElementById('featuredChannelError');
+            error.textContent = '';
+            try {
+                const response = await fetch(API_PREFIX + '/api/featured-channels');
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || '加载精选频道失败');
+                renderFeaturedChannels(result.data);
+            } catch (e) { error.textContent = e.message; }
+        }
+
+        function editFeaturedChannel(id = '') {
+            if (featuredBusy) return;
+            const ch = featuredChannelsState.find(ch => ch.id === id);
+            if (id && !ch) return;
+            document.getElementById('featuredChannelError').textContent = '';
+            document.getElementById('featuredFormTitle').textContent = id ? '编辑频道' : '添加频道';
+            document.getElementById('featuredChannelId').value = id;
+            for (const [field, key] of [['Name','name'], ['Group','group'], ['Url','url'], ['Logo','logo']]) {
+                document.getElementById('featuredChannel' + field).value = ch ? ch[key] || '' : '';
+            }
+            document.getElementById('featuredChannelForm').hidden = false;
+            document.getElementById('featuredChannelName').focus();
+        }
+
+        async function changeFeaturedChannel(operation) {
+            if (featuredBusy) return;
+            featuredBusy = true;
+            const panel = document.getElementById('featuredManager');
+            panel.querySelectorAll('button').forEach(button => { button.disabled = true; });
+            const error = document.getElementById('featuredChannelError');
+            error.textContent = '';
+            try {
+                const response = await fetch(API_PREFIX + '/api/featured-channels', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(operation)
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || '保存精选频道失败');
+                renderFeaturedChannels(result.data);
+                document.getElementById('featuredChannelForm').hidden = true;
+                if (result.warning) error.textContent = result.warning;
+                else showStatus('精选频道已保存', 'success');
+                await loadMyPlaylist(false);
+            } catch (e) { error.textContent = e.message; }
+            finally {
+                featuredBusy = false;
+                panel.querySelectorAll('button').forEach(button => { button.disabled = false; });
+            }
+        }
+
+        function saveFeaturedChannel(event) {
+            event.preventDefault();
+            const id = document.getElementById('featuredChannelId').value;
+            const channel = {};
+            for (const [field, key] of [['Name','name'], ['Group','group'], ['Url','url'], ['Logo','logo']]) {
+                channel[key] = document.getElementById('featuredChannel' + field).value;
+            }
+            return changeFeaturedChannel({ action: id ? 'update' : 'add', id, channel });
+        }
+
+        function removeFeaturedChannel(id) {
+            const ch = featuredChannelsState.find(ch => ch.id === id);
+            if (ch && confirm(`确定删除“${ch.name}”？删除后不会从上游自动恢复。`)) {
+                return changeFeaturedChannel({ action: 'remove', id });
             }
         }
 
@@ -6302,6 +6575,40 @@
 
         // 当前在详情弹窗中展示的模块 id；null = 弹窗关闭。
         let selectedExtractorId = null;
+
+        // 内置源开关的回填。**刻意独立于 renderExtractors**：那边有两条提前 return
+        // （拿不到 #extractorList、零模块），走到任何一条都会跳过回填，让后端明明
+        // 开着的开关在界面上显示成「关」——用户看一眼就会去点，一点就真关了。
+        // 内置源现在自成一段、和抓取模块没有从属关系，回填也不该寄生在它的渲染里。
+        function renderContentFlags() {
+            const flags = (extractorsState && extractorsState.contentFlags) || {};
+            const bs = document.getElementById('cfBuiltInSources');
+            if (bs) bs.checked = flags.enableBuiltInSources !== false;
+            const sub = document.getElementById('cfBuiltInSubscriptions');
+            if (sub) sub.checked = flags.enableBuiltInSubscriptions !== false;
+            if (document.getElementById('featuredChannelNotice')) renderFeaturedNotice(flags.enableBuiltInSubscriptions !== false);
+            const tabCount = document.getElementById('sourceTabBuiltInCount');
+            if (tabCount) {
+                const enabledCount = Number(flags.enableBuiltInSources !== false)
+                    + Number(flags.enableBuiltInSubscriptions !== false);
+                tabCount.textContent = `${enabledCount}/2`;
+            }
+        }
+
+        /** 内置源页签的单个开关：复用批量开关接口，只提交这一项内容开关。 */
+        async function setContentFlag(flag, checked) {
+            try {
+                const r = await extractorPost({ action: 'bulkToggle', modules: {}, contentFlags: { [flag]: checked } });
+                applyExtractorResult(r, checked ? '已开启' : '已关闭');
+                if (!r || !r.success) renderContentFlags();
+            } catch (e) {
+                applyExtractorResult({ success: false, message: '保存失败：' + e.message }, '保存失败');
+                renderContentFlags();
+            }
+            // 精选频道开关影响输出名单，重渲染一次自定义源卡片
+            if (flag === 'enableBuiltInSubscriptions') renderExternalSources();
+            await loadMyPlaylist(false);
+        }
 
         // 顶部提示条。也从 renderExtractors 里拆出来，理由同上：零模块时也该看得见。
         function renderExtractorNotice() {
@@ -7116,6 +7423,8 @@
 
         function renderExtractors() {
             renderExtractorNotice();
+            // 内置源页签的开关回填也得在下面两条提前 return 之前执行
+            renderContentFlags();
             // 也得在下面两条提前 return 之前：批量开关弹窗开着时，新状态要换成它的「还原」基准
             syncExtractorBulkBase();
 
@@ -15627,8 +15936,10 @@ if(success){
                     channel = found;
                     groupName = group.name;
                     if (found.url && !found.url.includes('${replace}')) {
+                        const localFeatured = (externalConfig.sources || []).some(source =>
+                            isBuiltInSubscription(source) && (found.sourceIds || []).includes(`ext:${source.id}`));
                         // 非咪咕源：若名字命中内置单频道源，或 URL 命中内置订阅源展开的频道，均视为内置源
-                        if (builtInNames.has(found.name) || builtInChannelUrls.has(found.url)) {
+                        if (!localFeatured && (builtInNames.has(found.name) || builtInChannelUrls.has(found.url))) {
                             sourceType = 'built-in';
                         } else {
                             sourceType = 'external';
@@ -15650,7 +15961,8 @@ if(success){
             const isProtectedAnnouncement = isSystemAnnouncementChannel(channel);
             if (isProtectedAnnouncement) sourceType = 'system';
             const isExternal = sourceType === 'external';
-            currentChannelDetail = { ...channel, groupName, isExternal, isDeleted, readOnly };
+            const builtInEditId = (channel.sourceIds || []).find(id => id.startsWith('bi:'))?.slice(3);
+            currentChannelDetail = { ...channel, groupName, isExternal, isDeleted, builtInEditId, readOnly };
 
             // 系统频道仅提供播放预览和隐藏 / 恢复，保留原有保护规则（issue #119）。
             if (isProtectedAnnouncement) {
@@ -15848,7 +16160,7 @@ if(success){
             document.getElementById('channelDetailTitle').textContent = `频道详情 · ${channel.name}`;
             document.getElementById('channelDetailContent').innerHTML = detailHTML;
             document.getElementById('channelDetailContent').scrollTop = 0;
-            document.getElementById('channelDetailEditBtn').style.display = sourceType === 'external' && !readOnly ? '' : 'none';
+            document.getElementById('channelDetailEditBtn').style.display = (sourceType === 'external' && !readOnly) || builtInEditId ? '' : 'none';
             if (!readOnly) initSameNameSection(channelId, isDeleted);
             document.getElementById('channelDetailModal').style.display = 'block';
             const sameNameBox = focusSameName && document.getElementById('sameNameSection');
@@ -16143,6 +16455,13 @@ if(success){
 
         function editChannelFromDetail() {
             if (blockDynamicSportsDetailEdit()) return;
+            if (currentChannelDetail?.builtInEditId) {
+                const id = currentChannelDetail.builtInEditId;
+                closeChannelDetail();
+                switchTab(1); switchSourceTab(2, false);
+                openBuiltInManager().then(() => editBuiltInChannel(id));
+                return;
+            }
             if (!currentChannelDetail || !currentChannelDetail.isExternal) {
                 showStatus('此频道不可编辑', 'error');
                 return;

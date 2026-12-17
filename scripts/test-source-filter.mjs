@@ -245,7 +245,7 @@ check('体育组里海外频道模块（trailing）的台排在组尾：地方�
 })
 
 // 用户自配线路（自建订阅、本地文件/粘贴、直连、「复制到分组」副本）不被地方官方同台线路替换或删除。
-// 精选订阅的频道由 getValidChannels 打 builtInSubscription，仍按原规则去重。
+// 历史预置缓存标记仍按原规则去重；本地精选频道已不再由 getValidChannels 添加该标记。
 const labels = (output, name) => (output.find(group => group.name === name)?.dataList || [])
   .map(channel => `${channel.name}|${channel.sourceId || 'migu'}`)
 const userLine = (name, sourceId, url = `http://user.example/${encodeURIComponent(name)}`) =>
@@ -326,7 +326,7 @@ check('用户线路放在别的地方组里时，内容组仍以官方线路为�
   assert.deepEqual(labels(output, '北京'), ['金鹰卡通|ext:mine'])
 })
 
-check('getValidChannels：只有内置「精选频道」订阅的频道带 builtInSubscription', () => {
+check('getValidChannels：本地精选与自定义源都保留为用户线路，不再作为预置缓存被替换', () => {
   const manager = Object.create(ExternalSourceManager.prototype)
   manager.sources = { enabled: true, sources: [
     { id: 'cur', enabled: true, mode: 'subscription', group: '未分组',
@@ -336,9 +336,10 @@ check('getValidChannels：只有内置「精选频道」订阅的频道带 built
       parsedChannels: [{ name: '优漫卡通', group: '', url: 'http://user.example/ym' }] },
     { id: 'copy', enabled: true, name: '广东体育', group: '我的收藏', m3u8Url: 'http://user.example/gd' },
   ] }
+  manager.featuredChannels = { read: () => manager.sources.sources[0].parsedChannels }
   const flags = manager.getValidChannels()
     .flatMap(group => group.dataList.map(channel => `${channel.sourceId}:${channel.builtInSubscription === true}`))
-  assert.deepEqual(flags, ['ext:cur:true', 'ext:mine:false', 'ext:copy:false'])
+  assert.deepEqual(flags, ['ext:cur:false', 'ext:mine:false', 'ext:copy:false'])
 })
 
 // 3) applyConfig disabledSources 语义

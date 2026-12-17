@@ -16,10 +16,12 @@ import { dataPath } from "./paths.js"
 import { reloadConfig, pass, adminPath } from "../config.js"
 import { clearUrlCache } from "./appUtils.js"
 import { getExtractorManager } from "./extractorManager.js"
-import { externalSourceManager } from "./channelMerger.js"
+import { externalSourceManager, builtInSourceManager } from "./channelMerger.js"
 import { userManager } from "./userManager.js"
 import update from "./updateData.js"
 import { printGreen, printRed, printYellow } from "./colorOut.js"
+import { validateFeaturedConfig } from "./featuredChannels.js"
+import { validateBuiltInLocalConfig } from './builtInSourceConfig.js'
 
 export const BACKUP_FORMAT = 'iptv-config-backup'
 export const BACKUP_VERSION = 1
@@ -28,6 +30,8 @@ export const BACKUP_VERSION = 1
 const FIXED_FILES = [
   'system-config.json',        // 含咪咕账号 token 与访问密码（敏感，前端导出时需提示）
   'external-sources.json',
+  'featured-channels.json',    // 本地精选频道为用户配置，不能作为可再生缓存丢弃
+  'built-in-sources-local.json', // 编辑后的内置源定义，和抓取缓存分开保存
   'my-playlist-profiles.json',
   'my-playlist-config.json',
   'epg-sources.json',
@@ -97,6 +101,7 @@ function sanitizeSystemConfig(content) {
 function refreshRuntime() {
   reloadConfig()
   externalSourceManager.sources = externalSourceManager.loadSources()
+  builtInSourceManager.loadConfig()
   // 没经过 saveSources：版本号得自己加，自定义源「经网络代理转发」的播放索引才会按导入后的源重建
   externalSourceManager.revision++
   userManager.load()
@@ -144,6 +149,8 @@ export function importConfigAPI(payload) {
         skipped.push(name)
         continue
       }
+      if (name === 'featured-channels.json') validateFeaturedConfig(content)
+      if (name === 'built-in-sources-local.json') validateBuiltInLocalConfig(content)
       accepted.push([name, name === 'system-config.json' ? sanitizeSystemConfig(content) : content])
     }
     if (accepted.length === 0) {

@@ -2127,6 +2127,11 @@
         .my-playlist-channel:hover .channel-drag-handle {
             color: #1890ff;
         }
+        button.channel-drag-handle { border: 0; background: transparent; padding: 6px 3px; margin: -6px 3px -6px -3px; touch-action: none; }
+        .my-playlist-channel.sort-before { box-shadow: inset 3px 0 0 var(--ui-text-secondary); }
+        .my-playlist-channel.sort-after { box-shadow: inset -3px 0 0 var(--ui-text-secondary); }
+        .source-order-row { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--ui-line); }
+        .source-order-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
         .my-playlist-channel-checkbox {
             margin-right: 8px;
@@ -3001,6 +3006,37 @@
         .my-playlist-group-item.deleted:hover { color: var(--ui-text); border-color: transparent; background: var(--ui-surface-strong); }
         .my-playlist-group-item > span:last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; }
         .my-playlist-group-item.active > span:last-child { color: var(--ui-selected-muted) !important; }
+        .group-drag-handle {
+            flex-shrink: 0;
+            padding: 6px 3px;
+            margin: -6px 0 -6px -5px;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            opacity: .55;
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+            font-size: 15px;
+            line-height: 1;
+        }
+        .group-drag-handle:hover { opacity: 1; }
+        .my-playlist-group-item > .playlist-group-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .my-playlist-group-item.group-dragging { opacity: .35; }
+        .my-playlist-group-item.group-drop-before { box-shadow: 0 -3px 0 var(--ui-text-secondary); }
+        .my-playlist-group-item.group-drop-after { box-shadow: 0 3px 0 var(--ui-text-secondary); }
+        .group-drag-preview {
+            position: fixed;
+            z-index: 10000;
+            pointer-events: none;
+            padding: 8px 14px;
+            max-width: 240px;
+            border-radius: 9px;
+            background: var(--ui-selected-bg);
+            color: var(--ui-selected-text);
+            box-shadow: 0 4px 16px #0003;
+            font-size: 13px;
+        }
         /* 「已隐藏」栏底：被规则挡掉的频道去哪恢复（renderRuleEscape） */
         .rule-escape { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--ui-line); }
         .rule-escape[hidden] { display: none; }
@@ -12081,7 +12117,6 @@ if(success){
         let isViewingDeleted = false; // 是否正在查看被删除区域
         let isBatchMode = false; // 是否处于批量管理模式
         let selectedChannels = new Set(); // 批量选中的频道ID
-        let draggedChannelId = null; // 拖拽排序中被拖动的频道ID
         let lastEditedChannelId = null; // 最近编辑过的频道ID（重命名/移动后），用于重渲染后临时高亮定位 (issue #50)
         let editHighlightTimer = null;  // 临时高亮自动消退的定时器句柄
         let channelSearchQuery = '';    // 频道搜索关键字；非空时中间栏换成跨分组的搜索结果（issue #159）
@@ -12855,6 +12890,7 @@ if(success){
         }
 
         function renderGroupLists() {
+            cancelGroupDrag(); // 切档、刷新或重渲染后，不再使用旧列表的落点。
             // 渲染活跃分组列表
             const activeList = document.getElementById('activeGroupList');
             if (!activeList) return;
@@ -12869,8 +12905,10 @@ if(success){
                     const mergedCount = mergedSourceGroupCount(group);
                     return `
                     <div class="my-playlist-group-item ${!channelSearchQuery && !isViewingDeleted && selectedGroupIndex === originalIndex ? 'active' : ''}"
+                         data-group-index="${originalIndex}"
                          onclick="selectGroup(${originalIndex}, false)">
-                        <span>${group.name}${mergedCount ? ` <span style="color:#faad14;" title="和订阅源里的同名分组合并显示了，点开看详情">⚠</span>` : ''}</span>
+                        ${!isSystemAnnouncementGroup(group) && group.name !== '未分组' ? `<button class="group-drag-handle" type="button" aria-label="拖动分组排序" title="拖动排序，靠近列表上下边缘可自动滚动" onpointerdown="startGroupDrag(event, ${originalIndex})" onclick="event.stopPropagation()">⠿</button>` : ''}
+                        <span class="playlist-group-name">${escapeHtml(group.name)}${mergedCount ? ` <span style="color:#faad14;" title="和订阅源里的同名分组合并显示了，点开看详情">⚠</span>` : ''}</span>
                         <span style="color: var(--ui-subtle); font-size: 12px;">${group.channels.length}</span>
                     </div>
                 `;
@@ -13550,7 +13588,8 @@ if(success){
                     </div>
                     <span class="group-action-label">组内频道</span>
                     <div class="group-action-btns">
-                        <button class="btn btn-sm" onclick="toggleGroupSort()" title="${autoSort === 'keyword' ? '按「设置 → 自动分组」里这个分组的关键字先后排，要改顺序去那里编辑规则' : '点击切换：手动拖拽 ⇄ 按名称自动排序（中文按拼音、含数字按数值）'}">排序：${autoSort === 'keyword' ? '关键字' : autoSort === 'name' ? '名称' : '手动'}</button>
+                        <button class="btn btn-sm" onclick="toggleGroupSort()" title="${autoSort === 'keyword' ? '按「设置 → 自动分组」里这个分组的关键字先后排，要改顺序去那里编辑规则' : '点击切换：手动拖拽 ⇄ 按名称自动排序（中文按拼音、含数字按数值）；也可直接拖动或使用快速移动按钮'}">排序：${autoSort === 'keyword' ? '关键字' : autoSort === 'name' ? '名称' : myPlaylistConfig.groupSortMode?.[group.name] === 'name' ? (myPlaylistConfig.groupSourceOrder?.[group.name]?.length ? '名称·来源' : '名称') : '手动'}</button>
+                        <button class="btn btn-sm" onclick="openChannelSourceOrder()" title="按名称排列频道，并自定义同名频道的来源先后">同名来源排序</button>
                         <button class="btn btn-primary btn-sm" onclick="toggleBatchMode()">批量管理</button>
                     </div>
                 </div>
@@ -13588,6 +13627,7 @@ if(success){
         window.addEventListener('resize', fitAnnouncementHeaderHeight);
 
         function renderGroupDetail() {
+            cancelChannelSortDrag();
             const container = document.getElementById('myPlaylistGroups');
             const header = document.getElementById('detailHeader');
             const title = document.getElementById('detailTitle');
@@ -13744,8 +13784,11 @@ if(success){
                                 </span>
                                 <span class="group-action-set">
                                     <span class="group-action-sub">组内排序</span>
-                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('top')" ${selectedCount === 0 || isAutoSorted ? 'disabled' : ''} title="${isAutoSorted ? edgeLockHint : '把选中的频道整块移到本分组最前'}">⤒ 移到最前 (${selectedCount})</button>
-                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('bottom')" ${selectedCount === 0 || isAutoSorted ? 'disabled' : ''} title="${isAutoSorted ? edgeLockHint : '把选中的频道整块移到本分组最后'}">⤓ 移到最后 (${selectedCount})</button>
+                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('top')" ${selectedCount === 0 || isAutoSorted ? 'disabled' : ''} title="${isAutoSorted ? edgeLockHint : '把选中的频道整块移到本分组最前，并切换为手动排序'}">⤒ 移到最前 (${selectedCount})</button>
+                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('up')" ${selectedCount === 0 || isAutoSorted ? 'disabled' : ''} title="将选中频道上移一位，并切换为手动排序">↑ 上移一位</button>
+                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('down')" ${selectedCount === 0 || isAutoSorted ? 'disabled' : ''} title="将选中频道下移一位，并切换为手动排序">↓ 下移一位</button>
+                                    <button class="btn btn-sm" onclick="moveSelectedToEdge('bottom')" ${selectedCount === 0 || isAutoSorted ? 'disabled' : ''} title="${isAutoSorted ? edgeLockHint : '把选中的频道整块移到本分组最后，并切换为手动排序'}">⤓ 移到最后 (${selectedCount})</button>
+                                    <button class="btn btn-sm" onclick="openChannelSourceOrder()">同名来源排序</button>
                                 </span>
                             </div>
                         </div>
@@ -13767,16 +13810,13 @@ if(success){
                         <div style="text-align: center; padding: 40px; color: var(--ui-subtle);">当前分组暂无频道</div>
                     ` : `
                         <div class="my-playlist-channels">
-                            ${group.channels.map(channel => {
+                            ${group.channels.map((channel, channelIndex) => {
                                 const isProtected = isSystemAnnouncementChannel(channel);
                                 return `
                                 <div class="my-playlist-channel ${isBatchMode ? 'batch-mode' : ''} ${isProtected ? 'system-announcement' : ''} ${channel.id === lastEditedChannelId ? 'recently-edited' : ''}" data-channel-id="${channel.id}"
-                                     ${!isProtected && !isBatchMode && !isAutoSorted ? `draggable="true" ondragstart="onChannelDragStart(event, '${channel.id}')" ondragend="onChannelDragEnd(event)" ondragover="onChannelDragOver(event)" ondrop="onChannelDrop(event, '${channel.id}')"` : ''}>
-                                    ${isProtected ? `<span class="channel-drag-handle" aria-hidden="true" title="系统公告固定置顶">🔒</span>` : isBatchMode ? `
-                                        <input type="checkbox" class="my-playlist-channel-checkbox"
-                                               onchange="toggleChannelSelection('${channel.id}')"
-                                               ${selectedChannels.has(channel.id) ? 'checked' : ''}>
-                                    ` : (isAutoSorted ? `<span class="channel-drag-handle" aria-hidden="true"></span>` : `<span class="channel-drag-handle" aria-hidden="true" title="拖拽排序">⠿</span>`)}
+                                     data-channel-index="${channelIndex}">
+                                    ${isProtected ? `<span class="channel-drag-handle" aria-hidden="true" title="系统公告固定置顶">🔒</span>` : isAutoSorted ? `<span class="channel-drag-handle" aria-hidden="true"></span>` : `<button type="button" class="channel-drag-handle" aria-label="拖动频道排序" title="拖动排序，自动切换手动模式；靠近上下边缘自动滚动" onpointerdown="startChannelSortDrag(event, ${channelIndex})" onclick="event.stopPropagation()">⠿</button>`}
+                                    ${isBatchMode && !isProtected ? `<input type="checkbox" class="my-playlist-channel-checkbox" onchange="toggleChannelSelection('${channel.id}')" ${selectedChannels.has(channel.id) ? 'checked' : ''}>` : ''}
                                     ${channelStatusDots(channel)}
                                     <div class="my-playlist-channel-name" title="点击查看详情：${channel.name}" onclick="showChannelDetail('${channel.id}', false)" style="cursor: pointer;">
                                         <span class="channel-detail-hint" aria-hidden="true">ⓘ</span>${channel.name}${channelSourceBadge(channel)}${isBatchMode ? '' : sameNameBadge(channel)}
@@ -13826,10 +13866,122 @@ if(success){
         }
 
         let groupMoveSeq = 0; // 每次调整分组顺序 +1，保存失败时用来判断「之后有没有又挪过」
+        let groupDrag = null;
+
+        function cancelGroupDrag() {
+            const drag = groupDrag;
+            if (!drag) return;
+            groupDrag = null;
+            cancelAnimationFrame(drag.frame);
+            drag.handle.removeEventListener('pointermove', drag.move);
+            drag.handle.removeEventListener('pointerup', drag.end);
+            drag.handle.removeEventListener('pointercancel', cancelGroupDrag);
+            drag.handle.removeEventListener('lostpointercapture', cancelGroupDrag);
+            window.removeEventListener('blur', cancelGroupDrag);
+            document.removeEventListener('keydown', drag.key);
+            if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+            drag.row.classList.remove('group-dragging');
+            drag.preview?.remove();
+            drag.list.querySelectorAll('.group-drop-before, .group-drop-after')
+                .forEach(row => row.classList.remove('group-drop-before', 'group-drop-after'));
+        }
+
+        function startGroupDrag(event, index) {
+            if (!event.isPrimary || event.button !== 0 || !myPlaylistConfigLoaded) return;
+            const group = myPlaylistData[index];
+            if (!group || isSystemAnnouncementGroup(group) || group.name === '未分组') return;
+            event.preventDefault();
+            event.stopPropagation();
+            cancelGroupDrag();
+            const handle = event.currentTarget;
+            const drag = groupDrag = {
+                handle, row: handle.closest('.my-playlist-group-item'),
+                list: document.getElementById('activeGroupList'),
+                data: myPlaylistData, config: myPlaylistConfig, profile: activeProfile, index,
+                pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+                x: event.clientX, y: event.clientY, target: null, started: false, frame: 0
+            };
+            function markDrop() {
+                drag.list.querySelectorAll('.group-drop-before, .group-drop-after')
+                    .forEach(row => row.classList.remove('group-drop-before', 'group-drop-after'));
+                drag.target = null;
+                const rect = drag.list.getBoundingClientRect();
+                if (drag.x < rect.left || drag.x > rect.right || drag.y < rect.top || drag.y > rect.bottom) return;
+                let row = document.elementFromPoint(drag.x, drag.y)?.closest('[data-group-index]');
+                if (!row) {
+                    const rows = drag.list.querySelectorAll('[data-group-index]');
+                    if (rows.length && drag.y < rows[0].getBoundingClientRect().top) row = rows[0];
+                    else if (rows.length && drag.y > rows[rows.length - 1].getBoundingClientRect().bottom) row = rows[rows.length - 1];
+                }
+                if (!row || row.parentElement !== drag.list) return;
+                const to = Number(row.dataset.groupIndex);
+                const after = drag.y > row.getBoundingClientRect().top + row.offsetHeight / 2;
+                const insertion = to + (after ? 1 : 0);
+                const target = Math.max(groupOrderFloor(), insertion - (index < insertion ? 1 : 0));
+                if (target === index) return;
+                drag.target = target;
+                // 公告固定在最前，指示线也始终画在公告之后。
+                row.classList.add(to < groupOrderFloor() || after ? 'group-drop-after' : 'group-drop-before');
+            }
+            function tick() {
+                if (groupDrag !== drag) return;
+                if (drag.started) {
+                    const rect = drag.list.getBoundingClientRect();
+                    const edge = Math.min(56, rect.height / 4);
+                    if (drag.x >= rect.left && drag.x <= rect.right && drag.y >= rect.top && drag.y <= rect.bottom) {
+                        const speed = drag.y < rect.top + edge ? -Math.min(1, (rect.top + edge - drag.y) / edge)
+                            : drag.y > rect.bottom - edge ? Math.min(1, (drag.y - rect.bottom + edge) / edge) : 0;
+                        // 按时间计算滚动速度，避免高刷新率屏幕滚得过快。
+                        const now = performance.now();
+                        drag.list.scrollTop += speed * 900 * Math.min(32, now - (drag.time || now)) / 1000;
+                        drag.time = now;
+                    } else drag.time = performance.now();
+                    markDrop();
+                }
+                drag.frame = requestAnimationFrame(tick);
+            }
+            drag.move = e => {
+                if (e.pointerId !== drag.pointerId) return;
+                drag.x = e.clientX; drag.y = e.clientY;
+                if (!drag.started && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 5) {
+                    drag.started = true;
+                    drag.row.classList.add('group-dragging');
+                    drag.preview = document.createElement('div');
+                    drag.preview.className = 'group-drag-preview';
+                    drag.preview.textContent = group.name;
+                    document.body.appendChild(drag.preview);
+                }
+                if (drag.preview) {
+                    drag.preview.style.left = `${drag.x + 14}px`;
+                    drag.preview.style.top = `${drag.y + 12}px`;
+                    markDrop();
+                }
+            };
+            drag.end = e => {
+                if (e.pointerId !== drag.pointerId) return;
+                drag.x = e.clientX; drag.y = e.clientY;
+                if (drag.started) markDrop();
+                const target = drag.target;
+                const valid = drag.started && drag.data === myPlaylistData && drag.config === myPlaylistConfig && drag.profile === activeProfile;
+                cancelGroupDrag();
+                if (valid && target !== null) moveGroup(index, target);
+            };
+            drag.key = e => { if (e.key === 'Escape') cancelGroupDrag(); };
+            handle.addEventListener('pointermove', drag.move);
+            handle.addEventListener('pointerup', drag.end);
+            handle.addEventListener('pointercancel', cancelGroupDrag);
+            handle.addEventListener('lostpointercapture', cancelGroupDrag);
+            window.addEventListener('blur', cancelGroupDrag);
+            document.addEventListener('keydown', drag.key);
+            handle.setPointerCapture(event.pointerId);
+            drag.frame = requestAnimationFrame(tick);
+        }
 
         // 调整分组顺序：上移 / 下移一位，或直接置顶 / 置底（issue #159：分组多时从末尾挪到最前要点几十次）
         async function moveGroup(index, where) {
-            if (isViewingDeleted) return;
+            const isDrag = Number.isInteger(where);
+            if (isViewingDeleted && !isDrag) return;
+            if (isDrag) { isViewingDeleted = false; resetChannelSearch(); }
             const data = myPlaylistData;
             const config = myPlaylistConfig;
             const group = data[index];
@@ -13844,7 +13996,7 @@ if(success){
                 return;
             }
             const last = data.length - 1;
-            const target = { top: floor, up: index - 1, down: index + 1, bottom: last }[where];
+            const target = isDrag ? where : { top: floor, up: index - 1, down: index + 1, bottom: last }[where];
             if (target === undefined || target === index || target < floor || target > last) return;
 
             const next = data.slice();
@@ -13852,7 +14004,7 @@ if(success){
             next.splice(target, 0, group);
             // 选中跟随被移动的分组，便于连续移动
             await commitGroupOrder(next, group,
-                { top: '已置顶分组', up: '已上移分组', down: '已下移分组', bottom: '已置底分组' }[where], revealActiveGroupItem);
+                isDrag ? '已保存分组顺序' : { top: '已置顶分组', up: '已上移分组', down: '已下移分组', bottom: '已置底分组' }[where], revealActiveGroupItem);
         }
 
         /**
@@ -14150,6 +14302,10 @@ if(success){
             if (config.groupSortMode && currentName in config.groupSortMode) {
                 config.groupSortMode[newName] = config.groupSortMode[currentName];
                 delete config.groupSortMode[currentName];
+            }
+            if (config.groupSourceOrder && Object.hasOwn(config.groupSourceOrder, currentName)) {
+                config.groupSourceOrder[newName] = config.groupSourceOrder[currentName];
+                delete config.groupSourceOrder[currentName];
             }
             if (config.channelOrder && currentName in config.channelOrder) {
                 config.channelOrder[newName] = config.channelOrder[currentName];
@@ -14811,27 +14967,15 @@ if(success){
 
         // 切换当前分组的「组内排序方式」：按名称自动 ↔ 手动拖拽
         async function toggleGroupSort() {
-            if (isViewingDeleted || myPlaylistData.length === 0 || selectedGroupIndex >= myPlaylistData.length) return;
             const group = myPlaylistData[selectedGroupIndex];
-            if (isSystemAnnouncementGroup(group)) {
-                showStatus('系统公告频道不支持调整位置', 'error');
-                return;
-            }
+            if (isViewingDeleted || !group || isSystemAnnouncementGroup(group)) return;
             if (!myPlaylistConfig.groupSortMode) myPlaylistConfig.groupSortMode = {};
             if (groupAutoSort(group.name) === 'keyword') {
                 showStatus('这个分组按「设置 → 自动分组」里的关键字排序，要改顺序请去那里编辑规则', 'error');
                 return;
             }
-            if (myPlaylistConfig.groupSortMode[group.name] === 'name') {
-                delete myPlaylistConfig.groupSortMode[group.name];   // 改回手动
-            } else {
-                myPlaylistConfig.groupSortMode[group.name] = 'name'; // 按名称自动排序
-                // 切到自动排序时清掉该组残留的手动顺序，避免歧义
-                if (myPlaylistConfig.channelOrder) delete myPlaylistConfig.channelOrder[group.name];
-                if (myPlaylistConfig.channelOrderNames) delete myPlaylistConfig.channelOrderNames[group.name];
-            }
-            await saveMyPlaylist();
-            await loadMyPlaylist(false);
+            const mode = myPlaylistConfig.groupSortMode?.[group.name] === 'name' ? 'manual' : 'name';
+            await commitChannelSort(group, { mode, channels: group.channels.slice(), message: mode === 'name' ? '已按名称及来源排序' : '已切换手动排序' });
         }
 
         function resetMyPlaylist() {
@@ -14886,6 +15030,9 @@ if(success){
             }
             if (resetOrder) {
                 myPlaylistConfig.groupOrder = [];
+                myPlaylistConfig.channelOrder = {};
+                myPlaylistConfig.groupSortMode = {};
+                myPlaylistConfig.groupSourceOrder = {};
                 parts.push('排序');
             }
             // 频道跨组移动与组内顺序：自建分组本身不删（用户特意建的），只是里面移进去的频道回原组
@@ -15055,44 +15202,25 @@ if(success){
         // 批量把选中的频道整块移到当前分组的最前 / 最后（组内排序，issue #83）
         // 相比逐个拖拽，可一次把一整批（如整源频道）作为一块塞到组首/组尾
         async function moveSelectedToEdge(edge) {
-            if (selectedChannels.size === 0) return;
-            if (isViewingDeleted || myPlaylistData.length === 0 || selectedGroupIndex >= myPlaylistData.length) return;
             const group = myPlaylistData[selectedGroupIndex];
-            if (!group || !Array.isArray(group.channels)) return;
-            // 按关键字 / 按名称自动排序的分组会忽略 channelOrder，整块移动不生效——直接拦住（UI 上按钮也已置灰）
+            if (!selectedChannels.size || isViewingDeleted || !group || isSystemAnnouncementGroup(group)) return;
             const autoSort = groupAutoSort(group.name);
             if (autoSort) {
                 showStatus(autoSort === 'keyword' ? '该分组按「设置 → 自动分组」里的关键字排序，不能手动调整' : '该分组为「名称自动排序」，请先切换为手动排序', 'error');
                 return;
             }
-
-            // 选中的整块与其余频道，各自保持当前显示顺序
-            const picked = group.channels.filter(c => selectedChannels.has(c.id));
-            const rest = group.channels.filter(c => !selectedChannels.has(c.id));
-            if (picked.length === 0) return;
-            group.channels = edge === 'top' ? [...picked, ...rest] : [...rest, ...picked];
-
-            // 持久化该显示分组的频道顺序（键为 原始分组::频道ID，与拖拽排序完全一致）
-            setGroupChannelOrder(group.name, group.channels, c => `${c.originalGroup}::${c.id}`);
-
-            renderGroupDetail(); // 保留批量模式与选中态，仅重渲染详情区
-
-            const n = picked.length;
-            try {
-                const response = await fetch(mpConfigUrl(), {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(myPlaylistConfig)
-                });
-                const result = await response.json();
-                if (result.success) {
-                    showStatus(`已将 ${n} 个频道移到${edge === 'top' ? '最前' : '最后'}`, 'success');
-                } else {
-                    showStatus('排序保存失败', 'error');
-                }
-            } catch (error) {
-                showStatus('排序保存失败: ' + error.message, 'error');
-            }
+            const picked = c => selectedChannels.has(c.id) && !isSystemAnnouncementChannel(c);
+            const channels = group.channels.slice();
+            if (!channels.some(picked)) return;
+            if (edge === 'top' || edge === 'bottom') {
+                const selected = channels.filter(picked), rest = channels.filter(c => !picked(c));
+                channels.splice(0, channels.length, ...(edge === 'top' ? [...selected, ...rest] : [...rest, ...selected]));
+            } else if (edge === 'up') {
+                for (let i = 1; i < channels.length; i++) if (picked(channels[i]) && !picked(channels[i - 1])) [channels[i - 1], channels[i]] = [channels[i], channels[i - 1]];
+            } else if (edge === 'down') {
+                for (let i = channels.length - 2; i >= 0; i--) if (picked(channels[i]) && !picked(channels[i + 1])) [channels[i], channels[i + 1]] = [channels[i + 1], channels[i]];
+            } else return;
+            await commitChannelSort(group, { channels, mode: 'manual', message: `已保存组内频道顺序（${selectedChannels.size} 个）` });
         }
 
         async function keepSelectedChannels() {
@@ -16031,83 +16159,230 @@ if(success){
             }
         }
 
-        // ===== 频道拖拽排序 =====
-        function onChannelDragStart(event, channelId) {
-            if (SYSTEM_CHANNEL_IDS.has(channelId)) {
-                event.preventDefault();
-                return;
+        // 所有组内排序共用事务保存；来源优先级只在名称模式生效，手动模式保留其设置。
+        let channelSortSaving = false;
+        let channelSortDrag = null;
+        let channelSourceDraft = null;
+
+        function renderChannelSortView() {
+            const box = document.getElementById('myPlaylistGroups'), top = box?.scrollTop || 0;
+            renderGroupDetail();
+            if (box) box.scrollTop = top;
+        }
+
+        async function commitChannelSort(group, { channels, mode, sourceOrder, message }) {
+            if (channelSortSaving || !myPlaylistConfigLoaded || isViewingDeleted || isSystemAnnouncementGroup(group)) return false;
+            const data = myPlaylistData, config = myPlaylistConfig, profile = activeProfile;
+            if (data[selectedGroupIndex] !== group) return false;
+            const url = mpConfigUrl(), listUrl = mpListUrl(), previousChannels = group.channels;
+            const fields = ['channelOrder', 'groupSortMode', 'groupSourceOrder'], next = { ...config };
+            fields.forEach(key => { next[key] = { ...(config[key] || {}) }; });
+            if (mode === 'manual') {
+                delete next.groupSortMode[group.name];
+                next.channelOrder[group.name] = channels.map(c => `${channelOriginalGroupName(c, group.name)}::${c.id}`);
+            } else {
+                next.groupSortMode[group.name] = 'name';
+                delete next.channelOrder[group.name];
             }
-            draggedChannelId = channelId;
-            event.dataTransfer.effectAllowed = 'move';
-            try { event.dataTransfer.setData('text/plain', channelId); } catch (_) {}
-            event.currentTarget.classList.add('dragging');
-        }
-
-        function onChannelDragEnd(event) {
-            event.currentTarget.classList.remove('dragging');
-            draggedChannelId = null;
-            clearDropIndicators();
-        }
-
-        // 清除所有落点指示线
-        function clearDropIndicators() {
-            document.querySelectorAll('.my-playlist-channel.drag-over-top, .my-playlist-channel.drag-over-bottom')
-                .forEach(el => el.classList.remove('drag-over-top', 'drag-over-bottom'));
-        }
-
-        function onChannelDragOver(event) {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'move';
-            const row = event.currentTarget;
-            clearDropIndicators();
-            // 被拖动的行本身不显示指示线
-            if (!draggedChannelId || row.getAttribute('data-channel-id') === draggedChannelId) return;
-            // 与 onChannelDrop 的插入判定一致：上半插前(线在上)，下半插后(线在下)
-            const rect = row.getBoundingClientRect();
-            const after = (event.clientY - rect.top) > rect.height / 2;
-            row.classList.add(after ? 'drag-over-bottom' : 'drag-over-top');
-        }
-
-        async function onChannelDrop(event, targetId) {
-            event.preventDefault();
-            event.stopPropagation();
-            clearDropIndicators();
-            if (!draggedChannelId || draggedChannelId === targetId
-                || SYSTEM_CHANNEL_IDS.has(draggedChannelId) || SYSTEM_CHANNEL_IDS.has(targetId)) return;
-
-            const group = myPlaylistData[selectedGroupIndex];
-            if (!group || !Array.isArray(group.channels)) return;
-            const chans = group.channels;
-            const from = chans.findIndex(c => c.id === draggedChannelId);
-            if (from === -1) return;
-
-            // 落点在目标行上半/下半 → 插入到目标前/后
-            const rect = event.currentTarget.getBoundingClientRect();
-            const after = (event.clientY - rect.top) > rect.height / 2;
-
-            const [moved] = chans.splice(from, 1);
-            const to = chans.findIndex(c => c.id === targetId);
-            if (to === -1) { chans.splice(from, 0, moved); return; } // 异常回退
-            chans.splice(after ? to + 1 : to, 0, moved);
-
-            // 持久化该显示分组的频道顺序（键为 原始分组::频道ID）
-            setGroupChannelOrder(group.name, chans, c => `${c.originalGroup}::${c.id}`);
-
-            renderMyPlaylist(); // 拖拽不涉及输入焦点，直接重渲染
-
+            if (sourceOrder !== undefined) next.groupSourceOrder[group.name] = sourceOrder.slice();
+            channelSortSaving = true; myPlaylistConfig = next; group.channels = channels; renderChannelSortView();
+            let saved = false;
             try {
-                const response = await fetch(mpConfigUrl(), {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(myPlaylistConfig)
-                });
+                const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
                 const result = await response.json();
-                if (!result.success) showStatus('排序保存失败', 'error');
+                if (!response.ok || !result.success) throw new Error(result.message || '保存失败');
+                saved = true;
+                if (mode === 'name') {
+                    const r = await fetch(listUrl), result = await r.json();
+                    if (!r.ok || !result.success) throw new Error('读取排序结果失败');
+                    if (activeProfile === profile && myPlaylistConfig === next && myPlaylistData === data) {
+                        myPlaylistData = result.data;
+                        if (result.originalData) myPlaylistOriginalData = result.originalData;
+                        selectedGroupIndex = Math.max(0, myPlaylistData.findIndex(g => g.name === group.name));
+                    }
+                }
+                if (activeProfile === profile && myPlaylistConfig === next) showStatus(message, 'success');
+                return true;
             } catch (error) {
-                showStatus('排序保存失败: ' + error.message, 'error');
+                if (!saved && myPlaylistConfig === next && myPlaylistData === data && activeProfile === profile) {
+                    fields.forEach(key => {
+                        if (Object.hasOwn(config[key] || {}, group.name)) next[key][group.name] = config[key][group.name];
+                        else delete next[key][group.name];
+                    });
+                    group.channels = previousChannels;
+                }
+                showStatus(saved ? '顺序已保存，列表读取失败，请刷新页面' : '排序保存失败，已恢复原顺序：' + error.message, 'error');
+                return saved;
+            } finally {
+                channelSortSaving = false;
+                if (activeProfile === profile) renderChannelSortView();
             }
         }
 
+        async function openChannelSourceOrder() {
+            const group = myPlaylistData[selectedGroupIndex], config = myPlaylistConfig, profile = activeProfile;
+            if (!group || isViewingDeleted || isSystemAnnouncementGroup(group) || channelSortSaving) return;
+            if (!sourceProfileData) await loadSourceProfiles();
+            if (activeProfile !== profile || myPlaylistConfig !== config || myPlaylistData[selectedGroupIndex] !== group) return;
+            const names = new Map((sourceProfileData?.sources || []).map(s => [s.id, s.name]));
+            const present = [...new Set(group.channels.flatMap(c => c.sourceIds || []))];
+            const saved = Array.isArray(config.groupSourceOrder?.[group.name]) ? config.groupSourceOrder[group.name] : [];
+            const ids = [...new Set([...saved, ...present])];
+            if (!ids.length) { showStatus('本组频道没有来源标记，可使用手动拖动排序', 'error'); return; }
+            closeChannelSourceOrder(); channelSourceDraft = { group, config, profile, ids, names };
+            const modal = document.createElement('div');
+            modal.id = 'channelSourceOrderModal'; modal.className = 'modal'; modal.style.display = 'block';
+            modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true'); modal.setAttribute('aria-labelledby', 'channelSourceOrderTitle');
+            modal.innerHTML = `<div class="modal-content" style="max-width:520px;width:calc(100% - 32px);box-sizing:border-box;max-height:85vh;overflow:auto;">
+                <h3 id="channelSourceOrderTitle">同名频道来源排序</h3><p>当前分组：${escapeHtml(group.name)}</p>
+                <p style="font-size:13px;color:var(--ui-muted)">用上下按钮调整，排在前面的来源优先。应用后按频道名称排列，同名频道按此来源顺序排列；新频道及源地址刷新后继续生效。直接拖动或快速移动会切换为手动排序。</p>
+                <div id="channelSourceOrderRows"></div>
+                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap">
+                    <button class="btn" onclick="closeChannelSourceOrder()">取消</button>
+                    <button class="btn" onclick="applyChannelSourceOrder(true)" title="清除来源优先级，仅按名称排列">恢复默认来源顺序</button>
+                    <button class="btn btn-primary" onclick="applyChannelSourceOrder(false)">应用到当前分组</button>
+                </div></div>`;
+            modal.onclick = e => { if (e.target === modal) closeChannelSourceOrder(); };
+            document.body.appendChild(modal); renderChannelSourceOrder();
+        }
+
+        function closeChannelSourceOrder() {
+            document.getElementById('channelSourceOrderModal')?.remove(); channelSourceDraft = null;
+        }
+        function renderChannelSourceOrder() {
+            const draft = channelSourceDraft;
+            if (!draft) return;
+            document.getElementById('channelSourceOrderRows').innerHTML = draft.ids.map((id, i) => `<div class="source-order-row">
+                <span>${i + 1}. ${escapeHtml(draft.names.get(id) || (id === 'migu' ? '咪咕视频' : id))}</span>
+                <button class="btn btn-sm" aria-label="上移来源" onclick="moveChannelSourceOrder(${i}, -1)" ${i === 0 ? 'disabled' : ''}>↑ 上移</button>
+                <button class="btn btn-sm" aria-label="下移来源" onclick="moveChannelSourceOrder(${i}, 1)" ${i === draft.ids.length - 1 ? 'disabled' : ''}>↓ 下移</button></div>`).join('');
+        }
+        function moveChannelSourceOrder(index, step) {
+            const ids = channelSourceDraft?.ids, target = index + step;
+            if (!ids || target < 0 || target >= ids.length) return;
+            [ids[index], ids[target]] = [ids[target], ids[index]]; renderChannelSourceOrder();
+        }
+        async function applyChannelSourceOrder(reset) {
+            const draft = channelSourceDraft;
+            if (!draft) return;
+            if (draft.profile !== activeProfile || draft.config !== myPlaylistConfig || draft.group !== myPlaylistData[selectedGroupIndex]) {
+                closeChannelSourceOrder(); showStatus('当前分组已变化，请重新打开来源排序', 'error'); return;
+            }
+            const sourceOrder = reset ? [] : draft.ids.slice(); closeChannelSourceOrder();
+            await commitChannelSort(draft.group, { mode: 'name', sourceOrder, channels: draft.group.channels.slice(), message: '已保存同名频道来源顺序' });
+        }
+
+        function cancelChannelSortDrag() {
+            const drag = channelSortDrag;
+            if (!drag) return;
+            channelSortDrag = null; cancelAnimationFrame(drag.frame);
+            for (const [name, fn] of [['pointermove', drag.move], ['pointerup', drag.end], ['pointercancel', cancelChannelSortDrag], ['lostpointercapture', cancelChannelSortDrag]]) drag.handle.removeEventListener(name, fn);
+            window.removeEventListener('blur', cancelChannelSortDrag); document.removeEventListener('keydown', drag.key);
+            if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+            drag.row.classList.remove('dragging'); drag.preview?.remove();
+            drag.box.querySelectorAll('.sort-before, .sort-after').forEach(row => row.classList.remove('sort-before', 'sort-after'));
+        }
+        function startChannelSortDrag(event, index) {
+            const group = myPlaylistData[selectedGroupIndex];
+            if (!event.isPrimary || event.button !== 0 || channelSortSaving || !myPlaylistConfigLoaded || isViewingDeleted
+                || !group || isSystemAnnouncementGroup(group) || isSystemAnnouncementChannel(group.channels[index])
+                || groupAutoSort(group.name)) return;
+            event.preventDefault(); event.stopPropagation(); cancelChannelSortDrag();
+            const handle = event.currentTarget;
+            const drag = channelSortDrag = { handle, row: handle.closest('[data-channel-index]'), box: document.getElementById('myPlaylistGroups'),
+                group, config: myPlaylistConfig, profile: activeProfile, pointerId: event.pointerId, index,
+                startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, target: null, started: false };
+            function markDrop() {
+                drag.box.querySelectorAll('.sort-before, .sort-after').forEach(row => row.classList.remove('sort-before', 'sort-after'));
+                drag.target = null;
+                const rect = drag.box.getBoundingClientRect();
+                if (drag.x < rect.left || drag.x > rect.right || drag.y < rect.top || drag.y > rect.bottom) return;
+                let row = document.elementFromPoint(drag.x, drag.y)?.closest('[data-channel-index]');
+                if (!row) row = [...drag.box.querySelectorAll('[data-channel-index]')].reduce((best, item) => {
+                    const r = item.getBoundingClientRect(), distance = Math.hypot(Math.max(r.left - drag.x, 0, drag.x - r.right), Math.max(r.top - drag.y, 0, drag.y - r.bottom));
+                    return !best || distance < best.distance ? { item, distance } : best;
+                }, null)?.item;
+                if (!row || !drag.box.contains(row)) return;
+                const to = Number(row.dataset.channelIndex), r = row.getBoundingClientRect();
+                const columns = getComputedStyle(row.parentElement).gridTemplateColumns.split(' ').length;
+                const after = drag.y > r.bottom || (drag.y >= r.top && (columns > 1 ? drag.x > r.left + r.width / 2 : drag.y > r.top + r.height / 2));
+                const insertion = to + (after ? 1 : 0), target = insertion - (index < insertion ? 1 : 0);
+                if (target === index || isSystemAnnouncementChannel(group.channels[to])) return;
+                drag.target = target;
+                row.classList.add(after ? 'sort-after' : 'sort-before');
+            }
+            function tick(now) {
+                if (channelSortDrag !== drag) return;
+                if (drag.started) {
+                    const rect = drag.box.getBoundingClientRect(), edge = Math.min(64, rect.height / 4);
+                    if (drag.x >= rect.left && drag.x <= rect.right && drag.y >= rect.top && drag.y <= rect.bottom) {
+                        const speed = drag.y < rect.top + edge ? -(rect.top + edge - drag.y) / edge : drag.y > rect.bottom - edge ? (drag.y - rect.bottom + edge) / edge : 0;
+                        drag.box.scrollTop += speed * 900 * Math.min(32, now - (drag.time || now)) / 1000;
+                    }
+                    drag.time = now; markDrop();
+                }
+                drag.frame = requestAnimationFrame(tick);
+            }
+            drag.move = e => {
+                if (e.pointerId !== drag.pointerId) return;
+                drag.x = e.clientX; drag.y = e.clientY;
+                if (!drag.started && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 5) {
+                    drag.started = true; drag.row.classList.add('dragging');
+                    drag.preview = document.createElement('div'); drag.preview.className = 'group-drag-preview';
+                    drag.preview.textContent = group.channels[index].name + ' · ' + sourceNamesFor(group.channels[index]).join('、'); document.body.appendChild(drag.preview);
+                }
+                if (drag.preview) { drag.preview.style.left = `${drag.x + 14}px`; drag.preview.style.top = `${drag.y + 12}px`; markDrop(); }
+            };
+            drag.end = e => {
+                if (e.pointerId !== drag.pointerId) return;
+                drag.x = e.clientX; drag.y = e.clientY; if (drag.started) markDrop();
+                const target = drag.target, valid = drag.started && drag.group === myPlaylistData[selectedGroupIndex] && drag.config === myPlaylistConfig && drag.profile === activeProfile;
+                cancelChannelSortDrag();
+                if (!valid || target === null) return;
+                const channels = group.channels.slice(); channels.splice(target, 0, ...channels.splice(index, 1));
+                commitChannelSort(group, { channels, mode: 'manual', message: '已保存组内频道顺序' });
+            };
+            drag.key = e => { if (e.key === 'Escape') cancelChannelSortDrag(); };
+            for (const [name, fn] of [['pointermove', drag.move], ['pointerup', drag.end], ['pointercancel', cancelChannelSortDrag], ['lostpointercapture', cancelChannelSortDrag]]) handle.addEventListener(name, fn);
+            window.addEventListener('blur', cancelChannelSortDrag); document.addEventListener('keydown', drag.key);
+            handle.setPointerCapture(event.pointerId); drag.frame = requestAnimationFrame(tick);
+        }
+
+        function previewPlay(actualUrl, playerUrl, channelName, sourceType) {
+            if (sourceType === 'migu') {
+                // 咪咕源：直接浏览器打开播放
+                window.open(actualUrl, '_blank');
+            } else {
+                // 非咪咕源：弹窗提供复制链接或下载m3u
+                showNonMiguPlayModal(actualUrl, channelName);
+            }
+        }
+
+        function showNonMiguPlayModal(url, channelName) {
+            document.getElementById('nonMiguPlayTitle').textContent = '播放 - ' + channelName;
+            const copyBtn = document.getElementById('nonMiguCopyBtn');
+            const downloadBtn = document.getElementById('nonMiguDownloadBtn');
+            copyBtn.onclick = function() {
+                copyToClipboard(url, '频道链接');
+            };
+            downloadBtn.onclick = function() {
+                downloadM3u(url, channelName);
+                document.getElementById('nonMiguPlayModal').style.display = 'none';
+            };
+            document.getElementById('nonMiguPlayModal').style.display = 'block';
+        }
+
+        function downloadM3u(url, channelName) {
+            const m3uContent = '#EXTM3U\n#EXTINF:-1,' + channelName + '\n' + url + '\n';
+            const blob = new Blob([m3uContent], { type: 'audio/x-mpegurl' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = channelName + '.m3u';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(a.href);
+        }
         function copyToClipboard(text, label) {
             // 优先使用现代 Clipboard API
             if (navigator.clipboard && window.isSecureContext) {

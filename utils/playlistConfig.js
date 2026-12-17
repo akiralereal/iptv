@@ -136,6 +136,7 @@ const DEFAULT_CONFIG = {
   deletedGroups: [],        // 删除的分组名列表
   groupRenameMap: {},       // 分组重命名映射 { 原始名: 新名 }
   groupSortMode: {},        // 组内排序模式 { 显示分组名: 'name' }；'name'=按名称自动排序，缺省=手动(channelOrder)
+  groupSourceOrder: {},     // 名称排序时的同名来源优先级：显示分组名 → 稳定源 ID 数组
   disabledSources: [],      // 本档禁用的源（issue #29/#68）：['migu' | 'bi:<id>' | 'ext:<id>']，黑名单——新源默认全档可见
   hiddenRules: [],          // 按名字长期屏蔽（issue #123）：[{value, mode:'exact'|'contains'}]，
                             // 与 hiddenChannels 的区别是不绑频道 ID——源换址 / 频道每天重建都照样生效
@@ -714,8 +715,13 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
         return
       }
       if (groupSortMode[group.name] === 'name') {
+// 按稳定源 ID 排同名频道；地址自动刷新、签名变化或来源改名不改变优先级。
         collator ??= new Intl.Collator('zh', { numeric: true })
-        group.channels.sort((a, b) => collator.compare(a.name || '', b.name || ''))
+        const priority = config.groupSourceOrder?.[group.name]
+        const sourceOrder = Array.isArray(priority) ? priority.filter(id => typeof id === 'string') : []
+        const rank = channel => Math.min(sourceOrder.length, ...(channel.sourceIds || [])
+          .map(id => { const index = sourceOrder.indexOf(id); return index < 0 ? sourceOrder.length : index }))
+        group.channels.sort((a, b) => collator.compare(a.name || '', b.name || '') || rank(a) - rank(b))
         return
       }
       const order = channelOrder[group.name]

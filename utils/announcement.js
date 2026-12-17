@@ -93,6 +93,7 @@ export function protectAnnouncementConfig(input = {}) {
     channelOrderNames: { ...(input.channelOrderNames || {}) },
     groupRenameMap: { ...(input.groupRenameMap || {}) },
     groupSortMode: { ...(input.groupSortMode || {}) },
+    groupSourceOrder: { ...(input.groupSourceOrder || {}) },
   }
 
   // hiddenChannels 原样保留：系统频道可逐条隐藏。
@@ -107,6 +108,7 @@ export function protectAnnouncementConfig(input = {}) {
   delete config.channelOrderNames[ANNOUNCEMENT.group]
   delete config.groupRenameMap[ANNOUNCEMENT.group]
   delete config.groupSortMode[ANNOUNCEMENT.group]
+  delete config.groupSourceOrder[ANNOUNCEMENT.group]
   if (config.groupOrder.length) {
     config.groupOrder = [ANNOUNCEMENT.group, ...config.groupOrder.filter(name => name !== ANNOUNCEMENT.group)]
   }

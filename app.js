@@ -269,6 +269,12 @@ let sourceIdsHealAttempted = false
 // 节目单的 gzip 版本，文件没变就复用（utils/gzipResponse.js）
 const gzipPlayback = createGzipFileCache()
 
+// 只对启动前就缺少的文件提示初始化。已有订阅在更新期间照常提供。
+const pendingSubscriptions = new Set(
+  ['interface.txt', 'interfaceTXT.txt', 'playback.xml'].map(dataPath).filter(file => !existsSync(file))
+)
+let initializationLogged = false
+
 // 未带访问密码时给浏览器看的 403 提示页（utils/accessDeniedPage.js）
 function sendAccessDenied(res, formats) {
   res.writeHead(403, {
@@ -1629,11 +1635,33 @@ async function handleRequest(req, res) {
           res.end(zipped);
           return
         } catch {
-          // 文件还没生成或读不了：下面会回「获取失败」并打日志
+          // 回退到普通读取，统一处理首次生成和读取失败。
         }
       }
     }
     const interfaceObj = interfaceStr(routeUrlPath, headers, urlUserId, urlToken, effectiveProfile, accessPrefix, relayParam, catchupParam)
+    const { error } = interfaceObj
+    if (error?.code === 'ENOENT' && pendingSubscriptions.has(error.path)) {
+      const message = '订阅文件正在初始化，请稍后重试'
+      if (!initializationLogged) {
+        printBlue(message)
+        initializationLogged = true
+      }
+      // 避免播放器把提示当成一份更新成功的播放列表或节目单。
+      res.writeHead(503, {
+        'Content-Type': 'text/plain;charset=UTF-8',
+        'Access-Control-Allow-Origin': '*',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+        'Retry-After': '30',
+      })
+      res.end(message)
+      return
+    }
+    if (error) {
+      printRed("文件获取失败")
+      console.log(error)
+    }
     if (interfaceObj.content == null) {
       interfaceObj.content = "获取失败"
     }
@@ -2025,6 +2053,9 @@ server.listen(port, async () => {
   } catch (error) {
     console.log(error)
     printRed("更新失败")
+  } finally {
+    // 更新失败或跳过也要结束初始化，避免一直掩盖缺文件的问题。
+    pendingSubscriptions.clear()
   }
 
   void refreshBuiltInSourcesAfterStartup()

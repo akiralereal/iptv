@@ -10,7 +10,8 @@
  */
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { format } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -36,13 +37,29 @@ process.env.mport = String(PORT)
 process.env.mpass = PASS
 process.env.mblank = 'true'
 process.env.mbuiltInSourcesUrl = ''
+process.env.mexternalLogoIndex = ''
+process.env.menableLogoCache = 'false'
+process.env.menableEpgAggregation = 'false'
 process.env.NO_PROXY = process.env.no_proxy = '127.0.0.1,localhost'
 
-writeFileSync(join(DATA_DIR, 'external-sources.json'), JSON.stringify({ enabled: false, updateOnStartup: false, sources: [] }))
-// 空白模式启动的那一轮更新可能还没写盘，先放好最小的订阅与节目单
-writeFileSync(join(DATA_DIR, 'interface.txt'), '#EXTM3U\n#EXTINF:-1 tvg-name="测试台" group-title="测试",测试台\nhttp://example.com/1.m3u8\n')
-writeFileSync(join(DATA_DIR, 'interfaceTXT.txt'), '测试,#genre#\n测试台,http://example.com/1.m3u8\n')
-writeFileSync(join(DATA_DIR, 'playback.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<tv></tv>\n')
+writeFileSync(join(DATA_DIR, 'external-sources.json'), JSON.stringify({
+  enabled: true, updateOnStartup: true, sources: [{
+    id: 'test', enabled: true, mode: 'subscription', group: '测试',
+    parsedChannels: [{ name: '测试台', url: 'http://example.com/1.m3u8' }],
+  }],
+}))
+
+async function captureLogs(fn) {
+  const log = console.log
+  const lines = []
+  console.log = (...args) => lines.push(format(...args))
+  try {
+    await fn()
+    return lines.join('\n')
+  } finally {
+    console.log = log
+  }
+}
 
 function request(path, { method = 'GET', headers = {} } = {}) {
   return new Promise((resolve, reject) => {
@@ -90,8 +107,51 @@ const FROM_WEB = { Origin: 'http://192.168.31.144:5666' }
 console.log('订阅地址响应头回归测试')
 
 try {
+  // 暂停首轮源刷新，稳定复现文件还没生成时播放器连续拉取订阅的场景。
+  const { externalSourceManager } = await import('../utils/channelMerger.js')
+  let resume
+  const pending = new Promise(resolve => { resume = resolve })
+  externalSourceManager.updateAllSources = () => pending
   await import('../app.js')
   await waitForApp()
+
+  await check('首次生成期间只提示一次，订阅和 gzip 节目单均可稍后重试', async () => {
+    const logs = await captureLogs(async () => {
+      for (const path of [...PLAYLISTS, '/txt?relay=2', '/playback.xml', '/interface.m3u']) {
+        const response = await request(`/${PASS}${path}`, { headers: { 'Accept-Encoding': 'gzip' } })
+        assert.equal(response.status, 503, path)
+        assert.equal(response.headers['retry-after'], '30')
+        assert.equal(response.headers['cache-control'], 'no-store')
+        assert.equal(response.headers['content-type'], 'text/plain;charset=UTF-8')
+        assert.equal(response.headers['access-control-allow-origin'], '*')
+        assert.match(response.body.toString(), /正在初始化/)
+      }
+    })
+    assert.equal(logs.match(/正在初始化/g)?.length, 1)
+    assert.doesNotMatch(logs, /文件获取失败|ENOENT|\x1b\[31m/)
+  })
+
+  await check('初始化时仍可读已有文件，其他读取错误照常报告', async () => {
+    const file = join(DATA_DIR, 'playback.xml')
+    writeFileSync(file, '<tv></tv>')
+    assert.equal((await request(`/${PASS}/playback.xml`)).body.toString(), '<tv></tv>')
+    rmSync(file)
+    mkdirSync(file)
+    const logs = await captureLogs(() => request(`/${PASS}/playback.xml`))
+    assert.match(logs, /文件获取失败/)
+    assert.match(logs, /EISDIR/)
+    rmSync(file, { recursive: true })
+  })
+
+  await check('首轮生成后立即返回正常订阅', async () => {
+    resume([])
+    for (let i = 0; i < 100 && !existsSync(join(DATA_DIR, 'interface.txt')); i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    const response = await request(`/${PASS}/interface.m3u`)
+    assert.equal(response.status, 200)
+    assert.match(response.body.toString(), /测试台/)
+  })
 
   await check('★ 订阅与节目单正文带 Access-Control-Allow-Origin: *（issue #201）', async () => {
     for (const path of [...PLAYLISTS, '/playback.xml']) {
@@ -133,6 +193,13 @@ try {
       assert.equal(response.status, 403, path)
       assert.equal(response.headers['access-control-allow-origin'], undefined, path)
     }
+  })
+
+  await check('初始化结束后文件丢失仍报告错误', async () => {
+    rmSync(join(DATA_DIR, 'interfaceTXT.txt'))
+    const logs = await captureLogs(() => request(`/${PASS}/txt`))
+    assert.match(logs, /文件获取失败/)
+    assert.match(logs, /ENOENT/)
   })
 
   console.log(`\n全部通过 (${passed} 项)`)

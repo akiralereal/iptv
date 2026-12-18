@@ -13,7 +13,7 @@ export default {
   refreshConfigurable: false,
   refreshDescription: '自动管理：每 5 分钟刷新官方目录与媒体票据，并验证 HLS 正在产出；上游短暂失败时有限回退。',
   configSchema: [],
-  // 大连云 App 节目单，按频道号取；与取流只共用匿名令牌与 ticket 的纯计算（见 epg.js）
+  // 大连云 App 节目单，按频道号取；与取流共用匿名令牌获取流程，缓存独立（见 epg.js）
   epg,
 
   async fetch(_config, ctx = {}) {

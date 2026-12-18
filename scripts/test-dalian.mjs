@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
+import { fakeDalian, json } from './helpers/dalian-server.mjs'
+import { dalianRadioCatalog } from '../extractors/radio/dalian.js'
+import { createMediaSession } from '../extractors/dalian/auth.js'
 import dalian from '../extractors/dalian/index.js'
 import {
   buildChannelGroups,
@@ -8,8 +11,6 @@ import {
   normalizeChannels,
   officialStreamUrl,
   probeLive,
-  requestMediaToken,
-  ticketPlaintext,
 } from '../extractors/dalian/api.js'
 import { generateSm2KeyPair, sm2Decrypt, sm2Encrypt } from '../extractors/dalian/sm2.js'
 
@@ -32,36 +33,57 @@ await check('SM2 使用客户端所需 C1C2C3 格式并通过完整性校验', (
   assert.equal(sm2Decrypt(pair.privateKey, `04${tricky}`).toString('utf8'), '大连云')
 })
 
-await check('匿名媒体令牌交换加密四个参数并解密服务端响应', async () => {
+await check('电视目录使用动态参数与服务器时间，401 后仅换一次票，仍可解析原频道', async () => {
+  clearCache()
   const now = 1_700_000_000_000
-  const server = generateSm2KeyPair({ randomBytesImpl: fixedScalar(3n) })
-  const fetchImpl = async rawUrl => {
-    const url = new URL(rawUrl)
-    assert.equal(url.origin, 'https://wan-dlrm.dlrm.cn')
-    assert.equal(url.pathname, '/app/security/token')
-    const plain = Object.fromEntries(['type', 'key', 'secret', 'publicKey'].map(key => [
-      key, sm2Decrypt(server.privateKey, url.searchParams.get(key)).toString('utf8'),
-    ]))
-    assert.equal(plain.type, 'app')
-    assert.equal(plain.key, 'mediax-dev-app')
-    assert.equal(plain.secret, '367bde41-4eae-4c59-b151-47fc1ce83153')
-    assert.match(plain.publicKey, /^04[0-9a-f]{128}$/)
-    const data = sm2Encrypt(plain.publicKey, JSON.stringify({
-      type: 'app', token: 'app.test.123', timeout: now + 300_000, deltime: now + 600_000,
-    }), { randomBytesImpl: fixedScalar(4n) })
-    return { ok: true, status: 200, url: url.href, json: async () => ({ status: 0, data: `04${data}`, message: '操作成功' }) }
-  }
-  const auth = await requestMediaToken({
-    now, fetchImpl, serverPublicKey: server.publicKey, randomBytesImpl: fixedScalar(2n), timeoutMs: 1000,
-  })
-  assert.equal(auth.token, 'app.test.123')
-  assert.equal(auth.timeout, now + 300_000)
+  const serverTime = now - 720_000
+  const uuid = '2e80d3a1-b700-48de-8186-5f704308709f'
+  const liveUrl = `https://livepull.dlrm.cn/dlrm/${uuid}.m3u8?txSecret=${'a'.repeat(64)}&txTime=8FA8000E`
+  const fake = fakeDalian({ now: serverTime, channelsFn: ({ url, ticket }) => {
+    assert.equal(url.searchParams.get('type'), '1')
+    assert.equal(ticket.timestamp, serverTime)
+    if (ticket.token === 'app.test.1') return json({ status: 401 })
+    return json({ status: 0, data: { channels: [{ id: 7, siteID: 1, type: 1, name: '新闻综合频道', liveUrl }] } })
+  } })
+  const fetchImpl = async (url, init) => url === liveUrl
+    ? { ok: true, url, text: async () => `#EXTM3U\n#EXTINF:2.4,\n${uuid}-123.ts\n` }
+    : fake.fetchImpl(url, init)
+  const { groups } = await dalian.fetch({}, { fetchImpl, now })
+  assert.equal(groups[0].dataList[0].deferredRef, 'dalian-7')
+  assert.equal((await dalian.resolve('dalian-7', { fetchImpl, now })).url, liveUrl)
+  assert.equal(fake.tokenCalls().length, 2)
+  clearCache()
 })
 
-await check('票据时间与当前客户端一致向前校正三小时', () => {
-  assert.deepEqual(JSON.parse(ticketPlaintext('app.test', 1_700_000_000_000)), {
-    token: 'app.test', timestamp: 1_700_010_800_000, secret: '367bde41-4eae-4c59-b151-47fc1ce83153',
-  })
+await check('签发失败时保留上游原因，不缓存失败结果', async () => {
+  const now = 1_700_000_000_000
+  const fake = fakeDalian({ now, channelsFn: () => json({ status: 0 }) })
+  const session = createMediaSession()
+  const fetchImpl = (url, init) => new URL(url).pathname === '/app/security/token'
+    ? json({ status: 400, message: '非法请求token签发失败' })
+    : fake.fetchImpl(url, init)
+  await assert.rejects(session.get('channels', { type: '1' }, { now, fetchImpl }), /非法请求token签发失败/)
+  const result = await session.get('channels', { type: '1' }, { now, fetchImpl: fake.fetchImpl })
+  assert.equal(result.status, 0)
+})
+
+await check('动态参数先于令牌到期时提前换票', async () => {
+  const now = 1_700_000_000_000
+  const fake = fakeDalian({ now, expire: 60, channelsFn: () => json({ status: 0 }) })
+  const session = createMediaSession()
+  for (const elapsed of [0, 20_000, 35_000]) {
+    await session.get('channels', { type: '1' }, { now: now + elapsed, fetchImpl: fake.fetchImpl })
+  }
+  assert.equal(fake.tokenCalls().length, 2)
+})
+
+await check('广播通过同一套动态票据取二类频道', async () => {
+  const liveUrl = 'https://livepull.dlrm.cn/dlrm/example.m3u8'
+  const fake = fakeDalian({ now: Date.now(), channelsFn: ({ url }) => {
+    assert.equal(url.searchParams.get('type'), '2')
+    return json({ status: 0, data: { channels: [{ id: 11, siteID: 1, type: 2, liveUrl }] } })
+  } })
+  assert.equal((await dalianRadioCatalog(fake.fetchImpl)).get('11'), liveUrl)
 })
 
 await check('只接受官方 CDN、固定 UUID HLS 路径和未过期腾讯签名', () => {

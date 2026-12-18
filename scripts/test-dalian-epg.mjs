@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 大连云官方节目单回归测试（全离线）：匿名 SM2 令牌与 ticket 头、按天取、时刻还原与机器时区无关、
+ * 大连云官方节目单回归测试（全离线）：匿名 SM2 令牌与 ticketV2 头、按天取、时刻还原与机器时区无关、
  * 预告与重叠处理、错误路径，以及节目单频道与模块实际发出的频道一一对应。
  *
  * 服务端用自造的 SM2 密钥对扮演（真密钥只在服务端），夹具按 2026-09-25 实测响应裁剪，
@@ -13,18 +13,14 @@
 import assert from 'node:assert/strict'
 
 import dalianEpg, { CHANNELS, EPG_API, clearCache, parseProgrammes, shanghaiDayStart } from '../extractors/dalian/epg.js'
-import { SERVER_PUBLIC_KEY, buildTicket, ticketPlaintext } from '../extractors/dalian/auth.js'
+import { fakeDalian, json } from './helpers/dalian-server.mjs'
 import * as dalianApi from '../extractors/dalian/api.js'
-import { generateSm2KeyPair, sm2Decrypt, sm2Encrypt } from '../extractors/dalian/sm2.js'
 import { getModule, validateModule } from '../extractors/registry.js'
 import { channelXml, providerProgrammes, shanghaiDays, xmltvTime } from '../utils/epgXmltv.js'
 
 let passed = 0
 const check = (name, fn) => { fn(); passed++; console.log(`  ✅ ${name}`) }
 const checkAsync = async (name, fn) => { await fn(); passed++; console.log(`  ✅ ${name}`) }
-
-const fixedScalar = value => () => Buffer.from(value.toString(16).padStart(64, '0'), 'hex')
-const SERVER = generateSm2KeyPair({ randomBytesImpl: fixedScalar(3n) })
 
 // 2026-09-25 10:00（上海）
 const NOW = Date.parse('2026-09-25T02:00:00Z')
@@ -57,47 +53,10 @@ const body = programs => ({ status: 0, data: { sysTime: NOW, channels: null, pro
 const UNAUTHORIZED = { status: 401, data: null, message: '请求未授权' }
 const MISSING_DATE = { status: 400, data: null, message: '缺少必要的请求参数: date' }
 
-const json = (payload, status = 200) => new Response(JSON.stringify(payload), {
-  status, headers: { 'content-type': 'application/json;charset=UTF-8' },
+const fakeServer = (options = {}) => fakeDalian({
+  now: NOW, programsFn: () => json(body(NEWS_0925)), ...options,
 })
-
-// 客户端发出的密文不带 04 前缀（与官方客户端一致）；sm2Decrypt 会先剥一个开头的 04，
-// C1.x 恰好以 04 开头时（1/256）就剥错，所以服务端这边补上前缀再解
-const serverDecrypt = cipher => sm2Decrypt(SERVER.privateKey, `04${cipher}`).toString('utf8')
-
-/** 扮演大连云服务端：解开四个加密参数下发令牌，节目单请求解开 ticket 交给 programsFn。 */
-function fakeServer({ tokens = ['app.test.1', 'app.test.2', 'app.test.3'], timeout = NOW + 300_000, programsFn } = {}) {
-  const calls = []
-  let issued = 0
-  const fetchImpl = async (rawUrl, init = {}) => {
-    const url = new URL(String(rawUrl))
-    const call = { url, init }
-    calls.push(call)
-    if (url.origin === 'https://wan-dlrm.dlrm.cn' && url.pathname === '/app/security/token') {
-      const plain = Object.fromEntries(['type', 'key', 'secret', 'publicKey'].map(key => [
-        key, serverDecrypt(url.searchParams.get(key)),
-      ]))
-      assert.deepEqual({ ...plain, publicKey: undefined }, {
-        type: 'app', key: 'mediax-dev-app', secret: '367bde41-4eae-4c59-b151-47fc1ce83153', publicKey: undefined,
-      })
-      const token = tokens[Math.min(issued++, tokens.length - 1)]
-      const data = sm2Encrypt(plain.publicKey, JSON.stringify({ type: 'app', token, timeout, deltime: timeout + 300_000 }))
-      return json({ status: 0, data: `04${data}`, message: '操作成功' })
-    }
-    if (`${url.origin}${url.pathname}` === EPG_API) {
-      call.ticket = JSON.parse(serverDecrypt(init.headers.ticket))
-      return (programsFn || (() => json(body(NEWS_0925))))(call)
-    }
-    throw new Error(`意外请求 ${url.href}`)
-  }
-  return {
-    fetchImpl,
-    calls,
-    tokenCalls: () => calls.filter(call => call.url.pathname === '/app/security/token'),
-    programCalls: () => calls.filter(call => call.url.pathname === '/app/tv/programs'),
-  }
-}
-const opts = (fake, extra = {}) => ({ fetchImpl: fake.fetchImpl, now: NOW, serverPublicKey: SERVER.publicKey, ...extra })
+const opts = (fake, extra = {}) => ({ fetchImpl: fake.fetchImpl, now: NOW, ...extra })
 
 console.log(`大连云节目单测试（TZ=${process.env.TZ || '系统默认'}）`)
 
@@ -149,7 +108,7 @@ check('回显的 date 不是这一天的行不收；全对不上、结构或状�
   assert.throws(() => parseProgrammes(null, DAY), /格式异常/)
 })
 
-await checkAsync('先匿名换令牌，再带 ticket（令牌 + 校正时间）按频道号与上海零点取；令牌缓存复用', async () => {
+await checkAsync('先匿名换令牌，再带 ticketV2（令牌 + 校正时间）按频道号与上海零点取；令牌缓存复用', async () => {
   clearCache()
   const fake = fakeServer()
   const programmes = await dalianEpg.programmes('7', '20260925', opts(fake))
@@ -161,7 +120,8 @@ await checkAsync('先匿名换令牌，再带 ticket（令牌 + 校正时间）�
   assert.equal(call.url.searchParams.get('date'), '1790265600000')
   assert.equal(call.init.headers.source, 'APP')
   assert.match(call.init.headers['User-Agent'], /^DalianCloud\//)
-  assert.deepEqual(call.ticket, JSON.parse(ticketPlaintext('app.test.1', NOW)))
+  assert.equal(call.url.origin + call.url.pathname, EPG_API)
+  assert.deepEqual(call.ticket, { token: 'app.test.1', timestamp: NOW, secret: 'dynamic-1' })
   assert.equal(call.init.redirect, 'manual')
   assert.ok(call.init.signal instanceof AbortSignal)
 
@@ -211,7 +171,7 @@ await checkAsync('没排的日子返回空；换令牌失败、HTTP、跳转、�
     await assert.rejects(dalianEpg.programmes('7', '20260925', opts(fakeServer({ programsFn: respond }))), pattern)
   }
   clearCache()
-  const badToken = { fetchImpl: async () => json({ status: 500, data: null, message: '服务繁忙' }), now: NOW, serverPublicKey: SERVER.publicKey }
+  const badToken = { fetchImpl: async () => json({ status: 500, data: null, message: '服务繁忙' }), now: NOW }
   await assert.rejects(dalianEpg.programmes('7', '20260925', badToken), /服务繁忙/)
   clearCache()
   await assert.rejects(dalianEpg.programmes('7', '20260925', opts(fakeServer({ timeout: NOW - 1 }))), /无效或已过期/)
@@ -232,15 +192,13 @@ await checkAsync('经公共件取今天 + 明天：一次令牌、每天一次�
   clearCache()
   const days = shanghaiDays(Date.now(), 2)
   const fake = fakeServer({
-    timeout: Date.now() + 300_000,
+    now: Date.now(), timeout: Date.now() + 300_000,
     programsFn: call => {
       const date = Number(call.url.searchParams.get('date'))
       return json(body([row(7, 1, '转播中央台新闻联播', 39600000, 41400000, 3, date), row(7, 2, '深夜剧场', 55800000, 57599000, 1, date)]))
     },
   })
-  // 公共件只传 fetchImpl / timeoutMs；换上自造的服务端公钥另包一层
-  const provider = { ...dalianEpg, programmes: (key, day, options) => dalianEpg.programmes(key, day, { ...options, serverPublicKey: SERVER.publicKey }) }
-  const programmes = await providerProgrammes(provider, '7', { fetchImpl: fake.fetchImpl })
+  const programmes = await providerProgrammes(dalianEpg, '7', { fetchImpl: fake.fetchImpl })
   assert.equal(fake.tokenCalls().length, 1)
   assert.deepEqual(fake.programCalls().map(call => Number(call.url.searchParams.get('date'))).sort(), days.map(shanghaiDayStart))
   assert.equal(programmes.length, 4)
@@ -267,16 +225,12 @@ check('节目单频道与模块实际发出的频道一一对应（ref、显示�
   assert.ok(dalianEpg.channels().every(channel => channel.ref === `dalian-${channel.key}`), 'key 就是 ref 里的频道号')
 })
 
-check('模块挂上节目单且通过注册表校验；令牌与 ticket 与取流共用同一份', () => {
+check('模块挂上节目单且通过注册表校验', () => {
   const module = getModule('dalian')
   assert.equal(module.epg, dalianEpg)
   assert.equal(module.capabilities.epg, true)
   assert.equal(dalianEpg.days, 2)
   assert.doesNotThrow(() => validateModule(module))
-  assert.equal(dalianApi.ticketPlaintext, ticketPlaintext)
-  // 生产 ticket 用内置的服务端公钥
-  assert.match(buildTicket('app.test', NOW), /^[0-9a-f]+$/)
-  assert.match(SERVER_PUBLIC_KEY, /^04[0-9A-F]{128}$/)
 })
 
 console.log(`\n全部通过：${passed} ✅`)

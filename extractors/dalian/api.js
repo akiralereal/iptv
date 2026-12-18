@@ -1,19 +1,12 @@
 /** 大连云当前公开客户端的电视目录、匿名媒体票据与腾讯云 HLS 地址。 */
 import fetch from 'node-fetch'
-import {
-  API_BASE, API_HOST, API_ORIGIN, APP_VERSION, UA, buildTicket, buildTokenRequest, decodeTokenPayload,
-  httpFailureText,
-} from './auth.js'
-
-// 令牌与 ticket 是纯计算，挪到 auth.js 与节目单共用；这里照旧导出，原有调用方不用改
-export { ticketPlaintext } from './auth.js'
+import { API_ORIGIN, UA, createMediaSession } from './auth.js'
 
 const STREAM_HOST = 'livepull.dlrm.cn'
 const RESOURCE_HOST = 'nginx-dlrm.dlrm.cn'
 const CATALOG_TTL_MS = 5 * 60 * 1000
 const STALE_TTL_MS = 30 * 60 * 1000
 const RETRY_TTL_MS = 60 * 1000
-const TOKEN_SAFETY_MS = 30 * 1000
 
 // IDs and names are fixed to the formal TV services exposed by the current official app.
 // A whitelist keeps test/dev rooms, temporary events, radio and any future shopping service out.
@@ -24,8 +17,7 @@ const FORMAL_TV = new Map([
 ])
 const FORMAL_TV_ORDER = new Map([...FORMAL_TV.keys()].map((id, index) => [id, index]))
 
-let authCache = null
-let authPending = null
+const session = createMediaSession()
 let catalogCache = null
 let catalogPending = null
 
@@ -71,10 +63,6 @@ export function normalizeChannels(payload, now = Date.now()) {
   return output.sort((left, right) => FORMAL_TV_ORDER.get(left.id) - FORMAL_TV_ORDER.get(right.id))
 }
 
-function commonHeaders(extra = {}) {
-  return { Accept: 'application/json', 'User-Agent': UA, ...extra }
-}
-
 async function timedFetch(url, options = {}, timeoutMs = 10000, fetchImpl = fetch) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -86,57 +74,16 @@ async function timedFetch(url, options = {}, timeoutMs = 10000, fetchImpl = fetc
   } finally { clearTimeout(timer) }
 }
 
-async function readJson(response) {
-  if (!response?.ok) throw new Error(httpFailureText(response?.status))
-  try { return await response.json() }
-  catch { throw new Error('上游没有返回有效 JSON') }
-}
-
-function assertResponseUrl(response, hostname, pathname) {
+function assertResponseUrl(response, hostname) {
   const url = exactHttpsUrl(response?.url, hostname)
-  if (!url || (pathname && url.pathname !== pathname)) throw new Error('上游响应被重定向到非官方地址')
+  if (!url) throw new Error('上游响应被重定向到非官方地址')
   return url
 }
 
-/** Perform the same anonymous key exchange published in the current Android client. */
-export async function requestMediaToken(options = {}) {
-  const fetchImpl = options.fetchImpl || fetch
-  const { url: endpoint, keyPair } = buildTokenRequest(options)
-  const response = await timedFetch(endpoint, { headers: commonHeaders() }, options.timeoutMs, fetchImpl)
-  assertResponseUrl(response, API_HOST, '/app/security/token')
-  const payload = await readJson(response)
-  const { token, timeout } = decodeTokenPayload(payload, keyPair, options.now ?? Date.now())
-  return { token, timeout, keyPair }
-}
-
-async function mediaAuth(options = {}) {
-  const now = Number(options.now ?? Date.now())
-  if (authCache?.timeout > now + TOKEN_SAFETY_MS) return authCache
-  if (!authPending) {
-    authPending = requestMediaToken(options)
-      .then(value => { authCache = value; return value })
-      .finally(() => { authPending = null })
-  }
-  return authPending
-}
-
 async function requestCatalog(options = {}) {
-  const now = Number(options.now ?? Date.now())
-  const auth = await mediaAuth(options)
-  const endpoint = new URL('tv/channels', API_BASE)
-  endpoint.search = new URLSearchParams({
-    siteID: '1', type: '1', appID: '1', siteId: '1', curVersions: '2', appVersion: APP_VERSION,
-    longitude: '0', latitude: '0', location: '', deviceId: 'iptv-dalian-extractor',
-  })
-  if (endpoint.hostname !== API_HOST) throw new Error('电视频道接口域名异常')
-  const ticket = buildTicket(auth.token, now)
-  const response = await timedFetch(endpoint, {
-    headers: commonHeaders({ ticket, source: 'APP' }),
-  }, options.timeoutMs, options.fetchImpl || fetch)
-  assertResponseUrl(response, API_HOST, '/app/tv/channels')
-  const payload = await readJson(response)
+  const payload = await session.get('channels', { type: '1' }, options)
   if (Number(payload?.status) !== 0) throw new Error(payload?.message || `频道目录状态 ${payload?.status}`)
-  return normalizeChannels(payload, now)
+  return normalizeChannels(payload, options.now ?? Date.now())
 }
 
 function officialSegmentUrl(raw, manifestUrl) {
@@ -230,8 +177,7 @@ export async function resolveChannel(ref, ctx = {}) {
 }
 
 export function clearCache() {
-  authCache = null
-  authPending = null
+  session.clear()
   catalogCache = null
   catalogPending = null
 }

@@ -1,5 +1,5 @@
-/** 海南网络广播电视台：定时同步七套频道，播放时换取短效签名 HLS。 */
-import { buildChannels, clearCache, fetchChannelList, primeChannelCache, resolveChannel } from './api.js'
+/** 海南网络广播电视台：固定七套频道，播放时换取短效签名 HLS。 */
+import { buildChannels, clearCache, resolveChannel } from './api.js'
 import epg from './epg.js'
 
 export default {
@@ -15,19 +15,15 @@ export default {
   outputGroupName: '海南',
   defaultRefreshMinutes: 240,
   refreshConfigurable: false,
-  refreshDescription: '自动管理：频道列表每 240 分钟刷新；播放时按频道换取签名地址，最多复用 90 分钟。',
+  refreshDescription: '自动管理：频道固定七套；播放时按频道换取签名地址，最多复用 90 分钟。',
 
   configSchema: [],
-  // 官网节目单，按频道表里的 id 取今天；与取流链路互不依赖（见 epg.js）
+  // 官网节目单，按频道表里的 id 取今天和明天；与取流链路互不依赖（见 epg.js）
   epg,
 
-  async fetch(_config, ctx = {}) {
-    // 不传 ctx.timeoutMs（通用 10 秒）：这个接口常要 12～13 秒，等 CHANNEL_LIST_TIMEOUT_MS（见 api.js）
-    const rows = await fetchChannelList({ fetchImpl: ctx.fetchImpl })
-    primeChannelCache(rows, ctx.now ?? Date.now())
-    const channels = buildChannels(rows)
-    if (!channels.length) throw new Error('海南网台接口成功，但没有找到七套正式电视频道（官网可能已改版）')
-    return { groups: [{ name: '海南电视台', dataList: channels }], meta: { skipped: [], warnings: [] } }
+  // 不发请求：频道表固定在 channels.js（官网频道接口 2026-12-19 改版，见 api.js），取流在播放时做
+  async fetch() {
+    return { groups: [{ name: '海南电视台', dataList: buildChannels() }], meta: { skipped: [], warnings: [] } }
   },
 
   claimsRef: ref => /^hnntv-\d{1,3}$/.test(String(ref || '')),

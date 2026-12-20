@@ -270,4 +270,65 @@ check('只保留：被排除空的分组不再占用分组名', () => {
   assert.equal(collectGroupConflicts(mixed(), cfg({ customGroups: [{ name: '第三方' }] })).length, 1)
 })
 
-console.log(`\n全部通过：${passed}/30 ✅`)
+// ── 屏蔽规则的来源范围（2026-12-20 Telegram 群）───────────────────────────
+// 两个源里都有同名台、只想挡其中一个源的：规则带 sources 只管这些来源，不带 = 全部来源（老规则不变）。
+console.log('\n屏蔽规则的来源范围')
+
+check('来源范围：不带 sources 的老规则照旧管全部来源', () => {
+  const out = keepNames({ hiddenRules: [{ value: 'CCTV1', mode: 'contains' }] })
+  assert.ok(!out.includes('CCTV1') && !out.includes('CCTV1综合'))
+  assert.deepEqual(normalizeHiddenRules([{ value: 'a', mode: 'exact', sources: [] }]), [{ value: 'a', mode: 'exact' }])
+})
+
+check('来源范围：带 sources 只挡范围内的源，别的源里同名的照常保留', () => {
+  const out = keepNames({ hiddenRules: [{ value: 'CCTV1', mode: 'contains', sources: ['ext:third'] }] })
+  assert.ok(!out.includes('CCTV1'), '范围内的必须挡掉')
+  assert.ok(out.includes('CCTV1综合'), '咪咕里名字也命中，但不在范围内，不该挡')
+  assert.equal(out.length, allMixed.length - 1)
+})
+
+check('来源范围：多源频道有一个来源不在范围内就不挡；没有来源标记的频道不挡', () => {
+  const one = keepNames({ hiddenRules: [{ value: '双源台', mode: 'exact', sources: ['ext:third'] }] })
+  assert.ok(one.includes('双源台'))
+  const both = keepNames({ hiddenRules: [{ value: '双源台', mode: 'exact', sources: ['ext:third', 'migu'] }] })
+  assert.ok(!both.includes('双源台'))
+  const legacy = keepNames({ hiddenRules: [{ value: '无源标记', mode: 'exact', sources: ['ext:third'] }] })
+  assert.ok(legacy.includes('无源标记'))
+  assert.equal(matchHiddenRule(['无源标记'], [{ value: '无源标记', sources: ['ext:third'] }]), null, '不传来源时带范围的规则不命中')
+})
+
+check('来源范围：只会收窄不会放宽——范围写坏的规则整条丢弃，范围里的源没了就什么都不挡', () => {
+  for (const bad of [[''], [null, 3], 'ext:third', {}]) {
+    assert.deepEqual(normalizeHiddenRules([{ value: 'CCTV', sources: bad }]), [], `没丢弃: ${JSON.stringify(bad)}`)
+  }
+  assert.deepEqual(keepNames({ hiddenRules: [{ value: '台', mode: 'contains', sources: ['ext:deleted'] }] }), allMixed)
+})
+
+check('来源范围：同名同模式、范围不同的规则可以并存，范围相同的去重（不看顺序）', () => {
+  const list = normalizeHiddenRules([
+    { value: 'CCTV1', mode: 'exact', sources: ['ext:third', 'migu'] },
+    { value: 'cctv1', mode: 'exact', sources: ['migu', 'ext:third', 'migu'] },
+    { value: 'CCTV1', mode: 'exact', sources: ['ext:other'] },
+  ])
+  assert.deepEqual(list, [
+    { value: 'CCTV1', mode: 'exact', sources: ['ext:third', 'migu'] },
+    { value: 'CCTV1', mode: 'exact', sources: ['ext:other'] },
+  ])
+})
+
+check('来源范围：重命名后的名字也认；被挡空的分组不再占用分组名', () => {
+  const renamed = keepNames({
+    hiddenRules: [{ value: 'TVB Jade', mode: 'exact', sources: ['ext:third'] }],
+    channelRenameMap: { '第三方::ext-t1': 'TVB Jade' },
+  })
+  assert.ok(!renamed.includes('TVB Jade') && !renamed.includes('翡翠台') && renamed.includes('明珠台'))
+  const c = cfg({ hiddenRules: [{ value: '台', mode: 'contains', sources: ['ext:third'] }], customGroups: [{ name: '第三方' }] })
+  assert.deepEqual(collectGroupConflicts(mixed(), c), [])
+})
+
+check('来源范围：只保留规则不认单条规则上的 sources（范围只看 keepRuleSources）', () => {
+  const out = keepNames({ keepRules: [{ value: '翡翠台', mode: 'exact', sources: ['ext:other'] }], keepRuleSources: ['ext:third'] })
+  assert.ok(out.includes('翡翠台') && !out.includes('明珠台'))
+})
+
+console.log(`\n全部通过：${passed}/37 ✅`)

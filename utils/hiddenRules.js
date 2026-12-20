@@ -14,6 +14,14 @@
 // 均大小写不敏感。命中即隐藏，不分先后（与关键字分组的「首条命中胜」不同：
 // 那边要决定归到哪个组，这边只有隐藏 / 不隐藏两种结果，无需排序语义）。
 //
+// 屏蔽规则还可以带 sources（来源范围，2026-12-20 Telegram 群提出）：{ value, mode, sources: ['ext:xx', 'migu', …] }
+//   - 不带 / 空数组 = 管全部来源（老规则都是这样，行为不变）。
+//   - 带了 = 只挡这些来源里的同名频道。别的源里也有同名台、只想挡其中一个源的，以前没办法
+//     （逐条隐藏绑地址，源换址就失效）。判法与只保留规则、按档禁用源一致：频道的**所有**来源
+//     都在范围内才挡；没有来源标记的频道（旧 interface.txt）不挡。
+//   - 范围只会收窄、绝不放宽：写了 sources 但里面没有一个合法值的规则整条丢弃，不当成「全部来源」；
+//     范围里的源被删了，这条规则就什么都不挡，也不会变成挡全部。
+//
 // 安全底线：value 为空的规则**永不命中**。'' 会让 includes('') 恒为真，
 // 一条手滑存下的空规则将清空整份播放列表——这是本模块最危险的失败模式，
 // 由 test-hidden-rules.mjs 钉死。
@@ -30,10 +38,16 @@ export function normalizeHiddenRules(rules) {
     const value = typeof raw.value === 'string' ? raw.value.trim() : ''
     if (!value) continue                                   // 空规则一律丢弃，绝不允许落盘
     const mode = raw.mode === 'exact' ? 'exact' : 'contains'
-    const key = `${mode}\n${value.toLowerCase()}`
-    if (seen.has(key)) continue                            // 同模式同值只留一条
+    // 来源范围：没写 / 空数组 = 全部来源。写了却规整不出任何合法来源的（手改写坏了）整条丢弃——
+    // 留下它就等于把一条本来只管几个源的规则放宽成管全部，宁可不挡。
+    const hasSources = raw.sources !== undefined && raw.sources !== null
+      && !(Array.isArray(raw.sources) && raw.sources.length === 0)
+    const sources = hasSources ? normalizeRuleSources(raw.sources).sort() : []
+    if (hasSources && sources.length === 0) continue
+    const key = `${mode}\n${value.toLowerCase()}\n${sources.join('\n')}`
+    if (seen.has(key)) continue                            // 同模式同值同范围只留一条
     seen.add(key)
-    out.push({ value, mode })
+    out.push(sources.length ? { value, mode, sources } : { value, mode })
   }
   return out
 }
@@ -43,9 +57,10 @@ export function normalizeHiddenRules(rules) {
  * 任一命中即隐藏：用户可能是照着界面上改过的名字配的规则，也可能是照着源里的原名配的。
  * @param {string[]} names
  * @param {Array} rules 未规整的原始规则数组（内部自行规整，调用方无需预处理）
- * @returns {{value: string, mode: string}|null} 命中的那条规则，用于界面标注「按规则隐藏」
+ * @param {string[]} [sourceIds] 该频道的来源；带来源范围的规则靠它判断管不管这个频道，不传则这类规则一律不命中
+ * @returns {{value: string, mode: string, sources?: string[]}|null} 命中的那条规则，用于界面标注「按规则隐藏」
  */
-export function matchHiddenRule(names, rules) {
+export function matchHiddenRule(names, rules, sourceIds) {
   const list = normalizeHiddenRules(rules)
   if (list.length === 0) return null
 
@@ -54,7 +69,10 @@ export function matchHiddenRule(names, rules) {
     .map(name => name.trim().toLowerCase())
   if (candidates.length === 0) return null
 
+  const ids = Array.isArray(sourceIds) ? sourceIds : []
   for (const rule of list) {
+    // 带来源范围的规则：频道的所有来源都在范围内才管（多源提供的同一频道，有一个来源不在范围内就不挡）
+    if (rule.sources && !(ids.length > 0 && ids.every(id => rule.sources.includes(id)))) continue
     const needle = rule.value.toLowerCase()
     const hit = rule.mode === 'exact'
       ? candidates.some(name => name === needle)
@@ -95,7 +113,8 @@ export function normalizeRuleSources(sources) {
  * @returns {null | ((names: string[], sourceIds: string[]) => boolean)} true = 该频道被排除
  */
 export function createKeepFilter(keepRules, keepRuleSources) {
-  const rules = normalizeHiddenRules(keepRules)
+  // 只保留规则的来源范围是整组共用的 keepRuleSources，单条规则上的 sources 不认（手改带上了也当没写）
+  const rules = normalizeHiddenRules(keepRules).map(({ value, mode }) => ({ value, mode }))
   const scope = new Set(normalizeRuleSources(keepRuleSources))
   if (rules.length === 0 || scope.size === 0) return null
   return (names, sourceIds) => {

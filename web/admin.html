@@ -3032,6 +3032,24 @@
         .channel-search-rule-link span { color: var(--ui-accent); }
         /* 从「已隐藏」栏或搜索结果点进规则弹窗时，标出是哪一条 */
         .rule-card-focus { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+        /* 屏蔽规则「管哪些来源」：中性小按钮（黑白灰），限定了来源的那条边框和字实一点；点开在规则卡片里就地展开来源清单 */
+        .rule-scope-chip { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; max-width: 210px; min-height: 30px; padding: 0 10px; border: 1px solid var(--ui-line); border-radius: 999px; background: var(--ui-surface-soft); color: var(--ui-text-secondary); font: inherit; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; }
+        .rule-scope-chip:hover { color: var(--ui-text); border-color: var(--ui-line-strong); background: var(--ui-surface-strong); }
+        .rule-scope-chip .rule-scope-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .rule-scope-chip .rule-scope-chip-caret { flex: 0 0 auto; color: var(--ui-subtle); font-size: 12px; }
+        .rule-scope-chip.scoped { color: var(--ui-text); border-color: var(--ui-line-strong); background: var(--ui-surface); font-weight: 600; }
+        .rule-scope-chip.open { border-color: var(--ui-text-secondary); }
+        .rule-scope-editor { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--ui-line); border-radius: 10px; background: var(--ui-surface-soft); }
+        .rule-scope-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ui-text); }
+        .rule-scope-modes label, .rule-scope-list label { display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+        .rule-scope-editor input[type="radio"], .rule-scope-editor input[type="checkbox"] { width: auto; flex: 0 0 auto; margin: 0; }
+        .rule-scope-list { max-height: 150px; overflow-y: auto; margin-top: 8px; padding: 4px 10px; border: 1px solid var(--ui-line); border-radius: 8px; background: var(--ui-surface); }
+        .rule-scope-list label { padding: 3px 0; font-size: 13px; color: var(--ui-text); }
+        .rule-scope-list .rule-scope-name { flex: 1; min-width: 0; text-align: left; word-break: break-all; }
+        .rule-scope-list .rule-scope-meta { flex-shrink: 0; font-size: 12px; color: var(--ui-subtle); }
+        .rule-scope-foot { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .rule-scope-foot .rule-scope-summary { flex: 1 1 200px; min-width: 0; font-size: 12px; color: var(--ui-subtle); word-break: break-all; }
+        .rule-scope-new { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--ui-text-secondary); }
         .my-playlist-detail-header {
             min-height: 0;
             flex-shrink: 0;
@@ -4418,7 +4436,7 @@
                     按<strong>名字</strong>屏蔽，命中的频道不会进播放列表。和逐条「隐藏」的区别：隐藏绑的是频道 ID，
                     源换个地址 ID 就变、那条隐藏会失效；规则只看名字，<strong>源换址、频道每天重建都照样生效</strong>。
                 </p>
-                <p style="color: var(--ui-subtle); font-size: 12px; margin-bottom: 14px;">只影响当前配置档，删掉规则即恢复。</p>
+                <p style="color: var(--ui-subtle); font-size: 12px; margin-bottom: 14px;">只影响当前配置档，删掉规则即恢复。每条规则默认管全部来源；别的源里也有同名台、只想挡其中一个源的，点规则右边的「全部来源」改。</p>
             </div>
 
             <div id="ruleKeepIntro" style="display:none;">
@@ -4443,6 +4461,14 @@
                         <option value="exact">整名相同</option>
                     </select>
                     <button class="btn btn-primary" onclick="addHiddenRule()" style="min-height: 42px;">添加</button>
+                </div>
+                <!-- 新规则管哪些来源：只在「屏蔽」标签显示（只保留规则的来源范围在上面整组勾） -->
+                <div id="hiddenRuleNewScope">
+                    <div class="rule-scope-new">
+                        <span>管哪些来源：</span>
+                        <button type="button" class="rule-scope-chip" id="hiddenRuleNewScopeChip" onclick="toggleNewRuleScope()"></button>
+                    </div>
+                    <div id="hiddenRuleNewScopeBox"></div>
                 </div>
                 <div id="hiddenRulePreview" style="font-size: 12px; color: var(--ui-subtle); margin-top: 8px; min-height: 18px;"></div>
             </div>
@@ -8863,17 +8889,38 @@
                 const value = typeof raw.value === 'string' ? raw.value.trim() : '';
                 if (!value) continue;
                 const mode = raw.mode === 'exact' ? 'exact' : 'contains';
-                const key = mode + '\n' + value.toLowerCase();
+                // 来源范围：没写 / 空 = 全部来源；写了却没有一个合法来源的整条丢弃（只收窄、不放宽，同服务端）
+                const hasSources = raw.sources !== undefined && raw.sources !== null
+                    && !(Array.isArray(raw.sources) && raw.sources.length === 0);
+                const sources = hasSources ? normalizeRuleSourcesClient(raw.sources).sort() : [];
+                if (hasSources && sources.length === 0) continue;
+                const key = mode + '\n' + value.toLowerCase() + '\n' + sources.join('\n');
                 if (seen.has(key)) continue;
                 seen.add(key);
-                out.push({ value, mode });
+                out.push(sources.length ? { value, mode, sources } : { value, mode });
             }
             return out;
         }
 
-        function hiddenRuleHits(rule, names) {
+        function normalizeRuleSourcesClient(sources) {
+            if (!Array.isArray(sources)) return [];
+            const out = [];
+            for (const id of sources) {
+                const v = typeof id === 'string' ? id.trim() : '';
+                if (v && !out.includes(v)) out.push(v);
+            }
+            return out;
+        }
+
+        // sourceIds：该频道的来源。带来源范围的规则只管「所有来源都在范围内」的频道（同只保留规则、按档禁用源）；
+        // 不带范围的规则不看它。只保留规则没有单条范围（keepRulesOf 已去掉），调用时不必传。
+        function hiddenRuleHits(rule, names, sourceIds) {
             const value = typeof rule?.value === 'string' ? rule.value.trim().toLowerCase() : '';
             if (!value) return false;
+            if (Array.isArray(rule.sources) && rule.sources.length) {
+                const ids = Array.isArray(sourceIds) ? sourceIds : [];
+                if (!(ids.length > 0 && ids.every(id => rule.sources.includes(id)))) return false;
+            }
             return (Array.isArray(names) ? names : [names])
                 .filter(n => typeof n === 'string' && n.trim())
                 .map(n => n.trim().toLowerCase())
@@ -8888,7 +8935,7 @@
             for (const group of (myPlaylistOriginalData || [])) {
                 for (const ch of (group.channels || [])) {
                     const renamed = myPlaylistConfig.channelRenameMap?.[`${group.name}::${ch.id}`];
-                    if (hiddenRuleHits(rule, [ch.name, renamed])) out.push({ group: group.name, name: renamed || ch.name });
+                    if (hiddenRuleHits(rule, [ch.name, renamed], ch.sourceIds)) out.push({ group: group.name, name: renamed || ch.name });
                 }
             }
             return out;
@@ -8900,16 +8947,8 @@
         // 频道的所有来源都在勾选范围内才管（与按档禁用源同一判法）；屏蔽规则优先。
         let ruleTab = 'block';
 
-        function keepRulesOf() { return normalizeHiddenRulesClient(myPlaylistConfig.keepRules); }
-        function keepSourcesOf() {
-            const list = Array.isArray(myPlaylistConfig.keepRuleSources) ? myPlaylistConfig.keepRuleSources : [];
-            const out = [];
-            for (const id of list) {
-                const v = typeof id === 'string' ? id.trim() : '';
-                if (v && !out.includes(v)) out.push(v);
-            }
-            return out;
-        }
+        function keepRulesOf() { return normalizeHiddenRulesClient(myPlaylistConfig.keepRules).map(({ value, mode }) => ({ value, mode })); }
+        function keepSourcesOf() { return normalizeRuleSourcesClient(myPlaylistConfig.keepRuleSources); }
         function channelInKeepScope(ch, scope) {
             const ids = Array.isArray(ch.sourceIds) ? ch.sourceIds : [];
             return scope.length > 0 && ids.length > 0 && ids.every(id => scope.includes(id));
@@ -8928,7 +8967,7 @@
                     const names = [ch.name, renamed];
                     const item = { group: group.name, name: renamed || ch.name };
                     if (!rules.some(r => hiddenRuleHits(r, names))) excluded.push(item);
-                    else if (!blockRules.some(r => hiddenRuleHits(r, names))) kept.push(item);
+                    else if (!blockRules.some(r => hiddenRuleHits(r, names, ch.sourceIds))) kept.push(item);
                 }
             }
             return { total, kept, excluded };
@@ -8966,7 +9005,7 @@
                     for (const ch of (group.channels || [])) {
                         const renamed = myPlaylistConfig.channelRenameMap?.[`${group.name}::${ch.id}`];
                         const names = [ch.name, renamed];
-                        const ruleIndex = blockRules.findIndex(r => hiddenRuleHits(r, names));
+                        const ruleIndex = blockRules.findIndex(r => hiddenRuleHits(r, names, ch.sourceIds));
                         const item = { group: group.name, name: renamed || ch.name, channel: ch, ruleIndex };
                         if (ruleIndex >= 0) blocked.push(item);
                         if (keepActive && channelInKeepScope(ch, scope) && !keepRules.some(r => hiddenRuleHits(r, names))) keepExcluded.push(item);
@@ -9003,11 +9042,13 @@
                 (profileList.find(p => p.id === activeProfile) || {}).name || '默认';
             document.getElementById('hiddenRuleValue').value = '';
             document.getElementById('hiddenRulePreview').textContent = '';
+            newRuleScope = { all: true, ids: [] };
+            newRuleScopeOpen = false;
             switchRuleTab(ruleTab);
             document.getElementById('hiddenRuleModal').style.display = 'block';
             if (ruleTab === 'block' && Number.isInteger(focusRuleIndex)) focusHiddenRuleCard(focusRuleIndex);
             // 来源名映射惰性加载（与配置档弹窗共用）：到手后补上来源名
-            if (!sourceProfileData) loadSourceProfiles().then(() => { if (ruleTab === 'keep') renderKeepRuleSources(); }).catch(() => {});
+            if (!sourceProfileData) loadSourceProfiles().then(() => { renderHiddenRules(); renderNewRuleScope(); }).catch(() => {});
         }
 
         // 只描边一会儿、不写进渲染状态：删掉一条后序号会变，留着会标错
@@ -9030,6 +9071,9 @@
             document.getElementById('ruleTabKeep').classList.toggle('active', ruleTab === 'keep');
             document.getElementById('ruleBlockIntro').style.display = ruleTab === 'block' ? '' : 'none';
             document.getElementById('ruleKeepIntro').style.display = ruleTab === 'keep' ? '' : 'none';
+            document.getElementById('hiddenRuleNewScope').style.display = ruleTab === 'block' ? '' : 'none';
+            ruleScopeEdit = null;
+            renderNewRuleScope();
             document.getElementById('hiddenRuleValue').placeholder = ruleTab === 'keep'
                 ? '要保留的频道名或关键字，例如：翡翠台'
                 : '频道名或关键字，例如：购物';
@@ -9039,6 +9083,8 @@
 
         function renderHiddenRules() {
             if (ruleTab === 'keep') {
+                const list = document.getElementById('hiddenRuleList');
+                if (list) list.style.maxHeight = '320px';
                 renderKeepRuleSources();
                 renderKeepRules();
                 return;
@@ -9046,6 +9092,8 @@
             const box = document.getElementById('hiddenRuleList');
             if (!box) return;
             const rules = hiddenRulesOf();
+            // 展开某条规则的来源清单时列表放高一些，否则「保存」会被挤到要滚动才看得见
+            box.style.maxHeight = ruleScopeEdit ? 'min(470px, 58vh)' : '320px';
             if (!rules.length) {
                 box.innerHTML = '<div class="system-config-hint" style="margin:0;">还没有规则。可以在这里添加，也可以在频道列表里点某个频道的「屏蔽」按钮一键生成。</div>';
                 return;
@@ -9056,20 +9104,190 @@
                 // 命中清单直接摊开给用户看——这是误伤的唯一可见入口
                 const list = hits.length
                     ? `<div style="font-size:12px;color:var(--ui-text-secondary);margin-top:6px;word-break:break-all;">${hits.slice(0, 12).map(h => `${escapeHtml(h.group)} · ${escapeHtml(h.name)}`).join('　|　')}${hits.length > 12 ? `　…另 ${hits.length - 12} 个` : ''}</div>`
-                    : '<div style="font-size:12px;color:var(--ui-faint);margin-top:6px;">当前没有频道命中（源里暂时没有这个名字，规则仍然有效）</div>';
+                    : `<div style="font-size:12px;color:var(--ui-faint);margin-top:6px;">${r.sources ? '选中的来源里当前没有频道命中（规则仍然有效）' : '当前没有频道命中（源里暂时没有这个名字，规则仍然有效）'}</div>`;
+                const editing = ruleScopeEdit && ruleScopeEdit.index === i;
                 return `<div style="border:1px solid var(--ui-line);border-radius:6px;padding:10px;margin-bottom:8px;">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                        <div style="min-width:0;">
+                        <div style="min-width:0;flex:1 1 auto;">
                             <span style="color:var(--ui-faint);font-size:12px;margin-right:6px;">${i + 1}.</span>
                             <strong style="word-break:break-all;">${escapeHtml(r.value)}</strong>
                             <span style="font-size:12px;color:var(--ui-subtle);margin-left:6px;">${label}</span>
                             <span style="font-size:12px;color:${hits.length ? '#fa8c16' : 'var(--ui-faint)'};margin-left:6px;">屏蔽 ${hits.length} 个</span>
                         </div>
+                        ${ruleScopeChipMarkup(r.sources || [], editing, `toggleRuleScopeEdit(${i})`)}
                         <button class="btn btn-sm btn-danger" style="flex-shrink:0;" onclick="removeHiddenRule(${i})">删除</button>
                     </div>
-                    ${list}
+                    ${editing ? ruleScopeEditorMarkup(ruleScopeEdit, i) : list}
                 </div>`;
             }).join('');
+            if (ruleScopeEdit) {
+                updateRuleScopeSummary();
+                const card = box.children[ruleScopeEdit.index];
+                if (card) card.scrollIntoView({ block: 'nearest' });
+            }
+        }
+
+        // ===== 屏蔽规则管哪些来源（2026-12-20 Telegram 群）=====
+        // 每条屏蔽规则可以只管选中的来源：别的源里也有同名台、只想挡其中一个源的，逐条隐藏绑地址不长久，
+        // 规则又不分来源，以前没办法。不选 = 全部来源（老规则都是这样）。判法见 hiddenRuleHits，与服务端一致。
+        // 界面：规则右边一个小按钮写着「全部来源」或来源名，点开在卡片里就地选；新规则在「添加」下面同样选。
+        let ruleScopeEdit = null;                        // 正在改哪条已有规则：{ index, all, ids }，点「保存」才落盘
+        let newRuleScope = { all: true, ids: [] };       // 待添加的新规则的范围，跟着「添加」一起存
+        let newRuleScopeOpen = false;
+
+        // 可选的来源：当前有频道的来源（几十个抓取模块里大多没开）+ extraIds（已选中的，即使暂时没频道也列出，免得取消不掉）
+        function ruleSourceOptions(extraIds) {
+            const counts = new Map();
+            for (const group of (myPlaylistOriginalData || [])) {
+                for (const ch of (group.channels || [])) {
+                    for (const id of (Array.isArray(ch.sourceIds) ? ch.sourceIds : [])) counts.set(id, (counts.get(id) || 0) + 1);
+                }
+            }
+            const ids = [...new Set([...counts.keys(), ...(extraIds || [])])];
+            const rank = id => id.startsWith('ext:') ? 0 : id.startsWith('bi:') ? 1 : 2;
+            const kind = id => id.startsWith('ext:') ? '自定义源' : id.startsWith('bi:') ? '内置源' : id === 'migu' ? '咪咕' : '模块';
+            ids.sort((a, b) => rank(a) - rank(b) || ruleSourceName(a).localeCompare(ruleSourceName(b), 'zh'));
+            return ids.map(id => ({ id, label: ruleSourceName(id), kind: kind(id), count: counts.get(id) || 0 }));
+        }
+
+        function ruleSourceName(id) {
+            const hit = ((sourceProfileData && sourceProfileData.sources) || []).find(s => s.id === id);
+            return (hit && hit.name) || (id === 'migu' ? '咪咕' : id.startsWith('ext:') ? '自定义源（已删除）' : id);
+        }
+
+        function ruleScopeText(sources) {
+            if (!sources.length) return '全部来源';
+            return sources.length === 1 ? `仅 ${ruleSourceName(sources[0])}` : `仅 ${ruleSourceName(sources[0])} 等 ${sources.length} 个来源`;
+        }
+
+        function ruleScopeChipMarkup(sources, open, onclick, emptyText) {
+            const text = emptyText || ruleScopeText(sources);
+            const title = sources.length
+                ? `这条规则只管：${sources.map(ruleSourceName).join('、')}。点击修改`
+                : '这条规则管全部来源。点击改成只管某几个来源';
+            return `<button type="button" class="rule-scope-chip${sources.length ? ' scoped' : ''}${open ? ' open' : ''}" title="${escapeHtml(title)}" onclick="${onclick}">`
+                + `<span class="rule-scope-chip-text">${escapeHtml(text)}</span><span class="rule-scope-chip-caret">${open ? '▴' : '▾'}</span></button>`;
+        }
+
+        // target：已有规则的序号，或 'new'（待添加的新规则——没有保存 / 取消，改了直接算数，跟着「添加」一起存）
+        function ruleScopeEditorMarkup(state, target) {
+            const arg = target === 'new' ? "'new'" : target;
+            const options = state.all ? '' : ruleSourceOptions(state.ids).map(o => `<label>
+                    <input type="checkbox" ${state.ids.includes(o.id) ? 'checked' : ''} onchange="toggleRuleScopeSource(${arg}, ${escapeHtml(JSON.stringify(o.id))}, this.checked)">
+                    <span class="rule-scope-name">${escapeHtml(o.label)}</span>
+                    <span class="rule-scope-meta">${o.kind} · ${o.count ? o.count + ' 个频道' : '当前没有频道'}</span>
+                </label>`).join('');
+            const list = state.all ? ''
+                : `<div class="rule-scope-list">${options || '<div style="font-size:12px;color:var(--ui-faint);padding:4px 0;">播放列表里还没有带来源标记的频道</div>'}</div>`;
+            const foot = target === 'new'
+                ? `<div class="rule-scope-foot"><span class="rule-scope-summary">${state.all ? '' : '只挡选中来源里的同名频道，别的来源照常保留。'}</span><button class="btn btn-sm" onclick="toggleNewRuleScope()">收起</button></div>`
+                : `<div class="rule-scope-foot"><span class="rule-scope-summary" id="ruleScopeEditSummary"></span>
+                        <button class="btn btn-sm" onclick="toggleRuleScopeEdit(${target})">取消</button>
+                        <button class="btn btn-sm btn-primary" onclick="saveRuleScopeEdit()">保存</button></div>`;
+            return `<div class="rule-scope-editor">
+                    <div class="rule-scope-modes">
+                        <label><input type="radio" name="ruleScopeMode-${target}" ${state.all ? 'checked' : ''} onchange="setRuleScopeMode(${arg}, true)">全部来源</label>
+                        <label><input type="radio" name="ruleScopeMode-${target}" ${state.all ? '' : 'checked'} onchange="setRuleScopeMode(${arg}, false)">只管选中的来源</label>
+                    </div>
+                    ${list}${foot}
+                </div>`;
+        }
+
+        function toggleRuleScopeEdit(index) {
+            if (ruleScopeEdit && ruleScopeEdit.index === index) {
+                ruleScopeEdit = null;
+            } else {
+                const rule = hiddenRulesOf()[index];
+                if (!rule) return;
+                const ids = rule.sources ? [...rule.sources] : [];
+                ruleScopeEdit = { index, all: ids.length === 0, ids };
+                if (newRuleScopeOpen) { newRuleScopeOpen = false; renderNewRuleScope(); }   // 同时只展开一处来源清单
+            }
+            renderHiddenRules();
+        }
+
+        function setRuleScopeMode(target, all) {
+            const state = target === 'new' ? newRuleScope : ruleScopeEdit;
+            if (!state) return;
+            state.all = all;
+            if (target === 'new') { renderNewRuleScope(); previewHiddenRule(); }
+            else renderHiddenRules();
+        }
+
+        // 勾选不整块重画（来源多时会丢滚动位置），只更新合计和按钮文字
+        function toggleRuleScopeSource(target, id, checked) {
+            const state = target === 'new' ? newRuleScope : ruleScopeEdit;
+            if (!state) return;
+            state.ids = checked ? [...state.ids.filter(x => x !== id), id] : state.ids.filter(x => x !== id);
+            if (target === 'new') { renderNewRuleScopeChip(); previewHiddenRule(); }
+            else updateRuleScopeSummary();
+        }
+
+        const ruleScopeSources = state => state.all ? [] : [...state.ids];
+
+        function updateRuleScopeSummary() {
+            const box = document.getElementById('ruleScopeEditSummary');
+            const rule = ruleScopeEdit && hiddenRulesOf()[ruleScopeEdit.index];
+            if (!box || !rule) return;
+            if (!ruleScopeEdit.all && !ruleScopeEdit.ids.length) {
+                box.style.color = 'var(--ui-subtle)';
+                box.textContent = '勾上这条规则要管的来源；一个都不勾不能保存。';
+                return;
+            }
+            const now = channelsMatchedByHiddenRule(rule).length;
+            const next = channelsMatchedByHiddenRule({ value: rule.value, mode: rule.mode, sources: ruleScopeSources(ruleScopeEdit) }).length;
+            box.style.color = next > now ? '#fa8c16' : 'var(--ui-subtle)';
+            box.textContent = next === now ? `保存后屏蔽 ${next} 个频道，和现在一样` : `保存后屏蔽 ${next} 个频道（现在 ${now} 个）`;
+        }
+
+        async function saveRuleScopeEdit() {
+            if (!ruleScopeEdit) return;
+            const rules = hiddenRulesOf();
+            const index = ruleScopeEdit.index;
+            const rule = rules[index];
+            if (!rule) return;
+            if (!ruleScopeEdit.all && !ruleScopeEdit.ids.length) { showStatus('请至少勾选一个来源，或改回「全部来源」', 'error'); return; }
+            const sources = ruleScopeSources(ruleScopeEdit).sort();
+            const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+            if (same(sources, rule.sources || [])) { ruleScopeEdit = null; renderHiddenRules(); return; }
+            if (rules.some((r, i) => i !== index && r.mode === rule.mode && r.value.toLowerCase() === rule.value.toLowerCase() && same(sources, r.sources || []))) {
+                showStatus('已经有一条名字和来源范围都一样的规则了', 'info');
+                return;
+            }
+            const next = sources.length ? { value: rule.value, mode: rule.mode, sources } : { value: rule.value, mode: rule.mode };
+            // 范围放宽会当场多挡一批频道——先把多出来的摆出来（同添加规则）
+            const before = new Set(channelsMatchedByHiddenRule(rule).map(h => `${h.group}\n${h.name}`));
+            const added = channelsMatchedByHiddenRule(next).filter(h => !before.has(`${h.group}\n${h.name}`));
+            if (added.length) {
+                const confirmed = await showConfirm(`改成「${ruleScopeText(sources)}」后，规则「${rule.value}」会多屏蔽 ${added.length} 个频道：\n${channelListText(added, 15, '\n')}\n\n确定吗？`, '修改来源范围');
+                if (!confirmed) return;
+            }
+            ruleScopeEdit = null;
+            await saveHiddenRules(rules.map((r, i) => i === index ? next : r), `规则「${rule.value}」已改为管${sources.length ? '选中的 ' + sources.length + ' 个来源' : '全部来源'}`);
+        }
+
+        function toggleNewRuleScope() {
+            newRuleScopeOpen = !newRuleScopeOpen;
+            if (newRuleScopeOpen && ruleScopeEdit) { ruleScopeEdit = null; renderHiddenRules(); }
+            renderNewRuleScope();
+        }
+
+        function renderNewRuleScopeChip() {
+            const chip = document.getElementById('hiddenRuleNewScopeChip');
+            if (!chip) return;
+            const sources = ruleScopeSources(newRuleScope);
+            const holder = document.createElement('div');
+            holder.innerHTML = ruleScopeChipMarkup(sources, newRuleScopeOpen, 'toggleNewRuleScope()', !newRuleScope.all && !sources.length ? '还没选来源' : '');
+            const fresh = holder.firstElementChild;
+            fresh.id = 'hiddenRuleNewScopeChip';
+            fresh.title = sources.length ? `新规则只管：${sources.map(ruleSourceName).join('、')}` : '新规则管全部来源。点击改成只管某几个来源';
+            chip.replaceWith(fresh);
+        }
+
+        function renderNewRuleScope() {
+            renderNewRuleScopeChip();
+            const box = document.getElementById('hiddenRuleNewScopeBox');
+            if (box) box.innerHTML = newRuleScopeOpen ? ruleScopeEditorMarkup(newRuleScope, 'new') : '';
         }
 
         // 来源清单：只列当前有频道的来源（几十个抓取模块里大多没开），已勾选的即使暂时没频道也列出，免得取消不掉
@@ -9077,30 +9295,17 @@
             const box = document.getElementById('keepRuleSourceList');
             if (!box) return;
             const scope = keepSourcesOf();
-            const counts = new Map();
-            for (const group of (myPlaylistOriginalData || [])) {
-                for (const ch of (group.channels || [])) {
-                    for (const id of (Array.isArray(ch.sourceIds) ? ch.sourceIds : [])) counts.set(id, (counts.get(id) || 0) + 1);
-                }
-            }
-            const nameMap = {};
-            ((sourceProfileData && sourceProfileData.sources) || []).forEach(s => { nameMap[s.id] = s.name; });
-            const ids = [...new Set([...counts.keys(), ...scope])];
-            const rank = id => id.startsWith('ext:') ? 0 : id.startsWith('bi:') ? 1 : 2;
-            const kind = id => id.startsWith('ext:') ? '自定义源' : id.startsWith('bi:') ? '内置源' : id === 'migu' ? '咪咕' : '模块';
-            const label = id => nameMap[id] || (id === 'migu' ? '咪咕' : id.startsWith('ext:') ? '自定义源（已删除）' : id);
-            ids.sort((a, b) => rank(a) - rank(b) || label(a).localeCompare(label(b), 'zh'));
-            if (!ids.length) {
+            const options = ruleSourceOptions(scope);
+            if (!options.length) {
                 box.innerHTML = '<div style="font-size:12px;color:var(--ui-faint);padding:4px 0;">播放列表里还没有带来源标记的频道</div>';
                 renderKeepRuleSummary();
                 return;
             }
-            box.innerHTML = ids.map(id => {
-                const n = counts.get(id) || 0;
+            box.innerHTML = options.map(({ id, label, kind, count: n }) => {
                 return `<label style="display:flex;align-items:center;gap:8px;padding:3px 0;font-size:13px;cursor:pointer;">
                     <input type="checkbox" style="width:auto;flex:0 0 auto;margin:0;" ${scope.includes(id) ? 'checked' : ''} onchange="toggleKeepRuleSource(${escapeHtml(JSON.stringify(id))}, this.checked)">
-                    <span style="flex:1;min-width:0;text-align:left;word-break:break-all;">${escapeHtml(label(id))}</span>
-                    <span style="font-size:12px;color:var(--ui-subtle);flex-shrink:0;">${kind(id)} · ${n ? n + ' 个频道' : '当前没有频道'}</span>
+                    <span style="flex:1;min-width:0;text-align:left;word-break:break-all;">${escapeHtml(label)}</span>
+                    <span style="font-size:12px;color:var(--ui-subtle);flex-shrink:0;">${kind} · ${n ? n + ' 个频道' : '当前没有频道'}</span>
                 </label>`;
             }).join('');
             renderKeepRuleSummary();
@@ -9244,14 +9449,21 @@
                     + `；添加后保留 ${after.kept.length} 个，排除 ${after.excluded.length} 个`;
                 return;
             }
-            const hits = channelsMatchedByHiddenRule({ value, mode });
+            const sources = ruleScopeSources(newRuleScope);
+            if (!newRuleScope.all && !sources.length) {
+                box.style.color = 'var(--ui-subtle)';
+                box.textContent = '还没选来源：勾上要管的来源，或改回「全部来源」';
+                return;
+            }
+            const hits = channelsMatchedByHiddenRule({ value, mode, sources });
+            const where = sources.length ? '选中的来源里' : '';
             if (!hits.length) {
                 box.style.color = 'var(--ui-subtle)';
-                box.textContent = '当前没有频道命中（规则仍可保存，以后出现同名频道会被挡掉）';
+                box.textContent = `${where}当前没有频道命中（规则仍可保存，以后出现同名频道会被挡掉）`;
                 return;
             }
             box.style.color = hits.length > 20 ? 'var(--ui-danger)' : '#fa8c16';
-            box.textContent = `将屏蔽 ${hits.length} 个频道：` + hits.slice(0, 6).map(h => `${h.group} · ${h.name}`).join('，')
+            box.textContent = `将屏蔽${where} ${hits.length} 个频道：` + hits.slice(0, 6).map(h => `${h.group} · ${h.name}`).join('，')
                 + (hits.length > 6 ? ` …另 ${hits.length - 6} 个` : '');
         }
 
@@ -9263,8 +9475,12 @@
             if (!value) { showStatus(keep ? '请先填写要保留的名字或关键字' : '请先填写要屏蔽的名字或关键字', 'error'); return; }
 
             const rules = keep ? keepRulesOf() : hiddenRulesOf();
-            if (rules.some(r => r.mode === mode && r.value.toLowerCase() === value.toLowerCase())) {
-                showStatus('这条规则已经有了', 'info');
+            // 屏蔽规则带来源范围：同名同范围才算重复；已有一条管全部来源的，再加只管某几个源的也是多余
+            if (!keep && !newRuleScope.all && !newRuleScope.ids.length) { showStatus('请至少勾选一个来源，或改回「全部来源」', 'error'); return; }
+            const sources = keep ? [] : ruleScopeSources(newRuleScope).sort();
+            const sameName = rules.filter(r => r.mode === mode && r.value.toLowerCase() === value.toLowerCase());
+            if (sameName.some(r => !r.sources || (r.sources.length === sources.length && r.sources.every((x, i) => x === sources[i])))) {
+                showStatus(sources.length && sameName.some(r => !r.sources) ? '已经有一条同名的规则管全部来源了' : '这条规则已经有了', 'info');
                 return;
             }
 
@@ -9295,16 +9511,20 @@
             }
 
             // 先把误伤面摆出来再让用户确认——「名字包含」很容易一刀切掉一大片
-            const hits = channelsMatchedByHiddenRule({ value, mode });
+            const newRule = sources.length ? { value, mode, sources } : { value, mode };
+            const hits = channelsMatchedByHiddenRule(newRule);
             const preview = hits.length
-                ? `将屏蔽 ${hits.length} 个频道：\n${hits.slice(0, 15).map(h => `${h.group} · ${h.name}`).join('\n')}${hits.length > 15 ? `\n…另 ${hits.length - 15} 个` : ''}`
-                : '当前没有频道命中这条规则（源里暂时没有这个名字）。规则仍会保存，以后出现同名频道会被挡掉。';
-            const confirmed = await showConfirm(`${preview}\n\n被屏蔽的频道不会出现在「已隐藏」里，要恢复时回到这里删掉规则。\n\n确定添加吗？`, '添加屏蔽规则');
+                ? `将屏蔽${sources.length ? '选中来源里的' : ''} ${hits.length} 个频道：\n${hits.slice(0, 15).map(h => `${h.group} · ${h.name}`).join('\n')}${hits.length > 15 ? `\n…另 ${hits.length - 15} 个` : ''}`
+                : `${sources.length ? '选中的来源里' : ''}当前没有频道命中这条规则（源里暂时没有这个名字）。规则仍会保存，以后出现同名频道会被挡掉。`;
+            const scopeNote = sources.length ? `\n\n只管这些来源：${sources.map(ruleSourceName).join('、')}。别的来源里同名的频道不受影响。` : '';
+            const confirmed = await showConfirm(`${preview}${scopeNote}\n\n被屏蔽的频道不会出现在「已隐藏」里，要恢复时回到这里删掉规则。\n\n确定添加吗？`, '添加屏蔽规则');
             if (!confirmed) return;
 
-            if (await saveHiddenRules([...rules, { value, mode }], `已添加规则，屏蔽 ${hits.length} 个频道。要恢复，在右上角「🚫 屏蔽规则」里删掉这条规则`, 6000)) {
+            ruleScopeEdit = null;
+            if (await saveHiddenRules([...rules, newRule], `已添加规则，屏蔽 ${hits.length} 个频道。要恢复，在右上角「🚫 屏蔽规则」里删掉这条规则`, 6000)) {
                 input.value = '';
                 document.getElementById('hiddenRulePreview').textContent = '';
+                // 来源范围留着不清：接着给同一个源加下一条规则是最常见的用法
             }
         }
 
@@ -9333,6 +9553,7 @@
             if (!rule) return;
             const confirmed = await showConfirm(`删除规则「${rule.value}」后，被它屏蔽的频道会重新出现。确定吗？`, '删除屏蔽规则');
             if (!confirmed) return;
+            ruleScopeEdit = null;   // 删掉一条后序号会变
             await saveHiddenRules(rules.filter((_, i) => i !== index), '已删除规则');
         }
 
@@ -9350,7 +9571,7 @@
             if (!value) { showStatus('这个频道没有名字，无法按名字屏蔽', 'error'); return; }
 
             const rules = hiddenRulesOf();
-            if (rules.some(r => r.mode === 'exact' && r.value.toLowerCase() === value.toLowerCase())) {
+            if (rules.some(r => r.mode === 'exact' && !r.sources && r.value.toLowerCase() === value.toLowerCase())) {
                 showStatus('这个频道名已经在屏蔽规则里了', 'info');
                 return;
             }
@@ -13324,7 +13545,7 @@ if(success){
                 html += '<div class="channel-search-section">被屏蔽规则挡掉的（不在播放列表里，点一下打开屏蔽规则，删掉对应规则即可恢复）</div>';
                 html += shown.map((item, i) => {
                     const rule = removed.blockRules[item.ruleIndex] || { value: '', mode: 'contains' };
-                    const ruleText = `「${rule.value}」（${rule.mode === 'exact' ? '整名相同' : '名字包含'}）`;
+                    const ruleText = `「${rule.value}」（${rule.mode === 'exact' ? '整名相同' : '名字包含'}${rule.sources ? '，' + ruleScopeText(rule.sources) : ''}）`;
                     return `
                         <div class="my-playlist-channel search-result rule-removed" onclick="openRuleFromSearch(${i})" title="${escapeHtml(item.name)} —— 被屏蔽规则${escapeHtml(ruleText)}挡掉，点击打开屏蔽规则">
                             <div class="rule-removed-main">

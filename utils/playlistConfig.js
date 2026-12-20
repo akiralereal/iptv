@@ -137,7 +137,7 @@ const DEFAULT_CONFIG = {
   groupRenameMap: {},       // 分组重命名映射 { 原始名: 新名 }
   groupSortMode: {},        // 组内排序模式 { 显示分组名: 'name' }；'name'=按名称自动排序，缺省=手动(channelOrder)
   disabledSources: [],      // 本档禁用的源（issue #29/#68）：['migu' | 'bi:<id>' | 'ext:<id>']，黑名单——新源默认全档可见
-  hiddenRules: [],          // 按名字长期屏蔽（issue #123）：[{value, mode:'exact'|'contains'}]，
+  hiddenRules: [],          // 按名字长期屏蔽（issue #123）：[{value, mode:'exact'|'contains', sources?: [来源 id]}]（sources 不写 = 全部来源），
                             // 与 hiddenChannels 的区别是不绑频道 ID——源换址 / 频道每天重建都照样生效
   keepRules: [],            // 只保留匹配项：写法同 hiddenRules，勾选来源里没命中的频道不出现（见 hiddenRules.js）
   keepRuleSources: []       // 只保留规则管哪些来源：['migu' | 'bi:<id>' | 'ext:<id>' | 模块 id]；空 = 只保留规则不生效
@@ -404,7 +404,7 @@ export function collectGroupConflicts(groups, config) {
       // 一个被规则清空的分组会继续占着分组名，用户改名 / 新建同名分组时误报「分组已存在」
       // 却在列表里找不到它（就是 issue #35 那套症状）。
       if (hiddenRules.length > 0
-          && matchHiddenRule([channel.name, config?.channelRenameMap?.[channelKey]], hiddenRules)) return false
+          && matchHiddenRule([channel.name, config?.channelRenameMap?.[channelKey]], hiddenRules, channel.sourceIds)) return false
       // 被只保留规则排除——同上，与 applyConfig 同源
       if (keepFilter && keepFilter([channel.name, config?.channelRenameMap?.[channelKey]], channel.sourceIds)) return false
       if (config?.channelGroupMap?.[channelKey]) return false             // 被移动到别的分组
@@ -527,7 +527,7 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
       // 上游换路径就换 ID、那条隐藏静默失效；每天重建的赛事 / 事件直播更是压根没有稳定 ID。
       // 规则按名字判，两种情况都盖得住。原始名与改后的显示名任一命中即隐藏——
       // 用户可能照着界面上改过的名字配规则，也可能照着源里的原名配。
-      if (hiddenRules.length > 0 && matchHiddenRule([originalName, channel.name], hiddenRules)) {
+      if (hiddenRules.length > 0 && matchHiddenRule([originalName, channel.name], hiddenRules, channel.sourceIds)) {
         return
       }
 

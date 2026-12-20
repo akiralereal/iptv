@@ -612,7 +612,7 @@ YouTube 自选频道和固定直播场次没有统一节目单，正在直播及
 | mrefreshToken | true | boolean | 是否每月自动续期平台 token<br>**可能导致封号**，可设 `false` 关闭 |
 | mblank | false | boolean | 空白模式总开关，设 `true` 后下面三项内容开关**默认翻转为关**<br>细粒度开关显式设值时优先于本项 |
 | menableMigu | true | boolean | 是否启用咪咕抓取模块（CCTV/卫视 + 体育赛事 + EPG）<br>设 `false` 后**咪咕体育赛事、咪咕回看及对应 EPG 不可用** |
-| menableBuiltInSources | true | boolean | 是否启用内置单频道源（清单随远程配置下发，目前为空；纬来体育在精选频道里） |
+| menableBuiltInSources | true | boolean | 是否启用内置单频道源（清单随远程配置下发，目前为空；纬来体育在「网络分享」订阅里） |
 | menableBuiltInSubscriptions | true | boolean | 是否启用内置订阅源（精选频道），并在首次启动时添加「网络分享」自定义订阅<br>已添加的可在「源管理」删除，删后不复活 |
 
 > 除 `mdataDir`/`mport` 外，多数项也可在后台修改（模块项在「🌐 源管理」，平台级项在「设置」页），保存即时生效（端口与更新间隔需重启）。**升级用户**：环境变量与旧配置继续有效，首次启动自动迁移，无需改动。

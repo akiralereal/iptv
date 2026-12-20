@@ -1,14 +1,6 @@
 #EXTM3U
 #EXT-X-APP APTV
 
-# === BEGIN 直连源 ===
-#EXTINF:-1 group-title="卫视",浙江卫视4K
-http://ali-xwl.cztv.com/live/channel4k2160p.m3u8
-
-#EXTINF:-1 tvg-logo="" group-title="体育",纬来体育
-https://hlsz.yjjcfw.com/live/vl.m3u8?expire=1786948372&sign=2e4a56b89fe644db147552011f972714
-# === END 直连源 ===
-
 # === BEGIN 亚洲直播实验台已处理直连源 ===
 # 说明：以下频道均由 asian-live-lab 筛选并按直连方式验证，使用固定原始 HLS 地址。
 # 维护：此区块与上方原有精选频道分开；YTN News、NHK World 属于动态源，保留在“亚洲与国际直播”模块。

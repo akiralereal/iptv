@@ -27,6 +27,8 @@
 #       地址名带 4k，本机实测是 1080p H.264 25fps，ffmpeg 连拉 60 秒正常；未做大陆复核。
 #       同日把 IPTV.m3u 里的「湖南卫视4K」（芒果 CDN 地址，来源待确认）移入并改名「湖南卫视」，放在来源待确认区块；
 #       本机实测 3840x2160 25fps。两条同名，转发线路在前。
+#       同日又把 IPTV.m3u「直连源」区块剩下的两条移入：纬来体育（第三方转发站固定地址，分组不变）放第三方转发源区块；
+#       「浙江卫视4K」（浙江广电 CDN 地址，来源待确认）改名「浙江卫视」放来源待确认区块。本次只调整归属，未重新探测。
 
 # === BEGIN 网络第三方转发源 ===
 #EXTINF:-1 tvg-logo="https://epg.112114.xyz/logo/TVB%E6%96%B0%E9%97%BB.png" group-title="香港",TVB新闻
@@ -106,6 +108,9 @@ rtmp://f13h.mine.nu/sat/tv701
 # 2026-12-20 补充：用户提供的湖南卫视转发线路，实际 1080p。
 #EXTINF:-1 group-title="卫视",湖南卫视
 http://192.187.124.34:81/live/hnws4k.m3u8
+# 2026-12-20 从 IPTV.m3u 移入：转发站 hlsz.yjjcfw.com 的固定地址，sign 校验、expire 不校验；入口只放行大陆。
+#EXTINF:-1 group-title="体育",纬来体育
+https://hlsz.yjjcfw.com/live/vl.m3u8?expire=1786948372&sign=2e4a56b89fe644db147552011f972714
 # === END 网络第三方转发源 ===
 
 # === BEGIN 正规平台分发源 ===
@@ -205,4 +210,7 @@ https://family-rakuten-tv-uk.fast.rakuten.tv/v1/manifest/0547f18649bd788bec7b67b
 # 2026-12-20 从 IPTV.m3u 移入：原名「湖南卫视4K」，芒果 CDN 地址，缺少此具体 URL 的官方取址记录；实际 2160p。
 #EXTINF:-1 group-title="卫视",湖南卫视
 http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/Y2RuZXhfaWQ9YWxfaGxzX2xkdnQmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8
+# 2026-12-20 从 IPTV.m3u 移入：原名「浙江卫视4K」，浙江广电 CDN 地址，缺少此具体 URL 的官方取址记录。
+#EXTINF:-1 group-title="卫视",浙江卫视
+http://ali-xwl.cztv.com/live/channel4k2160p.m3u8
 # === END 来源待确认的 CDN 地址 ===

@@ -6654,7 +6654,7 @@
                         .map(moduleItem),
                 }))
                 .filter(section => section.items.length);
-            // 内置单频道源的清单由远程配置下发，现在是空的（纬来体育改由精选频道里的固定地址提供）：
+            // 内置单频道源的清单由远程配置下发，现在是空的（纬来体育改由「网络分享」订阅里的固定地址提供）：
             // 空着就不列，免得多一个什么也不管的开关；以后清单里再加源会自动出现。
             const builtInItems = (builtInConfig.sources || []).length
                 ? [{ kind: 'flag', id: 'enableBuiltInSources', name: '内置单频道源' }]

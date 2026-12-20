@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import huya from '../extractors/huya-live/index.js'
-import { parseRoomList, topRoomsOfArea } from '../extractors/huya-live/catalog.js'
+import { HuyaRoomMissingError, fetchRoom, parseRoomList, topRoomsOfArea } from '../extractors/huya-live/catalog.js'
 import { localRequestHandlerFor, resolverFor } from '../extractors/registry.js'
 
 assert.deepEqual(parseRoomList('333003\nhttps://www.huya.com/333003\n# 注释\nlpl'), ['333003', 'lpl'])
@@ -15,6 +15,30 @@ const watchRows = [
 const watchPage = `<script>var ALL_LIST_DATA = ${JSON.stringify(watchRows)};</script>`
 const watchRooms = await topRoomsOfArea('一起看', 5, { minHeat: 0, fetchImpl: async () => ({ ok: true, text: async () => watchPage }) })
 assert.deepEqual(watchRooms.map(room => room.roomId), ['11342412'])
+// 英文房间短名（issue 297）：房间信息接口只认数字，要先从官网房间页查出数字房间号
+{
+  const asked = []
+  const roomApi = number => ({ ok: true, json: async () => ({ data: {
+    profileInfo: { profileRoom: number, nick: '虎牙英雄联盟赛事', avatar180: 'https://huyaimg.msstatic.com/a.jpg' },
+    liveData: { introduction: 'LPL 赛事' }, realLiveStatus: 'ON',
+  } }) })
+  const fetchImpl = async url => {
+    const target = new URL(url)
+    asked.push(target.host + target.pathname)
+    if (target.host === 'www.huya.com') {
+      const profileRoom = target.pathname === '/lpl' ? 660000 : 0
+      return { ok: true, text: async () => `<script>var TT_PROFILE_INFO = {"nick":"x","host":"lpl","profileRoom":${profileRoom}};</script>` }
+    }
+    assert.match(target.searchParams.get('roomid'), /^\d+$/, '房间信息接口只能收到数字房间号')
+    return roomApi(Number(target.searchParams.get('roomid')))
+  }
+  assert.equal((await fetchRoom('lpl', { fetchImpl })).roomId, '660000')
+  assert.deepEqual(asked, ['www.huya.com/lpl', 'mp.huya.com/cache.php'])
+  asked.length = 0
+  assert.equal((await fetchRoom('333003', { fetchImpl })).roomId, '333003')
+  assert.deepEqual(asked, ['mp.huya.com/cache.php'], '数字房间号不多取官网房间页')
+  await assert.rejects(fetchRoom('nosuchroom', { fetchImpl }), HuyaRoomMissingError)
+}
 assert.equal(resolverFor('huya-333003'), huya)
 for (const prefix of ['', '/u/subscription', '/password']) {
   const request = { path: '/huya-333003.m3u8', method: 'GET', accessPrefix: prefix }

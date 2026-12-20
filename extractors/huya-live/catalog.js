@@ -240,7 +240,24 @@ export async function topRoomsOfArea(areaName, limit, options = {}) {
   return selectTopRooms(candidates, limit, options.minHeat)
 }
 
-export async function fetchRoom(room, { timeoutMs = 10000, fetchImpl = fetch } = {}) {
+/**
+ * 英文房间短名（如 lpl）换成数字房间号：房间信息接口只认数字，短名要从官网房间页的主播资料里查。
+ * 资料是空的（profileRoom 为 0）说明没有这个房间。
+ */
+export async function resolveRoomNumber(room, options = {}) {
+  if (/^\d+$/.test(room)) return room
+  const html = await fetchText(`https://www.huya.com/${encodeURIComponent(room)}`, options)
+  let profile
+  try { profile = extractAssignedJson(html, 'var TT_PROFILE_INFO') } catch {
+    throw new HuyaError(`虎牙房间 ${room}：官网房间页里没找到房间号`)
+  }
+  const number = String(profile?.profileRoom || '')
+  if (!/^[1-9]\d*$/.test(number)) throw new HuyaRoomMissingError(`找不到虎牙房间 ${room}`)
+  return number
+}
+
+export async function fetchRoom(roomRef, { timeoutMs = 10000, fetchImpl = fetch } = {}) {
+  const room = await resolveRoomNumber(roomRef, { timeoutMs, fetchImpl })
   const url = new URL('https://mp.huya.com/cache.php')
   url.search = new URLSearchParams({ m: 'Live', do: 'profileRoom', roomid: room })
   const reply = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: 'application/json' } })

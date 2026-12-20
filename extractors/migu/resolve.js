@@ -18,6 +18,7 @@
  */
 import { cleanAccount, get302URL, getAndroidURL, getAndroidURL720p, printStreamInfo, rateLabel, sendsAccount } from "./androidURL.js"
 import { noteAuth } from "./account.js"
+import { clearCatchupCache } from "./catchup.js"
 import { printDebug } from "../../utils/colorOut.js"
 
 // 键是裸 pid。过期条目只是不命中、不回收——这是搬家前的行为，不加 LRU/上限，
@@ -40,6 +41,7 @@ export function cachedStreamInfo(pid) {
 /** 画质/编码等参数改动后必须清空，否则三小时内继续下发旧编码的流（issue #60）。 */
 export function clearCache() {
   for (const key of Object.keys(urlCache)) delete urlCache[key]
+  clearCatchupCache()
 }
 
 // 咪咕拒绝时的原话太含糊：版权屏蔽给的是「节目播出调整，换个内容看看吧！」，用户看不出
@@ -76,7 +78,7 @@ function readCache(pid) {
 
   // 一行「咪咕取流（缓存）：档位」替代原来的「登录认证成功」+「使用缓存数据」两行
   printStreamInfo(urlCache[pid], { cached: true })
-  return { url, desc: "缓存获取成功" }
+  return { url, gslbUrl: urlCache[pid].gslbUrl || "", desc: "缓存获取成功" }
 }
 
 /**
@@ -118,6 +120,7 @@ export async function resolve(ref, ctx = {}) {
   }
   printDebug(`添加加密字段后链接 ${resObj.url}`)
 
+  const gslbUrl = resObj.url || ""
   if (resObj.url != "") {
     // 客户端就近取流（issue #82）：不在服务端解析调度地址，直接把 gslbmgsplive 调度地址 302 给播放器，
     // 由观看设备的网络就近分配 CDN 节点——服务器与观看设备运营商不同时，服务端解析会拿到「服务器侧运营商」
@@ -144,10 +147,11 @@ export async function resolve(ref, ctx = {}) {
     // 有效期3小时 节目调整时改为1分钟
     valTime: Date.now() + addTime,
     url: resObj.url,
+    gslbUrl,
     content: resObj.content,
   }
 
   if (resObj.url == "") return { url: "", desc: failDesc(pid, resObj.content) }
 
-  return { url: resObj.url, desc: "链接获取成功" }
+  return { url: resObj.url, gslbUrl, desc: "链接获取成功" }
 }

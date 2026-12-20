@@ -264,7 +264,7 @@ function firstOf(search, keys) {
  *    换过的 Unix 参数不再转给上游。
  * entries 是解码后的 [键, 值] 列表，调用方照旧裸拼进上游地址（不能重新编码，见 appUtils.channel）。
  */
-export function normalizeCatchupParams(params, nowMs = Date.now()) {
+export function normalizeCatchupParams(params, nowMs = Date.now(), { resolveEnd } = {}) {
   const search = new URLSearchParams(params)
   const dropped = []
   for (const [key, value] of [...search]) {
@@ -276,7 +276,11 @@ export function normalizeCatchupParams(params, nowMs = Date.now()) {
   let converted = false
   const start = unixSeconds(firstOf(search, UNIX_START_KEYS))
   if (!search.has('playbackbegin') && start !== undefined) {
-    const end = unixSeconds(firstOf(search, UNIX_END_KEYS))
+    const explicitEnd = unixSeconds(firstOf(search, UNIX_END_KEYS))
+    // shift 模式缺 utcend 时优先按本地 EPG 补全精确节目结束时间，命中 >24h 边缘 CDN 缓存
+    const lookupEnd = explicitEnd === undefined ? resolveEnd?.(start) : undefined
+    const end = explicitEnd
+      ?? (Number.isFinite(lookupEnd) && lookupEnd > start ? Math.floor(lookupEnd) : undefined)
       ?? unixSeconds(firstOf(search, UNIX_NOW_KEYS))
       ?? Math.floor(nowMs / 1000)
     for (const key of [...UNIX_START_KEYS, ...UNIX_END_KEYS, ...UNIX_NOW_KEYS]) search.delete(key)

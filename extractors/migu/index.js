@@ -31,6 +31,7 @@
  */
 import { dataList } from "../../utils/fetchList.js"
 import { resolve, clearCache, cachedStreamInfo } from "./resolve.js"
+import { resolveCatchupEnd, resolveCatchupUrl } from "./catchup.js"
 import { enableMigu } from "../../config.js"
 import { setSystemFlagAPI } from "../../utils/systemConfigAPI.js"
 import { checkAccount, credentialRejected } from "./account.js"
@@ -405,6 +406,8 @@ export default {
    * 加守卫会让「关掉咪咕源但订阅里仍有咪咕地址」的用户从能播变不能播。
    */
   resolve,
+  resolveCatchupEnd,
+  resolveCatchupUrl,
   cachedStreamInfo,
 
   // 播放器「检测频道 / 测速 / 刷新预览图」会把整张列表逐一 GET 一遍：缓存只按台记 3 小时，

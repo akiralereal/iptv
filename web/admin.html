@@ -11954,9 +11954,19 @@ if(success){
                     return;
                 }
 
+                // 页面上的版本号是发版时写进 HTML 的。拉了新镜像但页面没刷新时，它和页面里的代码都还是旧的，
+                // 直接刷新换成新页面；先给一句提示，免得页面突然重载像是出了故障。
+                const pageVersion = versionEl.textContent.trim().replace(/^v/i, '');
+                if (result.currentVersion !== pageVersion) {
+                    showStatus(`服务已更新到 v${result.currentVersion}，正在刷新页面…`, 'info');
+                    // 刷新后默认落在「我的频道」，留个记号让新页面回到这里，看得到新版本号
+                    try { sessionStorage.setItem('iptv-reopen-about', '1'); } catch (e) {}
+                    setTimeout(() => location.reload(), 1200);
+                    return;
+                }
+
                 updateInfo.style.display = 'block';
                 if (result.hasUpdate) {
-                    versionEl.textContent = `v${result.currentVersion}`;
                     updateInfo.style.color = '#fa8c16';
                     updateInfo.innerHTML = `发现新版本 <strong>v${result.latestVersion}</strong>！请在宿主机执行 <code style="background:var(--ui-surface-soft);padding:2px 6px;border-radius:3px;">docker compose pull && docker compose up -d</code> 更新`;
                 } else {
@@ -16577,7 +16587,16 @@ if(success){
         });
 
         // 页面加载时初始化
-        window.onload = loadData;
+        window.onload = () => {
+            loadData();
+            // 「检查更新」发现页面是旧版而刷新过来的：回到「关于我们」
+            try {
+                if (sessionStorage.getItem('iptv-reopen-about')) {
+                    sessionStorage.removeItem('iptv-reopen-about');
+                    switchTab(3);
+                }
+            } catch (e) {}
+        };
     </script>
     <dialog id="inlinePlayer" class="inline-player">
         <div class="inline-player-top">

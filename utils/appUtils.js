@@ -554,7 +554,10 @@ async function channel(url, urlUserId, urlToken, client, request = {}) {
   // 会把 puData / ddCalcu 里的原始字符重新编码，签名当场失效。
   // 拼之前先整理（issue #265）：没展开的模板丢掉、Unix 时间戳换成北京时间 playbackbegin/playbackend
   if (params != "" && module.capabilities?.catchup == null) {
-    const catchup = normalizeCatchupParams(params)
+    // 模块可选钩子 resolveCatchupEnd(pid, 开始秒)：播放器没给结束时间时，按节目单补这档节目的结束
+    const catchup = normalizeCatchupParams(params, Date.now(), {
+      resolveEnd: module.resolveCatchupEnd ? start => module.resolveCatchupEnd(pid, start) : undefined,
+    })
     if (catchup.dropped.length > 0) {
       printYellow(`回看参数 ${catchup.dropped.join('、')} 是没展开的模板，播放器不认这种写法，按直播播放；`
         + `Kodi、IPTVnator 请改用订阅地址 /interface.m3u?catchup=shift｜${client?.tag || '未知客户端'}`)

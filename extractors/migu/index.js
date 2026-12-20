@@ -35,6 +35,8 @@ import { enableMigu } from "../../config.js"
 import { setSystemFlagAPI } from "../../utils/systemConfigAPI.js"
 import { checkAccount, credentialRejected } from "./account.js"
 import danmaku from "./danmaku.js"
+import { storedProgrammeStop } from "../../utils/epgHistory.js"
+import { dataPath } from "../../utils/paths.js"
 import { mainlandRegion, mainlandRegions } from "../radio/provinces.js"
 
 /**
@@ -406,6 +408,18 @@ export default {
    */
   resolve,
   cachedStreamInfo,
+
+  /**
+   * 回看请求没带结束时间时（Kodi、IPTVnator 的 shift 式），channel() 外壳拿开始时间来问这档节目
+   * 几点结束：从存盘的往日节目单（utils/updateData.js 的 epg-cache/migu-history）里找开始时间
+   * 完全一致的那档，返回结束的 Unix 秒；找不到返回 undefined，外壳照旧用「现在」。
+   * CHC影迷电影 24 小时外的回看按整档存，起止对不上节目单就 404。
+   * 节目单取自央视网的央视频道（键是 cntv:…）这里查不到，它们的回看本来就是连续存的。
+   */
+  resolveCatchupEnd(pid, startSeconds) {
+    const stop = storedProgrammeStop(dataPath('epg-cache/migu-history'), `migu:${pid}`, startSeconds * 1000)
+    return stop === undefined ? undefined : Math.floor(stop / 1000)
+  },
 
   // 播放器「检测频道 / 测速 / 刷新预览图」会把整张列表逐一 GET 一遍：缓存只按台记 3 小时，
   // 没缓存的台每台都带着站长账号向咪咕要一次地址，几秒内几十次（issue #177 账号被判「异常

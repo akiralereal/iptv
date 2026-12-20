@@ -236,6 +236,8 @@ const UNEXPANDED = /[{}$]/
 const UNIX_START_KEYS = ['utc', 'start']
 const UNIX_END_KEYS = ['utcend', 'end']
 const UNIX_NOW_KEYS = ['lutc']
+// 开始时间比这更早、播放器又没给结束的，结束按节目单里那档节目的结束补（见 normalizeCatchupParams）
+const PROGRAMME_ALIGNED_AFTER_MS = 24 * 3600 * 1000
 
 function beijingStamp(seconds) {
   return new Date(seconds * 1000 + BEIJING_OFFSET_MS).toISOString().slice(0, 19).replace(/\D/g, '')
@@ -262,9 +264,14 @@ function firstOf(search, keys) {
  *    结束取 utcend / end，没有就取 lutc（shift 式的「现在」），再没有就用当前时间。
  *    咪咕从开始时间起最多给 8 小时，结束给到「现在」也没关系。结束不晚于开始的不换，按直播播。
  *    换过的 Unix 参数不再转给上游。
+ *  - 播放器没给结束（Kodi、IPTVnator 的 shift 式只有 utc + lutc）、开始又在 24 小时以前的，先问
+ *    resolveEnd(开始秒)：调用方查得到这档节目就返回它的结束秒，用它当结束。个别台（咪咕 CHC影迷电影）
+ *    24 小时外的回看按整档节目存，起止和节目单完全一致才取得到，结束填「现在」必定 404
+ *    （2026-12-20 实测 12 档：对齐 3 档可播，不对齐 12 档全 404）。查不到的照旧取 lutc / 当前时间；
+ *    24 小时内的不问，照旧给到「现在」，可以接着往后看。
  * entries 是解码后的 [键, 值] 列表，调用方照旧裸拼进上游地址（不能重新编码，见 appUtils.channel）。
  */
-export function normalizeCatchupParams(params, nowMs = Date.now()) {
+export function normalizeCatchupParams(params, nowMs = Date.now(), { resolveEnd } = {}) {
   const search = new URLSearchParams(params)
   const dropped = []
   for (const [key, value] of [...search]) {
@@ -276,9 +283,12 @@ export function normalizeCatchupParams(params, nowMs = Date.now()) {
   let converted = false
   const start = unixSeconds(firstOf(search, UNIX_START_KEYS))
   if (!search.has('playbackbegin') && start !== undefined) {
-    const end = unixSeconds(firstOf(search, UNIX_END_KEYS))
-      ?? unixSeconds(firstOf(search, UNIX_NOW_KEYS))
-      ?? Math.floor(nowMs / 1000)
+    let end = unixSeconds(firstOf(search, UNIX_END_KEYS))
+    if (end === undefined && resolveEnd && nowMs - start * 1000 > PROGRAMME_ALIGNED_AFTER_MS) {
+      const stop = Number(resolveEnd(start))
+      if (Number.isFinite(stop) && stop > start) end = Math.floor(stop)
+    }
+    end ??= unixSeconds(firstOf(search, UNIX_NOW_KEYS)) ?? Math.floor(nowMs / 1000)
     for (const key of [...UNIX_START_KEYS, ...UNIX_END_KEYS, ...UNIX_NOW_KEYS]) search.delete(key)
     if (end > start) {
       search.delete('playbackend')

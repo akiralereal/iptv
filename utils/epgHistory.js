@@ -22,6 +22,35 @@ function validRow(row) {
     && Number.isFinite(row[1]) && Number.isFinite(row[2])
 }
 
+const BEIJING_OFFSET_MS = 8 * 3600 * 1000
+const DAY_MS = 24 * 3600 * 1000
+
+function shanghaiDay(ms) {
+  return new Date(ms + BEIJING_OFFSET_MS).toISOString().slice(0, 10).replace(/-/g, '')
+}
+
+/**
+ * 存盘的往日节目单里，某台正好在 startMs（按秒比）开始的那档节目的结束时间（毫秒）；没有返回 undefined。
+ * 只读盘，不经 createEpgHistory 的内存：播放请求里用，和更新节目单的那一轮互不相干。
+ * 开始那天的文件里没有时再看前后各一天（节目单接口按天给，跨零点的那档归哪天不一定）。
+ */
+export function storedProgrammeStop(dir, key, startMs) {
+  if (!Number.isFinite(startMs)) return undefined
+  const startSecond = Math.floor(startMs / 1000)
+  for (const offset of [0, -DAY_MS, DAY_MS]) {
+    let rows
+    try {
+      rows = JSON.parse(readFileSync(path.join(dir, `${shanghaiDay(startMs + offset)}.json`), 'utf8'))?.[key]
+    } catch {
+      continue
+    }
+    if (!Array.isArray(rows)) continue
+    const row = rows.find(item => validRow(item) && Math.floor(item[1] / 1000) === startSecond && item[2] > item[1])
+    if (row) return row[2]
+  }
+  return undefined
+}
+
 /**
  * @param {string} dir 存放目录；用到时才建
  */

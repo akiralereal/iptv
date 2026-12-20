@@ -25,7 +25,7 @@
  * 运行： node scripts/test-catchup.mjs   （或 npm test）
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -41,6 +41,7 @@ const { dedupeAllChannels } = await import('../utils/channelMerger.js')
 const { interfaceStr, channel } = await import('../utils/appUtils.js')
 const { registerRefResolver } = await import('../extractors/registry.js')
 const { normalizeCatchupParams, toShiftCatchupPlaylist, SHIFT_CATCHUP } = await import('../utils/channelCatchup.js')
+const { storedProgrammeStop } = await import('../utils/epgHistory.js')
 
 let passed = 0
 const check = async (name, fn) => { await fn(); passed++; console.log(`  ✅ ${name}`) }
@@ -647,6 +648,50 @@ try {
     assert.deepEqual(normalizeCatchupParams(`utc=${START}&utcend=${START}`, NOW).entries, [])
   })
 
+  // ---- 没给结束时间的往日回看：结束按节目单里那档节目补（CHC影迷电影 24 小时外按整档存） ----
+  const OLD_START = START - 2 * 86400                  // 北京时间 2026-12-03 09:00:00
+  const OLD_STOP = OLD_START + 5400                    // 10:30:00
+  await check('回看参数：24 小时前、没给结束的，结束用节目单里那档节目的结束；查不到或 24 小时内照旧', () => {
+    const asked = []
+    const resolveEnd = start => { asked.push(start); return OLD_STOP }
+    assert.deepEqual(normalizeCatchupParams(`utc=${OLD_START}&lutc=${NOW / 1000}`, NOW, { resolveEnd }).entries,
+      [['playbackbegin', '20261203090000'], ['playbackend', '20261203103000']])
+    assert.deepEqual(asked, [OLD_START])
+    // 播放器自己给了结束：不问，照播放器的
+    assert.deepEqual(normalizeCatchupParams(`utc=${OLD_START}&utcend=${OLD_START + 600}`, NOW, { resolveEnd }).entries[1], ['playbackend', '20261203091000'])
+    // 24 小时内：不问，照旧给到 lutc / 现在
+    assert.deepEqual(normalizeCatchupParams(`utc=${START}&lutc=${START + 7200}`, NOW, { resolveEnd }).entries[1], ['playbackend', '20261205110000'])
+    assert.deepEqual(asked, [OLD_START], '播放器给了结束或在 24 小时内都不查节目单')
+    // 查不到、返回不像样的值：照旧
+    for (const bad of [undefined, NaN, OLD_START, OLD_START - 1, 'x']) {
+      assert.deepEqual(normalizeCatchupParams(`utc=${OLD_START}&lutc=${NOW / 1000}`, NOW, { resolveEnd: () => bad }).entries[1],
+        ['playbackend', '20261205120000'], String(bad))
+    }
+    // 已经是北京时间写法的不碰
+    assert.deepEqual(normalizeCatchupParams('playbackbegin=20261203090000&playbackend=20261203100000', NOW, { resolveEnd }).entries,
+      [['playbackbegin', '20261203090000'], ['playbackend', '20261203100000']])
+  })
+
+  await check('往日节目单：按开始时间（秒）找那档节目的结束，跨零点的看相邻一天，对不上的不给', () => {
+    const dir = join(TMP, 'stop-history')
+    mkdirSync(dir, { recursive: true })
+    const midnight = Date.UTC(2026, 11, 2, 15, 51, 0)   // 北京时间 12-02 23:51，存在 12-03 的文件里
+    writeFileSync(join(dir, '20261203.json'), JSON.stringify({
+      'migu:1': [['隔夜', midnight, midnight + 7200e3], ['早场', OLD_START * 1000, OLD_STOP * 1000], ['坏的', OLD_STOP * 1000, OLD_STOP * 1000]],
+      'migu:2': 'oops',
+    }))
+    writeFileSync(join(dir, '20261204.json'), '{半截')
+    assert.equal(storedProgrammeStop(dir, 'migu:1', OLD_START * 1000), OLD_STOP * 1000)
+    assert.equal(storedProgrammeStop(dir, 'migu:1', OLD_START * 1000 + 999), OLD_STOP * 1000, '按秒比，毫秒零头不算')
+    assert.equal(storedProgrammeStop(dir, 'migu:1', midnight), midnight + 7200e3, '开始那天的文件里没有，在后一天的文件里')
+    assert.equal(storedProgrammeStop(dir, 'migu:1', OLD_START * 1000 + 60e3), undefined, '节目中间的时间点不算')
+    assert.equal(storedProgrammeStop(dir, 'migu:1', OLD_STOP * 1000), undefined, '结束不晚于开始的行不认')
+    assert.equal(storedProgrammeStop(dir, 'migu:2', OLD_START * 1000), undefined)
+    assert.equal(storedProgrammeStop(dir, 'migu:9', OLD_START * 1000), undefined)
+    assert.equal(storedProgrammeStop(join(TMP, 'no-such-dir'), 'migu:1', OLD_START * 1000), undefined)
+    assert.equal(storedProgrammeStop(dir, 'migu:1', NaN), undefined)
+  })
+
   registerRefResolver({
     id: 'catchup-test',
     name: '回看测试',
@@ -663,6 +708,27 @@ try {
     assert.equal(raw.playURL, 'http://up.example/live.m3u8?sig=a%2Bb', '按直播播')
     const plain = await channel('/catchup-test?playbackbegin=20261205090000&playbackend=20261205100000', '', '', client, {})
     assert.equal(plain.playURL, 'http://up.example/live.m3u8?sig=a%2Bb&playbackbegin=20261205090000&playbackend=20261205100000', '原有写法不变')
+  })
+
+  const endAsked = []
+  registerRefResolver({
+    id: 'catchup-end-test',
+    name: '回看结束时间测试',
+    capabilities: { resolve: true },
+    claimsRef: ref => ref === 'catchup-end-test',
+    resolve: async () => ({ url: 'http://up.example/live.m3u8?sig=a%2Bb' }),
+    resolveCatchupEnd: (pid, start) => { endAsked.push([pid, start]); return start + 5400 },
+  })
+  await check('channel() 外壳：往日回看没给结束时，问模块这档节目几点结束', async () => {
+    const client = { key: 'c296', tag: 'c296' }
+    const old = Math.floor(Date.now() / 1000) - 3 * 86400
+    const stamp = s => new Date(s * 1000 + 8 * 3600e3).toISOString().slice(0, 19).replace(/\D/g, '')
+    const res = await channel(`/catchup-end-test?utc=${old}&lutc=${old + 3 * 86400}`, '', '', client, {})
+    assert.equal(res.playURL, `http://up.example/live.m3u8?sig=a%2Bb&playbackbegin=${stamp(old)}&playbackend=${stamp(old + 5400)}`)
+    assert.deepEqual(endAsked, [['catchup-end-test', old]])
+    // 没有这个钩子的模块（上面的 catchup-test）照旧给到 lutc
+    const plain = await channel(`/catchup-test?utc=${old}&lutc=${old + 7200}`, '', '', client, {})
+    assert.equal(plain.playURL, `http://up.example/live.m3u8?sig=a%2Bb&playbackbegin=${stamp(old)}&playbackend=${stamp(old + 7200)}`)
   })
 
   // ---- 拼属性攻击（issue #190 审查）：模板借收尾引号冒充属性、借 source-ids 剥离凑出 ${replace} ----

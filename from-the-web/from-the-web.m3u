@@ -23,6 +23,11 @@
 # 2026-12-05：文件头加 catchup="none"（issue #265）。这些转发源都不支持回看，以前继承本项目订阅头的咪咕回看模板，
 #       地址里本来带 ? 的（翡翠北美台 ?id=j1、LG 1 等）还会拼出两个 ?。现在每个频道都标成不支持回看，播放器不再显示回看入口。
 
+# 2026-12-20：收入用户提供的湖南卫视转发线路（192.187.124.34:81，302 到 173.208.169.50:82 并带签名参数）。
+#       地址名带 4k，本机实测是 1080p H.264 25fps，ffmpeg 连拉 60 秒正常；未做大陆复核。
+#       同日把 IPTV.m3u 里的「湖南卫视4K」（芒果 CDN 地址，来源待确认）移入并改名「湖南卫视」，放在来源待确认区块；
+#       本机实测 3840x2160 25fps。两条同名，转发线路在前。
+
 # === BEGIN 网络第三方转发源 ===
 #EXTINF:-1 tvg-logo="https://epg.112114.xyz/logo/TVB%E6%96%B0%E9%97%BB.png" group-title="香港",TVB新闻
 https://cdn6.cc.cd/163189/wxxw
@@ -98,6 +103,9 @@ https://cdn3.indevs.in/stream/live/hxt/
 rtmp://f13h.mine.nu/sat/tv771
 #EXTINF:-1 tvg-logo="https://gcore.jsdelivr.net/gh/akiralereal/iptv@main/logo-remote/%E7%BA%AC%E6%9D%A5%E8%82%B2%E4%B9%90.png" group-title="台湾",纬来育乐
 rtmp://f13h.mine.nu/sat/tv701
+# 2026-12-20 补充：用户提供的湖南卫视转发线路，实际 1080p。
+#EXTINF:-1 group-title="卫视",湖南卫视
+http://192.187.124.34:81/live/hnws4k.m3u8
 # === END 网络第三方转发源 ===
 
 # === BEGIN 正规平台分发源 ===
@@ -194,4 +202,7 @@ https://thriller-rakuten-tv-uk.fast.rakuten.tv/v1/manifest/0547f18649bd788bec7b6
 https://reality-rakuten-tv-uk.fast.rakuten.tv/v1/manifest/0547f18649bd788bec7b67b746e47670f558b6b2/production-LiveChannel-6233/228208ef-d17f-4825-a278-eccf505de378/4.m3u8
 #EXTINF:-1 tvg-id="GB2600017PX" tvg-name="Family - Rakuten TV" tvg-logo="https://tvpnlogopeu.samsungcloud.tv/platform/image/sourcelogo/vc/00/02/34/GB2600017PX_20251230T031130SQUARE.png" group-title="影视",Family
 https://family-rakuten-tv-uk.fast.rakuten.tv/v1/manifest/0547f18649bd788bec7b67b746e47670f558b6b2/production-LiveChannel-6203/0426b7a3-6dd5-4a24-ac4c-22227a2b2f9d/4.m3u8
+# 2026-12-20 从 IPTV.m3u 移入：原名「湖南卫视4K」，芒果 CDN 地址，缺少此具体 URL 的官方取址记录；实际 2160p。
+#EXTINF:-1 group-title="卫视",湖南卫视
+http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/Y2RuZXhfaWQ9YWxfaGxzX2xkdnQmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8
 # === END 来源待确认的 CDN 地址 ===

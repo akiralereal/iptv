@@ -5148,6 +5148,18 @@
                             </ol></div>
                         </div>
                         <div class="system-config-item">
+                            <label class="sys-check-label">
+                                <input type="checkbox" id="sysEnableTvgNormalize" onchange="setSaveDirty('sysconfig')">
+                                规整 tvg-id / tvg-name（匹配节目单）
+                            </label>
+                            <div class="system-config-hint">开启后，订阅里各个源的 <code>tvg-id</code> / <code>tvg-name</code> 统一成节目单里的标准名（如 <code>CCTV-1</code> 写成 <code>CCTV1综合</code>），不同源的同一个台都能对上节目单。<ol class="hint-list">
+                                <li>默认开。</li>
+                                <li>只改这两个属性，不改频道显示名（显示名由「统一频道显示名」管）。</li>
+                                <li>关掉后保留源里的原名，自己用外部节目单或播放器自带节目单时可以关；本项目节目单有些台会对不上。</li>
+                                <li>改了之后会在后台完整更新一次，几分钟后播放列表和节目单一起换好。</li>
+                            </ol></div>
+                        </div>
+                        <div class="system-config-item">
                             <label for="sysCctvLogoStyle">CCTV 台标样式</label>
                             <select id="sysCctvLogoStyle" onchange="setSaveDirty('sysconfig')">
                                 <option value="dark">深色卡片（默认）</option>
@@ -11638,6 +11650,7 @@
             document.getElementById('sysAdminPath').value = systemConfig.adminPath || 'admin';
             document.getElementById('sysProgramInterval').value = systemConfig.programInfoUpdateInterval || '8';
             document.getElementById('sysEnableDisplayNameUnify').checked = systemConfig.enableDisplayNameUnify === true;
+            document.getElementById('sysEnableTvgNormalize').checked = systemConfig.enableTvgNormalize !== false;
             document.getElementById('sysCctvLogoStyle').value = ['dark', 'light', 'blue'].includes(systemConfig.cctvLogoStyle) ? systemConfig.cctvLogoStyle : 'dark';
             document.getElementById('sysProxy').value = systemConfig.proxy || '';
             document.getElementById('sysProxyEnvHint').hidden = !systemConfig.proxyEnvFallback;
@@ -11846,6 +11859,7 @@ if(success){
                     adminPath: adminPathInput,
                     programInfoUpdateInterval: String(intervalHours),
                     enableDisplayNameUnify: document.getElementById('sysEnableDisplayNameUnify').checked,
+                    enableTvgNormalize: document.getElementById('sysEnableTvgNormalize').checked,
                     cctvLogoStyle: document.getElementById('sysCctvLogoStyle').value
                 };
 

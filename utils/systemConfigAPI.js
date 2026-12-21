@@ -11,7 +11,7 @@ import {
   reloadConfig, sanitizeSegment,
   port, host, rateType, pass,
   enableHDR, enableH265, programInfoUpdateInterval, refreshToken, adminPath,
-  enableMigu, enableBuiltInSources, enableBuiltInSubscriptions, enableDisplayNameUnify, enableClientDispatch,
+  enableMigu, enableBuiltInSources, enableBuiltInSubscriptions, enableDisplayNameUnify, enableTvgNormalize, enableClientDispatch,
   enableExtractors, cctvLogoStyle, CCTV_LOGO_STYLES
 } from "../config.js"
 
@@ -36,6 +36,7 @@ const ENV_KEY_MAP = {
   enableBuiltInSubscriptions: 'menableBuiltInSubscriptions',
   enableExtractors: 'menableExtractors',
   enableDisplayNameUnify: 'menableDisplayNameUnify',
+  enableTvgNormalize: 'menableTvgNormalize',
   enableClientDispatch: 'menableClientDispatch',
   cctvLogoStyle: 'mcctvLogoStyle'
 }
@@ -75,6 +76,7 @@ export function getSystemConfigAPI() {
         enableBuiltInSubscriptions,
         enableExtractors,
         enableDisplayNameUnify,
+        enableTvgNormalize,
         enableClientDispatch,
         cctvLogoStyle,
         // 网络代理：密码打码回显（没设访问密码时这个接口谁都能读）；保存时占位符换回原密码
@@ -194,6 +196,10 @@ export function mergeSystemConfig(existing, config) {
   if (config.enableDisplayNameUnify !== undefined) {
     validated.enableDisplayNameUnify = config.enableDisplayNameUnify === true
   }
+  // EPG 名称规整（issue #39）：默认开，所以按「不是 false 就是开」收
+  if (config.enableTvgNormalize !== undefined) {
+    validated.enableTvgNormalize = config.enableTvgNormalize !== false
+  }
   // 客户端就近取流（issue #82）：默认关，显式提交才写入；保存后 clearUrlCache 会清掉旧解析结果，开关即时生效
   if (config.enableClientDispatch !== undefined) {
     validated.enableClientDispatch = config.enableClientDispatch === true
@@ -222,6 +228,9 @@ export function saveSystemConfigAPI(config) {
     }
     const validated = mergeSystemConfig(existing, config)
 
+    // 名称规整开关变了，节目单里的频道 id 也要跟着换（epgChannelId 按它取名），
+    // 而 regenerateOnly 不动 playback.xml。先记下旧值，reloadConfig 后 live binding 就是新值。
+    const tvgNormalizeBefore = enableTvgNormalize
     // 原子写入，避免并发保存 / 写入中断损坏文件
     writeJsonFileSync(SYSTEM_CONFIG_PATH, validated)
     // 热更新配置：除端口和更新间隔外即时生效，无需重启
@@ -231,10 +240,19 @@ export function saveSystemConfigAPI(config) {
     clearUrlCache()
     // 内容开关（咪咕/内置源/内置订阅）影响频道列表，触发一次后台重新生成播放列表使其即时生效。
     // fire-and-forget：不阻塞保存响应；update() 内部 updateQueue 串行化，并发安全。
-    update(0, { regenerateOnly: true }).catch(err => console.error('重新生成播放列表失败:', err))
+    // 名称规整开关变了就跑一次完整更新，让 playback.xml 的频道 id 和新的 tvg-id 对上
+    //（咪咕 token 刷新按墙钟 30 天判，完整更新不会顺带打登录接口，见 shouldRefreshMiguToken）。
+    const tvgNormalizeChanged = tvgNormalizeBefore !== enableTvgNormalize
+    if (tvgNormalizeChanged) {
+      update(1).catch(err => console.error('名称规整开关变更后更新失败:', err))
+    } else {
+      update(0, { regenerateOnly: true }).catch(err => console.error('重新生成播放列表失败:', err))
+    }
     return {
       success: true,
-      message: '配置保存成功（端口与更新间隔需重启生效；内容开关等已即时生效，播放列表正在后台刷新）',
+      message: tvgNormalizeChanged
+        ? '配置保存成功（端口与更新间隔需重启生效）。名称规整开关已改，正在后台完整更新一次，播放列表和节目单几分钟内一起换好'
+        : '配置保存成功（端口与更新间隔需重启生效；内容开关等已即时生效，播放列表正在后台刷新）',
       // 保存后**生效的**访问入口，由服务端算并回传。
       //
       // 前端算不出来：config.js 里 `pass = systemConfig.pass || process.env.mpass || ""`

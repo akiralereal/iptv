@@ -100,8 +100,8 @@ jobs:
         env:
           TAGS: |
             akiralereal/iptv:latest
-            akiralereal/iptv:5.27.0
-            akiralereal/iptv:5.27
+            akiralereal/iptv:5.28.0
+            akiralereal/iptv:5.28
             akiralereal/iptv:5
         run: |
           docker buildx imagetools create \

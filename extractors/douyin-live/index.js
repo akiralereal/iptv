@@ -46,6 +46,8 @@ function toChannel(row, format, quality) {
   return {
     name: kind ? `${row.category} · ${roomName}` : roomName,
     deferredRef,
+    // 名字是「主播 · 标题」，开播/未开播也换名：频道只按房间认
+    refIdentity: true,
     relayHls: format === 'hls',
     logo: row.logo || '',
     groupTitle: DOUYIN_GROUP,

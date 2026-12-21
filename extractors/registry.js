@@ -197,6 +197,10 @@
  *   url        直链模块必需
  *   deferredRef  延迟解析模块必需（与 url 二选一）
  *   identityUrl 可选；迁移前的稳定直链，只用于保持频道 ID 与用户编排，不能作为播放地址。
+ *   refIdentity 可选 true，只配 deferredRef 用：频道 ID 只按 ref 算、不带频道名。给名字随时会变的
+ *              直播间（名字是直播间标题、开播/未开播会换名）用——ID 里带名字的话，主播一改标题，
+ *              用户的移分组、隐藏、改名、排序就全对不上了。写盘为内部属性 identity-ref，分发前移除；
+ *              旧配置里按名字算出的 ID 在每轮更新后由 playlistConfig.migrateRefIdentityConfigs 迁过来
  *   logo       官方台标的完整图片地址；官方确实没有才留空。默认没有台标库兜底，
  *              留空就是没有台标。取法与要求见仓库根目录 LOGO.md
  *   groupTitle 装饰用；真正的分组来自所在 group.name

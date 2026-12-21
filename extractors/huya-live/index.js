@@ -48,6 +48,8 @@ function toChannel(room) {
     // 未开播的手动房间照样列出，播放时现查
     name: room.offline ? `${room.nick || `虎牙 ${room.roomId}`} · 未开播` : room.name || `虎牙 ${room.roomId}`,
     deferredRef: `huya-${room.roomId}`,
+    // 名字是直播间标题，主播随时改：频道只按房间号认，移过的分组等设置才不会掉
+    refIdentity: true,
     relayHls: true,
     catchup: 'none',
     logo: room.logo || '',

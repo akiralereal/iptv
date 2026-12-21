@@ -589,6 +589,8 @@ export async function fetchRoom(roomRef, options = {}) {
         name: sanitizeText(`${anchor.name || `房间 ${info.roomId}`} · 未开播`),
         logo: anchor.avatar || '',
         deferredRef: refOf(info.roomId),
+        // 名字带标题、画质和开播状态，随时会变：频道只按房间号认
+        refIdentity: true,
         relayHls: true,
         groupTitle: BILIBILI_GROUP,
       },
@@ -613,6 +615,7 @@ export async function fetchRoom(roomRef, options = {}) {
       name: sanitizeText(name),
       logo: anchor.avatar || '',
       deferredRef: refOf(info.roomId),
+      refIdentity: true,
       // 防盗链请求头由本机中继清单时发送，不再靠 #EXTVLCOPT 下发给播放器：
       // 不认 EXTVLCOPT 的播放器（LunaTV 等）也能播，TXT / TVBox 订阅也不再整条跳过。
       // 实测 HLS 清单与分片本身不校验 UA / Referer，分片由播放器直连 CDN 没有问题。

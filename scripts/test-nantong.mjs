@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CHANNELS, API, signRequest, shanghaiTime, selectCurrent, mediaUrl, parseManifest, snapshot } from '../extractors/nantong/api.js'
+import { CHANNELS, API, APP_API, request, shanghaiTime, selectCurrent, mediaUrl, parseManifest, snapshot } from '../extractors/nantong/api.js'
+import { officialFetch, withSession } from './nantong-fixture.mjs'
 import nantong from '../extractors/nantong/index.js'
 import { createRuntime, claimsLocalPath } from '../extractors/nantong/runtime.js'
 import { resolverFor, localRequestHandlerFor } from '../extractors/registry.js'
@@ -13,11 +14,79 @@ const row = { id: 'current-program', startTime: '2026-10-18 20:00:00', endTime: 
 const programs = { currTime: '20261018200515', data: [row] }
 const gasket = { state: 1000, data: { rows: [] } }
 
-test('公开网页签名与实际官网脚本生成的固定样本一致', () => {
-  const signed = signRequest(API, 'getMenuContentList', { menuId: 'ntw005', idx: 0, size: 16 }, 1792325075180)
-  assert.equal(signed.butelSign, 'd1d6f0aa4ea04d45ddd953d7d6d16ae3')
-  assert.equal(signed.butelAppkey, 'website')
-  assert.notEqual(signRequest(API, 'getBroadcastList', { id: 'other' }, 1792325075180).butelSign, signed.butelSign)
+test('目录、节目和垫片并发只申请一次会话，各请求使用独立 nonce', async () => {
+  const nonces = new Set()
+  let issued = 0
+  const fetchImpl = officialFetch((url, { body }) => {
+    const service = body.get('service')
+    if (service === 'issueTicket') {
+      assert.equal(url, API)
+      assert.match(body.get('ticketSid'), /^[0-9a-f]{32}$/)
+      assert.equal(body.has('nonce'), false)
+      issued++
+      return Response.json({ state: 1000, data: { ticket: 'ticket', sid: 'sid-from-server', expiresIn: 900 } })
+    }
+    assert.equal(url, service === 'getGasketList' ? APP_API : API)
+    assert.equal(body.get('ticketSid'), 'sid-from-server')
+    assert.equal(body.get('ticket'), 'ticket')
+    assert.ok(body.get('nonce'))
+    nonces.add(body.get('nonce'))
+    return Response.json({ state: 1000 })
+  })
+  await Promise.all(['getMenuContentList', 'getBroadcastList', 'getGasketList'].map(service =>
+    request(service, {}, { fetchImpl, app: service === 'getGasketList' })))
+  assert.equal(issued, 1)
+  assert.equal(nonces.size, 3)
+})
+
+test('官网暂不签发票据时沿用匿名会话，不重复申领', async () => {
+  let issued = 0, sid
+  const fetchImpl = officialFetch((url, { body }) => {
+    if (body.get('service') === 'issueTicket') {
+      sid = body.get('ticketSid')
+      issued++
+      return Response.json({ state: -1031 })
+    }
+    assert.equal(body.get('ticketSid'), sid)
+    assert.equal(body.has('ticket'), false)
+    assert.ok(body.get('nonce'))
+    return Response.json({ state: 1000 })
+  })
+  for (let i = 0; i < 2; i++) await request('getBroadcastList', {}, { fetchImpl })
+  assert.equal(issued, 1)
+})
+
+test('会话过期刷新一次，持续 1006 时停止重试', async () => {
+  for (const recover of [true, false]) {
+    let issued = 0, calls = 0
+    const fetchImpl = officialFetch((url, { body }) => {
+      if (body.get('service') === 'issueTicket') return Response.json({ state: 1000, data: { ticket: String(++issued) } })
+      assert.equal(body.get('ticket'), String(++calls))
+      return Response.json({ state: recover && calls === 2 ? 1000 : 1006 })
+    })
+    const task = request('getBroadcastList', {}, { fetchImpl })
+    if (recover) assert.equal((await task).state, 1000)
+    else await assert.rejects(task, /没有返回成功结果/)
+    assert.equal(issued, 2)
+    assert.equal(calls, 2)
+  }
+})
+
+test('错误脚本不会持久缓存，恢复后可以重新请求', async () => {
+  const good = withSession(() => Response.json({ state: 1000 }))
+  let broken = true
+  const fetchImpl = (url, options) => broken ? new Response('<html>error</html>') : good(url, options)
+  await assert.rejects(request('getBroadcastList', {}, { fetchImpl }), /请求脚本不可用/)
+  broken = false
+  assert.equal((await request('getBroadcastList', {}, { fetchImpl })).state, 1000)
+})
+
+test('新版 broadcastFlag 允许已发布节目，缺失或与旧标记冲突时停止', () => {
+  const current = flags => selectCurrent({ ...programs, data: [{ ...row, programStatus: undefined, ...flags }] }, gasket, channel, now)
+  assert.equal(current({ broadcastFlag: 2 }).url, hls)
+  for (const flags of [{}, { broadcastFlag: 1 }, { broadcastFlag: 2, programStatus: 1 }, { broadcastFlag: 1, programStatus: 2 }]) {
+    assert.throws(() => current(flags), /未开放网络直播/)
+  }
 })
 
 test('使用官网当前节目 HLS 和上海时间，禁止使用频道目录裸地址替代', () => {
@@ -54,18 +123,18 @@ test('所有清单和分片必须属于本频道，拒绝跨域、回放、密�
 })
 
 test('节目和垫片接口任一个失败时，不能只凭目录可用就放行', async () => {
-  await assert.rejects(snapshot(channel, { fetchImpl: async url => url.includes('/nmg/')
-    ? Response.json({ state: 1000, data: { rows: [] } }) : new Response('', { status: 403 }) }))
+  await assert.rejects(snapshot(channel, { fetchImpl: withSession(async url => url.includes('/nmg/')
+    ? Response.json({ state: 1000, data: { rows: [] } }) : new Response('', { status: 403 })) }), /HTTP 403/)
 })
 
 test('目录保留江苏三套、官方台标及稳定 ref，不按当前节目开放状态隐藏', async () => {
   const logo = 'https://cm-vod.ntjoy.com/bdcbb0d2-c8a3-4102-a614-335f89323f19.png'
-  const result = await nantong.fetch({}, { fetchImpl: async (url, options) => {
+  const result = await nantong.fetch({}, { fetchImpl: withSession(async (url, options) => {
     assert.equal(new URLSearchParams(options.body).get('service'), 'getMenuContentList')
     return Response.json({ state: 1000, data: { rows: CHANNELS.map(c => ({
       id: c.upstreamId, title: c.rawName, contentType: 7, channelLogo: logo,
     })) } })
-  } })
+  }) })
   assert.equal(result.groups[0].name, '江苏')
   assert.equal(nantong.defaultEnabled ?? true, true)
   assert.equal(nantong.channelHlsMode, 'proxy')

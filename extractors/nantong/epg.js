@@ -1,4 +1,4 @@
-import { CHANNELS, request } from './api.js'
+import { CHANNELS, request, isPublished } from './api.js'
 
 const OFFSET = 8 * 60 * 60 * 1000
 export const shanghaiDay = now => new Date(now + OFFSET).toISOString().slice(0, 10)
@@ -23,8 +23,9 @@ export function normalizePrograms(payload, channel, now = Date.now()) {
     const start = programmeTime(row.startTime), stop = programmeTime(row.endTime)
     const title = typeof row.programName === 'string' ? row.programName.trim() : ''
     // EPG 保留所有已发布节目，包含电视剧和未开放直播的时段，不使用播放状态过滤。
-    if (Number(row.programStatus) !== 2 || !title || !Number.isFinite(start) || !Number.isFinite(stop)
-        || stop <= start || start < dayStart || start >= dayEnd || stop > dayEnd) continue
+    // 按开播日期归档，末档可能在次日凌晨才结束。
+    if (!isPublished(row) || !title || !Number.isFinite(start) || !Number.isFinite(stop)
+        || stop <= start || start < dayStart || start >= dayEnd || stop - start > 86400000) continue
     const key = JSON.stringify([start, stop, title])
     if (seen.has(key)) continue
     seen.add(key)

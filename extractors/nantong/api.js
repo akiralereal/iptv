@@ -1,22 +1,11 @@
-import { createHash } from 'node:crypto'
+import { request } from './client.js'
+export { request, API, APP_API, PAGE } from './client.js'
 
-export const PAGE = 'https://www.ntjoy.com/ntw/broadcastTvs.html?menuCode=ntw005'
-export const API = 'https://web.ntjoy.com/website/external/externalService'
-export const APP_API = 'https://web.ntjoy.com/nmg/external/externalService'
 export const CHANNELS = [
   { id: '1', ref: 'nantong-1', upstreamId: 'ff8081818bcbe7c2018bcc9bf4f20015', stream: '4f1', name: '南通新闻综合', rawName: '南通一套·新闻综合频道' },
   { id: '2', ref: 'nantong-2', upstreamId: 'ff8081818bcbe7c2018bcc9cb7390018', stream: '4f3', name: '南通社教', rawName: '南通二套·社教频道' },
   { id: '3', ref: 'nantong-3', upstreamId: 'ff8081818bcbe7c2018bcc9d12f0001b', stream: '4f5', name: '南通公共', rawName: '南通三套·公共频道' },
 ]
-const md5 = s => createHash('md5').update(s).digest('hex')
-// 官网公开的网页请求签名参数（js/httpInterfaceSign.js），不是用户凭据。
-const PUBLIC_KEY = 'ae14eda544a85465bcf0ab8800efdc6e'
-export function signRequest(url, service, params, now = Date.now()) {
-  const values = { service, params: JSON.stringify(params), apiVersion: '1.0', terminalType: 'website' }
-  const valid = Object.keys(values).sort().map(key => `${key.toLowerCase()}=${String(values[key]).replace(/[^a-z0-9A-Z\u4e00-\u9fa5]/g, '')}`).join('&')
-  const digest = md5(`service=${new URL(url).pathname}&securitykey=${md5(PUBLIC_KEY)}&butelTst=${now}&param=${md5(encodeURIComponent(valid))}`)
-  return { ...values, butelAppkey: 'website', butelTst: String(now), butelSign: digest }
-}
 
 export async function readBytes(url, { fetchImpl = fetch, maxBytes = 512 * 1024, signal, timeoutMs = 15000 } = {}) {
   const r = await fetchImpl(url, { redirect: 'manual', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) })
@@ -28,24 +17,6 @@ export async function readBytes(url, { fetchImpl = fetch, maxBytes = 512 * 1024,
     chunks.push(Buffer.from(chunk))
   }
   return { body: Buffer.concat(chunks), status: r.status, type: r.headers.get('content-type') }
-}
-
-export async function request(service, params, { fetchImpl = fetch, app = false, timeoutMs = 15000 } = {}) {
-  const url = app ? APP_API : API
-  const r = await fetchImpl(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', Referer: PAGE },
-    body: new URLSearchParams(signRequest(url, service, params)),
-  })
-  if (!r.ok) { await r.body?.cancel(); throw new Error(`南通官网 HTTP ${r.status}`) }
-  const chunks = []; let size = 0
-  for await (const chunk of r.body) {
-    size += chunk.byteLength
-    if (size > 512 * 1024) throw new Error('南通官网响应过大')
-    chunks.push(Buffer.from(chunk))
-  }
-  const data = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  if (data.state !== 1000) throw new Error('南通官网接口没有返回成功结果')
-  return data
 }
 
 export function shanghaiTime(raw) {
@@ -65,6 +36,12 @@ export function mediaUrl(raw, channel, segment = false) {
   return u.href
 }
 
+// 新版节目单使用 broadcastFlag。兼容旧响应，两个字段都缺失或相互矛盾时不放行。
+export function isPublished(row) {
+  const flags = [row.programStatus, row.broadcastFlag].filter(value => value !== undefined)
+  return flags.length > 0 && flags.every(value => Number(value) === 2)
+}
+
 export function selectCurrent(payload, gasket, channel, localNow = Date.now()) {
   const now = shanghaiTime(payload.currTime)
   if (!Number.isFinite(now) || Math.abs(now - localNow) > 120000 || !Array.isArray(payload.data)) throw new Error('官网节目时间不可用')
@@ -77,7 +54,7 @@ export function selectCurrent(payload, gasket, channel, localNow = Date.now()) {
   const row = rows[0]
   if (shanghaiTime(row.endTime) <= localNow) throw new Error('当前节目已经结束，请刷新官网节目单')
   // 与官网 initProgramList 一致：录播、电视剧、动画和提示片都不能改用频道裸流。
-  if (Number(row.isRecord) !== 1 || Number(row.programStatus) !== 2
+  if (Number(row.isRecord) !== 1 || !isPublished(row)
       || ['电视剧', '动画城堡'].includes(String(row.programName).trim())) throw new Error('台方当前节目未开放网络直播')
   const candidate = String(row.playUrl || '').split(',').find(s => /^https:\/\//.test(s) && new URL(s).pathname.endsWith('.m3u8'))
   if (!candidate) throw new Error('官网当前节目没有提供 HLS 直播')

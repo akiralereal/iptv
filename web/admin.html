@@ -3479,6 +3479,12 @@
         .external-instant-block { padding: 14px 20px; border-top-color: var(--ui-line); background: var(--ui-surface); }
         .external-instant-block > label, .external-field label { color: var(--ui-text-secondary); }
         .form-hint { color: var(--ui-muted); }
+        /* 订阅卡片「自带节目单」提示：地址是订阅文件里写的，可能很长，允许折行 */
+        .sub-epg-hint { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--ui-line); border-radius: 8px; background: var(--ui-surface-soft); font-size: 12px; line-height: 1.6; color: var(--ui-text-secondary); }
+        .sub-epg-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+        .sub-epg-url { min-width: 0; word-break: break-all; color: var(--ui-muted); }
+        .sub-epg-row .btn { flex-shrink: 0; }
+        .sub-epg-added { flex-shrink: 0; white-space: nowrap; font-weight: 600; color: var(--ui-text); }
         .external-detail .mode-switcher { padding: 8px 12px; background: var(--ui-surface); }
         .external-detail .mode-switch-btn { border-radius: 6px; }
         .external-detail .mode-switch-btn.active { border-color: var(--ui-selected-bg); background: var(--ui-selected-bg); color: var(--ui-selected-text); box-shadow: none; }
@@ -7941,6 +7947,7 @@
         function renderEpgSources() {
             renderAlerts();   // EPG 源的失败 / 停用老源提醒
             renderOfficialEpgModules();
+            refreshSubscriptionEpgHint();   // 订阅卡片上「加到 / 已在 EPG 聚合」跟着源清单走
             const box = document.getElementById('epgSourceList');
             if (!box) return;
             const cb = document.getElementById('epgEnabled');
@@ -10590,6 +10597,7 @@
                             <div class="form-hint">选择文件或粘贴内容后，点下方「导入并保存」即可解析入库；本地导入不发起网络请求</div>
                             `}
                             ${channelInfo}${fetchFailInfo}
+                            ${subscriptionEpgHint(index, source)}
                         </div>
                         <div class="external-field">
                             <label>User-Agent（可选）</label>
@@ -11094,6 +11102,75 @@
         // 或标成不支持回看。字段与频道同名（catchup / catchupDays / catchupSource），
         // 合并规则在服务端 utils/channelCatchup.js 的 withSourceCatchup。
         const SOURCE_CATCHUP_EXAMPLE = '&playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}';
+        // ===== 订阅自带的节目单地址 =====
+        // 服务端导入订阅时从文件头（x-tvg-url）认出来、记在 source.epgUrls。这里只提示，不自动用：
+        // 这类地址失效、停更的不少，点了「加到 EPG 聚合」才成为节目单来源。
+        // 地址是第三方文件里写的——显示一律转义；按钮只传下标，不把地址拼进 onclick。
+        function subscriptionEpgUrls(source) {
+            return Array.isArray(source && source.epgUrls)
+                ? source.epgUrls.filter(u => typeof u === 'string' && /^https?:\/\//i.test(u))
+                : [];
+        }
+
+        function subscriptionEpgHint(index, source) {
+            const urls = subscriptionEpgUrls(source);
+            if (!urls.length) return '';
+            const added = new Set((epgConfig.sources || []).map(s => String((s && s.url) || '').trim()));
+            const rows = urls.map((url, j) => `
+                                <div class="sub-epg-row">
+                                    <span class="sub-epg-url">${escapeHtml(url)}</span>
+                                    ${added.has(url)
+                                        ? '<span class="sub-epg-added">\u2713 已在 EPG 聚合</span>'
+                                        : `<button type="button" class="btn btn-sm" onclick="addSubscriptionEpg(${index}, ${j})">加到 EPG 聚合</button>`}
+                                </div>`).join('');
+            return `<div class="sub-epg-hint" data-src-index="${index}">这个订阅自带节目单。加到「EPG 聚合」后，还没有节目单的频道会按频道名用它来补。${rows}
+                            </div>`;
+        }
+
+        // EPG 源增删之后（renderEpgSources 里调），把眼前这张订阅卡片上的「加到 / 已在 EPG 聚合」改过来。
+        // 只换提示这一块，不整张重画——重画会打断正在填的输入框
+        function refreshSubscriptionEpgHint() {
+            const el = document.querySelector('.sub-epg-hint');
+            if (!el) return;
+            const index = Number(el.dataset.srcIndex);
+            const source = externalConfig.sources[index];
+            const html = source && source.mode === 'subscription' ? subscriptionEpgHint(index, source) : '';
+            if (html) el.outerHTML = html; else el.remove();
+        }
+
+        async function addSubscriptionEpg(index, j) {
+            const source = externalConfig.sources[index];
+            const url = subscriptionEpgUrls(source)[j];
+            if (!url) return;
+            // 名字跟着订阅走，源列表里一眼看得出是哪来的；重名就在后面加序号
+            const base = `${String(source.name || '').trim() || '订阅'} 节目单`;
+            const taken = new Set((epgConfig.sources || []).map(s => s && s.name));
+            let name = base;
+            for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+            let r;
+            try {
+                r = await epgPost({ action: 'add', source: { name, url } });
+            } catch (e) {
+                showStatus(`加到 EPG 聚合失败: ${e.message}`, 'error');
+                return;
+            }
+            if (!r.success) {
+                // 多半是页面上的 EPG 源清单旧了（地址其实已经加过）：重新拉一次，卡片上的按钮跟着改过来
+                showStatus(r.message === '该地址已存在' ? '这个地址已经在 EPG 聚合里了' : (r.message || '加到 EPG 聚合失败'), 'error');
+                loadEpgSources();
+                return;
+            }
+            epgConfig = r.data;
+            renderEpgSources();
+            if (epgConfig.enabled === false) {
+                showStatus('已加到 EPG 聚合，但外部 EPG 聚合现在是关着的：到「设置 → EPG 聚合」勾上「启用外部 EPG 聚合」才会生效', 'info', 8000);
+                return;
+            }
+            const now = await showConfirm('现在就刷新节目单吗？后台会完整更新一轮，大约几十秒到几分钟。点「取消」则等下次自动更新时生效。', '已加到 EPG 聚合');
+            if (now) refreshEpgNow();
+            else showStatus('已加到 EPG 聚合，下次更新生效', 'success');
+        }
+
         function sourceCatchupField(index, source) {
             const off = source.catchup === 'none';
             const issue = sourceCatchupTemplateIssue(source.catchupSource);
@@ -11205,6 +11282,10 @@
                 source.m3u8Url = '';
                 source.lastUpdated = null;
                 delete source.radioPageHeaders;
+            }
+            // 订阅地址 / 内容换了，上次认出的自带节目单地址就不作数了，重新导入时服务端会再认一遍
+            if ((field === 'subscriptionUrl' || field === 'subscriptionContent') && source[field] !== value) {
+                delete source.epgUrls;
             }
             source[field] = value;
             // 只写了页面副本，服务端还不知道 —— 标记「欠按保存」。

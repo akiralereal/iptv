@@ -147,6 +147,51 @@ function parsePlaylistContent(content) {
   return parseTxtContent(content)
 }
 
+// 一个订阅最多记几个节目单地址、每个多长：地址是别人文件里写的，防止一份怪文件把配置撑大
+const SUBSCRIPTION_EPG_URL_LIMITS = { count: 5, length: 2000 }
+
+/**
+ * 订阅文件头里声明的节目单地址：#EXTM3U 行的 x-tvg-url（也有写成 url-tvg 的），
+ * 一个属性里可以用逗号连着写几个。拼接起来的多段列表每段各有文件头，都算。
+ *
+ * 只是认出来、记在源上给后台提示用（订阅卡片上列出来，用户点了才加到「EPG 聚合」），
+ * 这里不下载，也不会自动成为节目单来源——这类地址失效、停更的不少，要不要用由用户决定。
+ * 只收 http(s) 地址；TXT 格式没有文件头，返回空数组。
+ */
+function playlistEpgUrls(content) {
+  const urls = []
+  for (const raw of String(content || '').split('\n')) {
+    const line = raw.trim()
+    if (!/^\uFEFF?#EXTM3U/i.test(line)) continue
+    for (const [, quoted, single] of line.matchAll(/(?:^|\s)(?:x-tvg-url|url-tvg)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+      // 只在「逗号后面紧跟下一个 http(s) 地址」处切开：地址自己的查询参数里也可能有逗号
+      for (const part of (quoted ?? single).split(/\s*,\s*(?=https?:\/\/)/i)) {
+        const url = part.trim()
+        if (!/^https?:\/\/\S+$/i.test(url) || url.length > SUBSCRIPTION_EPG_URL_LIMITS.length || urls.includes(url)) continue
+        urls.push(url)
+        if (urls.length >= SUBSCRIPTION_EPG_URL_LIMITS.count) return urls
+      }
+    }
+  }
+  return urls
+}
+
+// 把这次导入认出的节目单地址记到源上；这次没有就把上次记的清掉，免得卡片上留着旧地址
+function setSourceEpgUrls(source, urls) {
+  if (Array.isArray(urls) && urls.length) source.epgUrls = urls
+  else delete source.epgUrls
+}
+
+/**
+ * 本地导入源（原文存在 subscriptionContent 里）：按原文重新解析出频道，并记下文件头声明的节目单地址。
+ * 返回解析出的频道。
+ */
+function applySubscriptionContent(source) {
+  source.parsedChannels = parsePlaylistContent(source.subscriptionContent)
+  setSourceEpgUrls(source, playlistEpgUrls(source.subscriptionContent))
+  return source.parsedChannels
+}
+
 /**
  * 订阅源频道的最终分组：频道自带分组优先；为空、或仍是占位「未分组」时，
  * 回退到该源配置的「默认分组」(source.group)。issue #69 跟进——让订阅里没写
@@ -364,8 +409,9 @@ const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
  * @param {number} [options.retries] 可重试的失败（超时、断连、5xx/429）之后再试几次，默认 0、最多 3。
  *   GitHub raw 地址不叠加：它失败时本来就会依次换 5 条镜像线路，那就是它的重试
  * @param {number} [options.retryDelayMs] 第 n 次重试前等 n × retryDelayMs，默认 2 秒；测试用来压缩
+ * @returns {Promise<{channels: object[], epgUrls: string[]}>} epgUrls：文件头里声明的节目单地址（见 playlistEpgUrls）
  */
-async function fetchAndParseM3u(subscriptionUrl, { userAgent, timeoutMs = 15000, retries = 0, retryDelayMs = 2000, fetchImpl = fetch } = {}) {
+async function fetchSubscriptionPlaylist(subscriptionUrl, { userAgent, timeoutMs = 15000, retries = 0, retryDelayMs = 2000, fetchImpl = fetch } = {}) {
   const ua = cleanUserAgent(userAgent) || DEFAULT_SUBSCRIPTION_UA
   const attemptMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 15000
   const isGithubRaw = subscriptionUrl.includes('raw.githubusercontent.com')
@@ -427,7 +473,7 @@ async function fetchAndParseM3u(subscriptionUrl, { userAgent, timeoutMs = 15000,
           printGreen(`第 ${round} 次重试获取成功: ${hostOf(targetUrl)}`)
         }
 
-        return channels
+        return { channels, epgUrls: playlistEpgUrls(content) }
       } catch (error) {
         clearTimeout(timeoutId)
         const reason = describeFetchError(error)
@@ -448,10 +494,11 @@ async function fetchAndParseM3u(subscriptionUrl, { userAgent, timeoutMs = 15000,
     try {
       const localPath = `${process.cwd()}/${localFile}`
       if (existsSync(localPath)) {
-        const channels = parsePlaylistContent(decodeSubscriptionBody(readFileSync(localPath), ''))
+        const content = decodeSubscriptionBody(readFileSync(localPath), '')
+        const channels = parsePlaylistContent(content)
         if (channels.length > 0) {
           printYellow(`远程订阅均失败，回退镜像内置 ${localFile}（${channels.length} 个频道，可能非最新）`)
-          return channels
+          return { channels, epgUrls: playlistEpgUrls(content) }
         }
       }
     } catch (e) {
@@ -467,6 +514,11 @@ async function fetchAndParseM3u(subscriptionUrl, { userAgent, timeoutMs = 15000,
   error.timedOut = timedOut
   error.mirrored = isGithubRaw
   throw error
+}
+
+/** 同 fetchSubscriptionPlaylist，只要频道列表（海外模块等不关心节目单地址的调用方用） */
+async function fetchAndParseM3u(subscriptionUrl, options) {
+  return (await fetchSubscriptionPlaylist(subscriptionUrl, options)).channels
 }
 
 const EXTERNAL_SOURCES_PATH = dataPath('external-sources.json')
@@ -744,7 +796,7 @@ function loadStoredSource(source) {
   const loaded = { ...source, updateOnStartup: source.updateOnStartup !== false }
   // 旧版缓存丢弃了 radio 属性。本地导入保存了原文，重启时即可还原，无需联网。
   if (source.mode === 'subscription' && typeof source.subscriptionContent === 'string' && source.subscriptionContent.trim()) {
-    loaded.parsedChannels = parsePlaylistContent(source.subscriptionContent)
+    applySubscriptionContent(loaded)
   }
   return loaded
 }
@@ -1083,8 +1135,7 @@ class ExternalSourceManager {
     const source = this.sources.sources[index]
     // 本地导入源：内容已内联在 subscriptionContent，直接本地解析、不发网络请求（issue #43）
     if (typeof source.subscriptionContent === 'string' && source.subscriptionContent.trim()) {
-      const channels = parsePlaylistContent(source.subscriptionContent)
-      this.sources.sources[index].parsedChannels = channels
+      const channels = applySubscriptionContent(this.sources.sources[index])
       this.sources.sources[index].lastUpdated = new Date().toISOString()
       delete this.sources.sources[index]._failCount   // 旧版落盘的失败计数，退避已改为内存态
       this.fetchBackoff.clear(this.backoffKey(this.sources.sources[index]))
@@ -1105,11 +1156,12 @@ class ExternalSourceManager {
     const fetchOptions = { ...subscriptionFetchOptions(source), ...(viaProxy ? { fetchImpl: customSourceFetch } : {}) }
     try {
       printBlue(`更新订阅源: ${source.name} (${source.subscriptionUrl})${viaProxy ? '，经网络代理' : ''}`)
-      const channels = await fetchAndParseM3u(source.subscriptionUrl, fetchOptions)
+      const { channels, epgUrls } = await fetchSubscriptionPlaylist(source.subscriptionUrl, fetchOptions)
 
       const cur = this.relocateSource(source)
       if (!cur) return { success: false, message: '源已被删除，放弃写入订阅结果' }
       cur.parsedChannels = channels
+      setSourceEpgUrls(cur, epgUrls)
       cur.lastUpdated = new Date().toISOString()
       delete cur._failCount   // 旧版落盘的失败计数，退避已改为内存态
       this.fetchBackoff.clear(this.backoffKey(cur))
@@ -1503,4 +1555,4 @@ class ExternalSourceManager {
 const externalSourceManager = new ExternalSourceManager()
 
 export default externalSourceManager
-export { ExternalSourceManager, sourceUsesProxy, reseedBuiltInSubscriptions, fetchAndParseM3u, subscriptionFetchOptions, subscriptionFailureHint, SUBSCRIPTION_FETCH_LIMITS, parsePlaylistContent, decodeAndParseLocalContent, splitCredentials, isBuiltInSubscriptionSource, GITHUB_RAW_MIRRORS, BUILT_IN_SUBSCRIPTIONS, DEFAULT_CUSTOM_SUBSCRIPTIONS, ensureSourceIds, inheritExistingSourceIds }
+export { ExternalSourceManager, sourceUsesProxy, reseedBuiltInSubscriptions, fetchAndParseM3u, fetchSubscriptionPlaylist, playlistEpgUrls, applySubscriptionContent, subscriptionFetchOptions, subscriptionFailureHint, SUBSCRIPTION_FETCH_LIMITS, parsePlaylistContent, decodeAndParseLocalContent, splitCredentials, isBuiltInSubscriptionSource, GITHUB_RAW_MIRRORS, BUILT_IN_SUBSCRIPTIONS, DEFAULT_CUSTOM_SUBSCRIPTIONS, ensureSourceIds, inheritExistingSourceIds }

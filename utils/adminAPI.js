@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync } from "node:fs"
 import { getAllChannels, externalSourceManager, builtInSourceManager } from "./channelMerger.js"
-import { BUILT_IN_SUBSCRIPTIONS, parsePlaylistContent, decodeAndParseLocalContent } from "./externalSources.js"
+import { BUILT_IN_SUBSCRIPTIONS, applySubscriptionContent, decodeAndParseLocalContent } from "./externalSources.js"
 import { dataPath } from "./paths.js"
 import { outboundProxySource } from "./outboundProxy.js"
 import update, { LOGO_EXTS } from "./updateData.js"
@@ -108,11 +108,12 @@ export function getExternalSourcesAPI() {
  */
 export async function saveExternalSourcesAPI(sources, detectDirectIndex) {
   try {
-    // 本地导入源（内联 subscriptionContent）：保存前用内容重新解析出频道，保证 parsedChannels 与内容一致（issue #43）
+    // 本地导入源（内联 subscriptionContent）：保存前用内容重新解析出频道，保证 parsedChannels 与内容一致（issue #43）；
+    // 文件头里声明的节目单地址也一并重新认一遍
     if (sources && Array.isArray(sources.sources)) {
       for (const s of sources.sources) {
         if (s && s.mode === 'subscription' && typeof s.subscriptionContent === 'string' && s.subscriptionContent.trim()) {
-          s.parsedChannels = parsePlaylistContent(s.subscriptionContent)
+          applySubscriptionContent(s)
         }
       }
     }

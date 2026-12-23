@@ -1704,7 +1704,7 @@ async function handleRequest(req, res) {
 
   if (result.streamType === 'flv') {
     recordRoute(diagRef, 'FLV 服务器转发')
-    const streamed = await pipeFlv(result.playURL, req, res, result.validateMediaUrl)
+    const streamed = await pipeFlv(result.playURL, req, res, result.validateMediaUrl, { ...result.flvOptions, upstreamHeaders: result.upstreamHeaders })
     if (!streamed.ok && !streamed.disconnected) recordFailure(diagRef, 'FLV 媒体', streamed.error)
     if (!streamed.ok && !streamed.disconnected) printYellow(`FLV 直播 ${routeUrl.split('?')[0]}：${streamed.error}`)
     return

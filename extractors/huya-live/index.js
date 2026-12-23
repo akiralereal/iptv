@@ -60,11 +60,14 @@ function toChannel(room) {
 export default {
   id: 'huya-live',
   name: '虎牙直播',
-  description: '普通版订阅：服务器取虎牙官网的直播清单，视频由播放器直连虎牙，可选画质；兼容版、全代理版订阅：服务器读取虎牙 HS / TX 线路的原画并封装为 HLS，视频经服务器转发。',
+  description: '普通版默认直连虎牙移动官网获取 FLV，优先 HS 线路，起播失败自动换线。视频由服务器连续转发。可改用 HLS 选择画质。兼容版和全代理版由服务器转封装为 HLS。',
   category: 'live',
   catalogVersion: 2,
   playbackRequiresEnabled: true,
-  // 标准版订阅写成 /relay/huya-<房间>.m3u8：清单由服务器取（relay.js），分片由播放器直连虎牙（issue #269 报告人的建议）。
+  // 缓存保留原房间引用，分发普通版时再按当前设置选择 FLV 或 HLS。
+  streamType: 'flv',
+  streamTypeForConfig: config => config?.format === 'hls' ? 'hls' : 'flv',
+  resolveBurstGuard: true,
   // 兼容版、全代理版订阅改写成 /proxy/，由 gateway.js 的服务器转封装接手，见 registry.js 的 compatProxy
   channelHlsMode: 'relay',
   compatProxy: true,
@@ -118,13 +121,25 @@ export default {
       default: '333003',
     },
     {
+      key: 'format',
+      section: '播放偏好',
+      label: '普通版直播格式',
+      type: 'select',
+      options: [
+        { value: 'flv', label: 'FLV（默认，服务器连续转发）' },
+        { value: 'hls', label: 'HLS（可选画质，播放器直连分片）' },
+      ],
+      default: 'flv',
+      hint: 'FLV 需要服务器安装 Chromium。服务器直连虎牙，优先 HS，起播失败时自动尝试官网提供的其他线路，画质由官网选择。修改后请刷新播放器订阅。兼容版和全代理版保持 HLS。',
+    },
+    {
       key: 'quality',
       section: '播放偏好',
-      label: '优先画质（普通版订阅）',
+      label: '优先画质（普通版 HLS）',
       type: 'select',
       options: QUALITY_OPTIONS,
       default: DEFAULT_QUALITY,
-      hint: '只管普通版订阅（订阅地址旁「普通版」复制的那个）：房间没有目标档时选不高于目标的最接近档位，默认 2M 在清晰度和稳定性之间更均衡。'
+      hint: '仅用于普通版 HLS。房间没有目标档时选不高于目标的最接近档位，默认 2M 在清晰度和稳定性之间更均衡。'
         + '「原画 / 最高画质」在赛事等有 4K、2K 的房间取最高档（4K 约 20M 码率，要播放设备的网络跟得上），没有 4K、2K 时就是原画。'
         + '单个频道可在播放地址末尾加 ?quality= 覆盖：0 最高、20000 4K、14000 2K、4000 蓝光、2000 超清、500 流畅。'
         + '兼容版、全代理版订阅由服务器转封装，固定是原画。',
@@ -173,8 +188,8 @@ export default {
     }
   },
 
-  claimsRef: ref => /^huya-[a-z0-9_-]{1,64}$/i.test(String(ref || '')),
-  // 标准版订阅（/relay/）的播放请求：gateway.js 不认领，落到这里取官网清单
+  claimsRef: ref => /^huya-[a-z0-9_-]{1,64}(?:\.flv)?$/i.test(String(ref || '')),
+  // .flv 及 /relay/ 请求都交给 resolve，/proxy/ 仍由 gateway.js 接手。
   resolve: resolveRoom,
   clearResolveCache,
   claimsLocalPath,

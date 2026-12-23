@@ -121,6 +121,21 @@ class RemuxTest(unittest.TestCase):
         self.assertEqual(media, ['HS', 'TX'])
         self.assertEqual(text, 'TX 线路拒绝取流（HTTP 403），15 秒后自动重试')
 
+    def test_hs_failure_before_first_frame_moves_to_tx(self):
+        for failure in ['timeout', 'empty', '503']:
+            class Faulty(Huya):
+                def urlopen(self, req, timeout=None):
+                    reply = super().urlopen(req, timeout)
+                    if urlsplit(req.full_url).hostname == 'hs.flv.huya.com':
+                        if failure == 'timeout':
+                            raise TimeoutError()
+                        if failure == '503':
+                            raise HTTPError(req.full_url, 503, 'Busy', email.message.Message(), io.BytesIO())
+                        return Reply(b'')
+                    return reply
+            _, media = run_until(Faulty(), lambda status, media: 'TX' in media)
+            self.assertEqual(media[:2], ['HS', 'TX'])
+
     def test_room_without_hs_goes_straight_to_tx(self):
         huya = Huya(rows=[row('AL', 'al.flv.huya.com'), row('TX', 'tx.flv.huya.com')])
         _, media = run_until(huya, lambda status, media: len(media) >= 2)

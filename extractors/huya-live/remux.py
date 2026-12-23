@@ -12,7 +12,10 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
+
+# 与普通版取址和媒体请求保持相同的直连策略，仅作用于虎牙子进程。
+urlopen = build_opener(ProxyHandler({})).open
 
 STOP = threading.Event()
 WINDOW = 48
@@ -23,7 +26,7 @@ LINES = ("HS", "TX")
 # 换线前隔这么久，别连着打
 SWITCH_DELAY = 1
 # 线路不给这个房间时回的状态码：遇到这几个就换下一条线路
-REFUSED = (403, 404)
+REFUSED = (403, 404, 408, 429)
 
 
 class RoomError(ValueError):
@@ -59,6 +62,7 @@ class RoomSource:
     def __init__(self, room):
         self.room = room
         self.url = None
+        self.available = set(LINES)
         self.fetched = 0
         self.line = LINES[0]
         self.worked = False
@@ -66,6 +70,7 @@ class RoomSource:
     def current(self):
         if self.url is None or time.monotonic() - self.fetched >= 1:
             urls = room_source(self.room)
+            self.available = set(urls)
             if self.line not in urls:
                 # 这条线路这会儿没列出来：用房间列出的下一条，没有就从头
                 later = [line for line in LINES[LINES.index(self.line) + 1:] if line in urls]
@@ -76,7 +81,7 @@ class RoomSource:
 
     def switch(self):
         """换下一条线路；当前线路取到过、或已是最后一条时不换，返回 False。"""
-        later = LINES[LINES.index(self.line) + 1:]
+        later = [line for line in LINES[LINES.index(self.line) + 1:] if line in self.available]
         if self.worked or not later:
             return False
         self.line = later[0]
@@ -116,7 +121,7 @@ class FlvJoiner:
     def read(self, media):
         header = media.read(9)
         if len(header) != 9 or header[:4] != b'FLV\x01':
-            raise ValueError("HS 响应缺少 FLV 头")
+            raise ValueError("响应缺少 FLV 头")
         offset = int.from_bytes(header[5:9], 'big')
         if not 9 <= offset <= 65536:
             raise ValueError("FLV 头长度无效")
@@ -178,14 +183,18 @@ def ingest(room, mux, status=None):
             req = Request(url, headers={**HEADERS, "Accept": "video/x-flv"})
             with urlopen(req, timeout=5) as media:
                 denied = failed = 0
-                source.worked = True
                 status.set("")
-                joiner.read(media)
+                try:
+                    joiner.read(media)
+                finally:
+                    source.worked = bool(joiner.last_dts)
+                if not source.worked:
+                    raise ValueError("线路未返回媒体数据")
         except HTTPError as error:
             with error:
                 wait = retry_after(error)
             refused = source.line
-            if error.code in REFUSED and source.switch():
+            if source.url and (error.code in REFUSED or error.code >= 500) and source.switch():
                 print(f"{refused} 线路不给这个房间的流（HTTP {error.code}），改走 {source.line} 线路", file=sys.stderr, flush=True)
                 STOP.wait(max(SWITCH_DELAY, wait))
                 continue
@@ -202,6 +211,12 @@ def ingest(room, mux, status=None):
             print(f"未取得新媒体（{error}）", file=sys.stderr, flush=True)
             STOP.wait(2)
         except (OSError, ValueError, KeyError, TypeError) as error:
+            previous = source.line
+            if source.url and source.switch():
+                print(f"{previous} 起播失败（{type(error).__name__}），改走 {source.line} 线路", file=sys.stderr, flush=True)
+                STOP.wait(SWITCH_DELAY)
+                continue
+            source.restart()
             # 网络抖一下常有，连着几次都不通再告诉播放器
             failed += 1
             if failed >= 3:

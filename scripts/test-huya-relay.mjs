@@ -169,18 +169,28 @@ assert.deepEqual(quality.options.map(option => option.value), [0, 20000, 14000, 
   assert.match(best.desc, /原画地址获取成功/)
 }
 
+// 默认优先 HS，即使官网页面把它排在最后。
+{
+  clearResolveCache()
+  const upstream = fakeHuya(threeLineHtml)
+  const result = await resolveRoom('huya-660101', { now: 1700000000000, config, fetchImpl: upstream.fetchImpl })
+  assert.match(result.url, /^https:\/\/hs\.hls\.huya\.com\//)
+  assert.deepEqual(upstream.hits.manifest, { HS: 1 })
+  assert.deepEqual(upstream.hits.segment, { HS: 1 })
+}
+
 // 首选线路清单被拒换下一条，分片被拒的线路同样跳过，被拒线路 5 分钟内不再碰
 {
   clearResolveCache()
-  const upstream = fakeHuya(threeLineHtml, { AL: { manifest: 403 }, TX: { segment: 403 } })
+  const upstream = fakeHuya(threeLineHtml, { HS: { manifest: 403 }, AL: { segment: 403 } })
   const first = await resolveRoom('huya-660101', { now: 1700000000000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(first.url, /^https:\/\/hs\.hls\.huya\.com\/src\/abc\.m3u8\?/, 'AL 清单 403、TX 分片 403，落到 HS')
-  assert.match(first.desc, /HS 线路/)
-  assert.deepEqual(upstream.hits.manifest, { AL: 1, TX: 1, HS: 1 })
-  assert.deepEqual(upstream.hits.segment, { TX: 1, HS: 1 })
+  assert.match(first.url, /^https:\/\/tx\.hls\.huya\.com\/src\/abc\.m3u8\?/, 'HS 清单 403、AL 分片 403，落到 TX')
+  assert.match(first.desc, /TX 线路/)
+  assert.deepEqual(upstream.hits.manifest, { HS: 1, AL: 1, TX: 1 })
+  assert.deepEqual(upstream.hits.segment, { AL: 1, TX: 1 })
   const second = await resolveRoom('huya-660101', { now: 1700000004000, config, fetchImpl: upstream.fetchImpl })
   assert.equal(second.url, first.url)
-  assert.deepEqual(upstream.hits.manifest, { AL: 1, TX: 1, HS: 2 }, '冷却中的线路不再重试，直接用上次能播的')
+  assert.deepEqual(upstream.hits.manifest, { HS: 1, AL: 1, TX: 2 }, '冷却中的线路不再重试，直接用上次能播的')
 }
 
 // 全部线路被拒：回失败，10 秒内不替播放器重试上游，连败后间隔翻倍
@@ -207,23 +217,23 @@ assert.deepEqual(quality.options.map(option => option.value), [0, 20000, 14000, 
   const upstream = fakeHuya(withWsTime('6553f100'))
   const seqidOf = url => new URL(url).searchParams.get('seqid')
   const first = await resolveRoom('huya-660101', { now: t0, config, fetchImpl: upstream.fetchImpl })
-  assert.match(first.url, /^https:\/\/al\.hls\.huya\.com\//)
+  assert.match(first.url, /^https:\/\/hs\.hls\.huya\.com\//)
   for (const minute of [1, 2, 3, 4]) {
     const again = await resolveRoom('huya-660101', { now: t0 + minute * 61 * 1000, config, fetchImpl: upstream.fetchImpl })
     assert.equal(again.url, first.url, `第 ${minute} 次刷新房间页后签名地址不变`)
   }
   upstream.html = withWsTime((0x6553f100 + 600).toString(16))
-  upstream.rules.AL = { manifest: [403, 200] }
+  upstream.rules.HS = { manifest: [403, 200] }
   const resigned = await resolveRoom('huya-660101', { now: t0 + 10 * 60 * 1000 + 5000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(resigned.url, /^https:\/\/al\.hls\.huya\.com\//, '重签后仍是 AL 线路')
+  assert.match(resigned.url, /^https:\/\/hs\.hls\.huya\.com\//, '重签后仍是 HS 线路')
   assert.notEqual(seqidOf(resigned.url), seqidOf(first.url), '重签换了 seqid')
-  assert.equal(upstream.hits.manifest.TX, undefined, '没有去碰别的线路')
-  upstream.rules.AL = { manifest: 403 }
+  assert.equal(upstream.hits.manifest.AL, undefined, '没有去碰别的线路')
+  upstream.rules.HS = { manifest: 403 }
   const switched = await resolveRoom('huya-660101', { now: t0 + 12 * 60 * 1000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(switched.url, /^https:\/\/tx\.hls\.huya\.com\//, 'AL 没到期的签名被拒，换到 TX')
+  assert.match(switched.url, /^https:\/\/al\.hls\.huya\.com\//, 'HS 没到期的签名被拒，换到 AL')
   upstream.html = upstream.html.replaceAll('"sStreamName":"abc"', '"sStreamName":"abd"')
   const restarted = await resolveRoom('huya-660101', { now: t0 + 13 * 60 * 1000, config, fetchImpl: upstream.fetchImpl })
-  assert.match(restarted.url, /^https:\/\/tx\.hls\.huya\.com\/src\/abd\.m3u8\?/, '新流名签新地址')
+  assert.match(restarted.url, /^https:\/\/al\.hls\.huya\.com\/src\/abd\.m3u8\?/, '新流名签新地址')
 }
 
 // 线路排序与分片地址

@@ -56,6 +56,11 @@ function isLoopback(raw) {
 // 直连也用自己建的 Agent：undici 全局默认的那个改不了响应头上限（issue #257）
 const directAgent = new Agent({ maxHeaderSize: MAX_RESPONSE_HEADER_BYTES })
 
+// 不继承系统代理、环境代理或进程全局 dispatcher。仅供明确要求直连的模块使用。
+export function directFetch(url, options = {}) {
+  return undiciFetch(url, { ...options, dispatcher: directAgent })
+}
+
 /** 与 ProxyAgent 来自同一 undici 版本，避免不同 Node 版本内置 fetch 的协议不兼容。 */
 export function proxyAwareFetch(url, options = {}) {
   const proxied = isLoopback(url) ? undefined : systemProxyDispatcher()

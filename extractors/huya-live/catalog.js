@@ -1,4 +1,4 @@
-import fetch from 'node-fetch'
+import { directFetch as fetch } from '../../utils/systemProxy.js'
 import { isWatchTogetherFilm } from '../watchTogether.js'
 
 const UA = 'IPTV/1.0'

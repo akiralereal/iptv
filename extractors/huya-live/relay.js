@@ -1,11 +1,12 @@
 /**
- * 虎牙标准版订阅（/relay/huya-<房间>.m3u8）：服务器取虎牙官网的 HLS 清单交给播放器，分片由播放器直连虎牙 CDN。
+ * 虎牙普通版 HLS（/relay/huya-<房间>.m3u8）：服务器取虎牙官网的 HLS 清单交给播放器，分片由播放器直连虎牙 CDN。
  * 这是 v5.0.0 的做法（v5.1.0 改成全代理、v5.4.0 下线时删掉），issue #269 的报告人建议恢复：
  * 2026-12-08 晚本机按这个方式看 825801 的 2K 档 15 分钟，323 片全部取到、没卡，签名约 4 分钟到期一次都当场重签；
  * 11 月底在别的房间测到过「约 2 分钟整条线路被拒」，这次没再现。兼容版、全代理版订阅照旧走 gateway.js 的服务器转封装。
  */
 import { createHash } from 'node:crypto'
-import fetch from 'node-fetch'
+import { directFetch as fetch } from '../../utils/systemProxy.js'
+import { resolveFlv } from './flv.js'
 import { printYellow } from '../../utils/colorOut.js'
 import { qualityFrom } from '../../utils/qualityOverride.js'
 import {
@@ -360,7 +361,7 @@ async function resolveFresh(room, ctx) {
   const key = `${room}:${quality}`
   const entry = await loadRoom(room, quality, ctx)
   const options = { timeoutMs: ctx.timeoutMs, fetchImpl: ctx.fetchImpl }
-  const preferred = preferredLine.get(room)
+  const preferred = preferredLine.get(room) || 'HS'
   const candidates = orderLines(entry.lines, preferred, rejectedLines.get(room), now)
   const failures = []
   for (const line of candidates) {
@@ -389,6 +390,7 @@ async function resolveFresh(room, ctx) {
         }
         return {
           url: session.url,
+          streamType: 'hls',
           desc: `虎牙「${entry.name}」${bitrateLabel(entry.bitrate)}地址获取成功（${line.cdn} 线路）`,
           // 只由服务器取清单，分片地址改成绝对地址后由播放器直连
           relayHls: true,
@@ -418,6 +420,8 @@ async function resolveFresh(room, ctx) {
 
 export async function resolveRoom(ref, ctx = {}) {
   try {
+    const flv = /^huya-([a-z0-9_-]{1,64})\.flv$/i.exec(String(ref || ''))
+    if (flv) return await resolveFlv(flv[1], ctx)
     const match = /^huya-([a-z0-9_-]{1,64})$/i.exec(String(ref || ''))
     if (!match) return { url: '', desc: '虎牙房间引用格式错误' }
     const room = normalizeRoom(match[1])

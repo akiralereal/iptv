@@ -255,7 +255,7 @@ check('斗鱼、河南、海南、广州、成都标准版地址不变；兼容�
   }
 })
 
-check('虎牙标准版订阅只转清单；兼容版、全代理版改成 /proxy/ 由服务器转封装（issue #269）', () => {
+check('虎牙普通版默认 FLV，指定画质保留 HLS，兼容版和全代理版仍转封装', () => {
   writeFileSync(join(DATA_DIR, 'interface.txt'), [
     '#EXTM3U x-tvg-url="${replace}/playback.xml"',
     '#EXTINF:-1 tvg-id="虎牙测试" group-title="虎牙",虎牙测试',
@@ -268,7 +268,7 @@ check('虎牙标准版订阅只转清单；兼容版、全代理版改成 /proxy
   ].join('\n'))
   const headers = { host: '192.168.3.37:1905' }
   const plain = interfaceStr('/interface.m3u', headers, '', '', '', '', '').content.toString()
-  assert.ok(plain.includes('http://192.168.3.37:1905/relay/huya-333003.m3u8\n'), plain)
+  assert.ok(plain.includes('http://192.168.3.37:1905/huya-333003.flv\n'), plain)
   assert.ok(plain.includes('http://192.168.3.37:1905/relay/huya-825801.m3u8?quality=14000'), plain)
   for (const relay of ['1', '2']) {
     const out = interfaceStr('/interface.m3u', headers, '', '', '', '', relay).content.toString()

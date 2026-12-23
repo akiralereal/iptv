@@ -1,12 +1,12 @@
 # 网络分享（from-the-web）
 
-[from-the-web.m3u](from-the-web.m3u) 是「网络分享」自定义订阅，当前包含 **38 个第三方转发频道、4 个正规平台分发频道、38 个具体来源待确认的 CDN 频道**，在文件中分区标注。第三方转发源大部分原本在内置精选列表 `IPTV.m3u` 里，v4.7.0 逐条复核后移出（翡翠台与三条凤凰线路 2026-10-22 移出）；2026-10-26 又按 [issue #202](https://github.com/akiralereal/iptv/issues/202) 收了网友提供的一批 `cdn3.indevs.in` 地址。2026-11-08 从 `IPTV.m3u` 移入 Pet Club TV、WildEarth、World Poker Tour、NHL FAST、Love Nature 4K，保留原播放地址、分组和台标，并删除纬来日本、纬来育乐。World Poker Tour 同日移除「亚洲与国际直播」模块入口，仅由本订阅提供。放在这里只是方便有需要的用户自己添加，**本项目不维护、不保证可用，失效条目不作为 bug 受理**。
+[from-the-web.m3u](from-the-web.m3u) 是「网络分享」自定义订阅，当前包含 **37 个第三方转发频道、4 个正规平台分发频道、38 个具体来源待确认的 CDN 频道**，在文件中分区标注。第三方转发源大部分原本在内置精选列表 `IPTV.m3u` 里，v4.7.0 逐条复核后移出（翡翠台与三条凤凰线路 2026-10-22 移出）；2026-10-26 又按 [issue #202](https://github.com/akiralereal/iptv/issues/202) 收了网友提供的一批 `cdn3.indevs.in` 地址。2026-11-08 从 `IPTV.m3u` 移入 Pet Club TV、WildEarth、World Poker Tour、NHL FAST、Love Nature 4K，保留原播放地址、分组和台标，并删除纬来日本、纬来育乐。World Poker Tour 同日移除「亚洲与国际直播」模块入口，仅由本订阅提供。放在这里只是方便有需要的用户自己添加，**本项目不维护、不保证可用，失效条目不作为 bug 受理**。
 
-## 收录内容（80 个频道）
+## 收录内容（79 个频道）
 
 | 分组 | 内容 |
 |---|---|
-| 卫视 | 湖南卫视两条同名线路：第三方转发（1080p）在前，芒果 CDN 地址（4K，来源待确认）在后；浙江卫视（浙江广电 CDN 地址，来源待确认） |
+| 卫视 | 湖南卫视4K（芒果 CDN 地址，来源待确认）；浙江卫视（浙江广电 CDN 地址，来源待确认） |
 | 香港 | 翡翠北美台、华丽翡翠台、TVB 新闻、明珠台、TVB 娱乐新闻台、TVB1、无线新闻台、TVBPlus、HOY 三台、NOW 新闻台、港台电视 31 / 32 |
 | 新加坡 | CH8、CHU |
 | 台湾 | 公視、民視、台視、纬来日本、纬来育乐 |
@@ -18,6 +18,8 @@
 | 宠物 | Pet Club TV（Samsung TV Plus 澳大利亚分发） |
 | 文旅 | WildEarth（Plex 分发）、Love Nature 4K（具体 CDN 地址来源待确认）、RT Documentary、Inside Outside |
 | 体育 | World Poker Tour（Samsung TV Plus 英国分发）、NHL FAST（Fire TV 分发）、Outdoor Channel、纬来体育（第三方转发） |
+
+2026-12-23 芒果 CDN 那条湖南卫视 4K 线路恢复正常，删除 12-20 收的转发线路（`192.187.124.34:81`），只留 4K 这一条，并改回原名「湖南卫视4K」。
 
 2026-12-20 收入用户提供的湖南卫视转发线路（`192.187.124.34:81`，跳转到另一个 IP 并带签名参数）。地址名带 4k，维护者本机实测是 1080p H.264，`ffmpeg` 连拉 60 秒正常；没做大陆复核，随时可能失效。同日把 `IPTV.m3u` 里的「湖南卫视4K」移入并改名「湖南卫视」，归入「来源待确认的 CDN 地址」；内置精选列表不再有湖南卫视，官方源见央视频、百视通模块。
 

@@ -1,6 +1,6 @@
 {
   "name": "iptv",
-  "version": "5.28.0",
+  "version": "5.29.0",
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {

@@ -8,18 +8,20 @@
  * 运行： node scripts/test-channel-normalize.mjs   （或 npm test）
  *
  * 注：卫视/港台等规范名在生产环境由 playback.xml 提供（运行时读取）；
- * 测试环境无 EPG 文件，故这里只校验「静态可用」的 CCTV 系列（来自 datas.js 的 cntvNames）。
+ * 测试环境无 EPG 文件，故前 8 组只校验「静态可用」的 CCTV 系列（来自 datas.js 的 cntvNames）；
+ * 第 9、10 组（统一频道显示名）自己往临时数据目录写一份小节目单。
  * 数据目录指到临时空目录：不设 mdataDir 时默认是当前目录，在仓库里跑过服务的机器上
  * 那里有 playback.xml（里面有翡翠台），「港台台预期未命中」的断言就会挂。
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'iptv-normalize-'))
 process.env.mdataDir = DATA_DIR
-const { normalizeKey, normalizeTvgName, logoMatchName } = await import('../utils/channelNormalize.js')
+process.env.menableDisplayNameUnify = 'true'   // 第 9、10 组测「统一频道显示名」；前面几组不受它影响
+const { normalizeKey, normalizeTvgName, logoMatchName, getDisplayNameLookup } = await import('../utils/channelNormalize.js')
 
 let passed = 0
 function check(name, fn) { fn(); passed++; console.log(`  ✅ ${name}`) }
@@ -156,6 +158,98 @@ check('凤凰系长短名收敛（issue #97）', () => {
   assert.notEqual(normalizeKey('凤凰卫视'), normalizeKey('凤凰中文'))
   assert.notEqual(normalizeKey('凤凰卫视'), normalizeKey('凤凰资讯'))
 })
+
+// 9) 统一频道显示名：比节目单配对严一档，4K / 8K 线路和高清线路不互相顶替。
+// 节目单照作者自用实例的样子：湖南、浙江卫视只有带 4K 的规范名，江苏卫视只有不带的。
+writeFileSync(join(DATA_DIR, 'playback.xml'), `<?xml version="1.0" encoding="UTF-8"?><tv>${
+  ['江苏卫视', 'CCTV16奥林匹克', 'CCTV4K超高清', '浙江卫视4K', '湖南卫视4K', '广东4K超高清', '凤凰卫视中文台']
+    .map(id => `<channel id="${id}"><display-name>${id}</display-name></channel>`).join('')
+}</tv>`)
+
+check('统一显示名：常见写法照旧统一', () => {
+  const unify = getDisplayNameLookup()
+  for (const name of ['CCTV-1', 'CCTV1 HD', 'CCTV-1高清', '央视一套']) assert.equal(unify(name, ''), 'CCTV1综合', name)
+  assert.equal(unify('CCTV16', ''), 'CCTV16奥林匹克')
+  assert.equal(unify('CCTV-4K', ''), 'CCTV4K超高清')
+  assert.equal(unify('江苏卫视高清', ''), '江苏卫视')
+  assert.equal(unify('鳳凰中文', ''), '凤凰卫视中文台')
+  assert.equal(unify('民視 HD', ''), null)                    // 节目单里没有的台不动
+})
+
+check('统一显示名：高清线路不改成 4K，4K 线路不丢 4K', () => {
+  const unify = getDisplayNameLookup()
+  // 节目单只有「湖南卫视4K」：高清线路统一成去掉 4K 的台名，不是「湖南卫视4K」
+  for (const name of ['湖南卫视', '湖南卫视HD', '湖南卫视 高清', '湖南卫视(电信)']) assert.equal(unify(name, ''), '湖南卫视', name)
+  for (const name of ['湖南卫视 4K', '湖南卫视-UHD', '湖南卫视超高清']) assert.equal(unify(name, ''), '湖南卫视4K', name)
+  assert.equal(unify('浙江卫视', '浙江卫视'), '浙江卫视')
+  // 节目单只有不带 4K 的规范名：4K 线路保持原名
+  assert.equal(unify('江苏卫视4K', ''), null)
+  assert.equal(unify('CCTV16 4K', ''), null)
+  // 「广东移动」去掉运营商词后和「广东4K超高清」同 key，不能改成它，也不能改成「广东」
+  assert.equal(unify('广东移动', ''), null)
+  assert.equal(unify('广东4K', ''), '广东4K超高清')
+  // 节目单配对不受影响：高清的湖南卫视照旧配到「湖南卫视4K」的节目单
+  assert.equal(normalizeTvgName('湖南卫视'), '湖南卫视4K')
+  assert.equal(normalizeTvgName('江苏卫视4K'), '江苏卫视')
+})
+
+check('统一显示名：tvg-name 比不上时再认显示名', () => {
+  const unify = getDisplayNameLookup()
+  assert.equal(unify('湖南卫视HD', 'hunan'), '湖南卫视')
+  assert.equal(unify('CCTV-1', '央视综合频道'), 'CCTV1综合')
+  assert.equal(unify('综合频道', 'CCTV1'), 'CCTV1综合')        // tvg-name 认得出的，照旧以它为准
+  assert.equal(unify('某个台', 'A01'), null)
+})
+
+check('统一显示名：别名规则照旧生效，明写的 4K 别名也认', () => {
+  writeFileSync(join(DATA_DIR, 'channel-aliases.json'), JSON.stringify({
+    '翡翠台': ['TVB翡翠', '翡翠台 4K'],
+    '停用台': { aliases: ['停用别名'], enabled: false },
+  }))
+  const unify = getDisplayNameLookup()
+  assert.equal(unify('TVB翡翠 HD', ''), '翡翠台')
+  assert.equal(unify('翡翠台4K', ''), '翡翠台')               // 别名里明写了 4K 的写法
+  assert.equal(unify('TVB翡翠 4K', ''), null)                 // 没写的 4K 线路不动
+  assert.equal(unify('停用别名', ''), null)
+  assert.equal(unify('湖南卫视HD', ''), '湖南卫视')            // 别的台不受影响
+})
+
+// 10) applyConfig：开关打开时只改显示名；tvg-id / tvg-name 规整照旧
+{
+  for (const k of ['log', 'info', 'warn']) {
+    const orig = console[k]
+    console[k] = (...a) => { if (a.some(x => typeof x === 'string' && /应用播放列表配置|配置应用完成|配置文件不存在/.test(x))) return; orig.apply(console, a) }
+  }
+  const { parseInterfaceTxt, applyConfig } = await import('../utils/playlistConfig.js')
+  const content = [
+    '#EXTM3U',
+    '#EXTINF:-1 group-title="订阅",CCTV-1', 'http://a.example/1.m3u8',
+    '#EXTINF:-1 tvg-name="湖南卫视" group-title="订阅",湖南卫视', 'http://a.example/2.m3u8',
+    '#EXTINF:-1 tvg-id="hunan" tvg-name="hunan" group-title="订阅",湖南卫视HD', 'http://a.example/3.m3u8',
+    '#EXTINF:-1 group-title="订阅",CCTV16 4K', 'http://a.example/4.m3u8',
+    '#EXTINF:-1 group-title="订阅",湖南卫视 4K', 'http://a.example/5.m3u8',
+  ].join('\n')
+  const rows = applyConfig(parseInterfaceTxt({ content, withStatus: false }), {}).flatMap(g => g.channels)
+  const of = (url) => rows.find(c => c.url === url)
+
+  check('applyConfig：显示名按严一档的规则改，节目单属性照旧规整', () => {
+    assert.equal(of('http://a.example/1.m3u8').name, 'CCTV1综合')
+    assert.equal(of('http://a.example/2.m3u8').name, '湖南卫视')
+    assert.equal(of('http://a.example/2.m3u8').tvgName, '湖南卫视4K')
+    assert.equal(of('http://a.example/3.m3u8').name, '湖南卫视')
+    assert.equal(of('http://a.example/3.m3u8').tvgName, 'hunan')   // tvg-name 认不出的不动，只统一显示名
+    assert.equal(of('http://a.example/4.m3u8').name, 'CCTV16 4K')
+    assert.equal(of('http://a.example/4.m3u8').tvgName, 'CCTV16奥林匹克')
+    assert.equal(of('http://a.example/5.m3u8').name, '湖南卫视4K')
+  })
+
+  check('applyConfig：手动重命名优先', () => {
+    const groups = parseInterfaceTxt({ content, withStatus: false })
+    const first = groups[0].channels[0]
+    const renamed = applyConfig(groups, { channelRenameMap: { [`${groups[0].name}::${first.id}`]: '我的一套' } }).flatMap(g => g.channels)
+    assert.equal(renamed.find(c => c.url === 'http://a.example/1.m3u8').name, '我的一套')
+  })
+}
 
 rmSync(DATA_DIR, { recursive: true, force: true })
 console.log(`\n全部通过：${passed} 组 ✅`)

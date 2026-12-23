@@ -4,7 +4,7 @@ import { writeJsonFileSync } from "./fileUtil.js"
 import { dataPath } from "./paths.js"
 import { printBlue, printGreen, printYellow, printRed } from "./colorOut.js"
 import { enableTvgNormalize, enableDisplayNameUnify, externalLogoBase } from "../config.js"
-import { getCanonicalMap, normalizeKey, getPlaybackStatusLookup } from "./channelNormalize.js"
+import { getCanonicalMap, getDisplayNameLookup, normalizeKey, getPlaybackStatusLookup } from "./channelNormalize.js"
 import { getKeywordGroupRules, getKeywordSortGroups, matchGroupByRules, matchSourceGroupByRules, sortChannelsByKeywords } from "./groupRulesAPI.js"
 import { getNameSuffixRules, stripNameSuffixes } from "./nameSuffixAPI.js"
 import { normalizeHiddenRules, matchHiddenRule, createKeepFilter } from "./hiddenRules.js"
@@ -510,6 +510,7 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
 
     // EPG 名称规整（#39）/ 统一显示名（#56）共用「归一 key → 规范名」映射；构建一次循环内复用，getCanonicalMap 内部按文件 mtime 缓存
     const canonicalMap = (enableTvgNormalize || enableDisplayNameUnify) ? getCanonicalMap() : null
+    const unifyDisplayName = enableDisplayNameUnify ? getDisplayNameLookup() : null
 
     // 遍历所有频道
     channelMap.forEach((channel, key) => {
@@ -595,16 +596,20 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
       // 让异构外部源频道也能匹配上节目单。
       // 统一显示名（issue #56）：开关开启且未手动重命名时，把显示名也归一到规范名，
       // 让不同源「CCTV1 / CCTV-1 / CCTV1综合」按规则批量统一成同一个名字。
+      // 显示名比节目单配对严一档（getDisplayNameLookup）：节目单把「湖南卫视」配到「湖南卫视4K」没问题，
+      // 显示名照这么改就成了高清线路叫 4K；tvg-name 比不上时还会再拿显示名比一次。
       if (canonicalMap) {
-        const canonical = canonicalMap.get(normalizeKey(channel.tvgName || channel.name))
-        if (canonical) {
-          if (enableTvgNormalize) {
+        const sourceTvgName = channel.tvgName   // 下面规整会改 tvgName，显示名要按源里的比
+        if (enableTvgNormalize) {
+          const canonical = canonicalMap.get(normalizeKey(channel.tvgName || channel.name))
+          if (canonical) {
             channel.tvgId = canonical
             channel.tvgName = canonical
           }
-          if (enableDisplayNameUnify && !renamedName) {
-            channel.name = canonical
-          }
+        }
+        if (unifyDisplayName && !renamedName) {
+          const unified = unifyDisplayName(channel.name, sourceTvgName)
+          if (unified) channel.name = unified
         }
       }
 

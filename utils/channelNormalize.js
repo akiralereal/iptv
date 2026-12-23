@@ -11,6 +11,7 @@
 //   4) data/channel-aliases.json：用户自定义别名表，最高优先级
 //
 // 只改 tvg-id / tvg-name，不动频道显示名（与「单频道重命名只改显示名」正好互补）。
+// 「统一频道显示名」（issue #56）开关另走 getDisplayNameLookup：规范名来源相同，比对多分 4K / 8K 档。
 
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { dataPath } from "./paths.js"
@@ -94,6 +95,21 @@ export function normalizeKey(name) {
   return s
 }
 
+// 4K / 8K 档：只给「统一显示名」用。配节目单时「湖南卫视」和「湖南卫视4K」算同一个台（节目一样，
+// normalizeKey 把 4K 去掉了），改显示名时两者不能互相顶替，否则高清线路被改叫 4K、4K 线路丢掉 4K。
+// UHD、超高清按 4K 算。
+function uhdTier(name) {
+  const s = toHalfWidth(String(name || "")).toUpperCase()
+  if (s.includes("8K")) return "8K"
+  return /4K|UHD|超高清/.test(s) ? "4K" : ""
+}
+
+// 显示名比对 key = 归一 key + 4K/8K 档（normalizeKey 的结果里不会有 |）
+function displayKey(name) {
+  const k = normalizeKey(name)
+  return k ? `${k}|${uhdTier(name)}` : ""
+}
+
 // XML 实体反转义（playback.xml 里频道 id 可能含 &amp; 等）
 function decodeXml(s) {
   return s
@@ -114,9 +130,10 @@ function fileSignature(path) {
   } catch { return '' }
 }
 
-let _cache = { sig: null, map: null }
+let _cache = { sig: null, map: null, display: null }
 
-// 构建「归一 key → 规范名」映射；按 playback.xml / 用户别名表的文件快照缓存
+// 构建「归一 key → 规范名」映射；按 playback.xml / 用户别名表的文件快照缓存。
+// 同时建一份「统一显示名」用的映射（display）：key 多带 4K/8K 档，见 uhdTier。
 export function getCanonicalMap() {
   const playback = getPlaybackIndex()
   const aliasPath = dataPath("channel-aliases.json")
@@ -124,10 +141,16 @@ export function getCanonicalMap() {
   if (_cache.sig === sig && _cache.map) return _cache.map
 
   const map = new Map()
-  const seed = (canonicalName) => {
-    const k = normalizeKey(canonicalName)
-    if (k && !map.has(k)) map.set(k, canonicalName) // 先到先得，保持确定性
+  const display = new Map()
+  // 先到先得，保持确定性；override = 用户别名表，覆盖前面的
+  const put = (name, canonical, override = false) => {
+    const k = normalizeKey(name)
+    if (!k) return
+    if (override || !map.has(k)) map.set(k, canonical)
+    const dk = displayKey(name)
+    if (override || !display.has(dk)) display.set(dk, canonical)
   }
+  const seed = (canonicalName) => put(canonicalName, canonicalName)
 
   // 1) CCTV 确切规范名
   for (const name of Object.keys(cntvNames)) seed(name)
@@ -138,7 +161,7 @@ export function getCanonicalMap() {
   // 3) 内置兜底别名
   for (const [canonical, aliases] of Object.entries(BUILTIN_ALIASES)) {
     seed(canonical)
-    for (const a of aliases) { const k = normalizeKey(a); if (k && !map.has(k)) map.set(k, canonical) }
+    for (const a of aliases) put(a, canonical)
   }
 
   // 4) 用户别名表（最高优先级，覆盖前面的）；停用的规则（issue #273）整条不认，规范名也不认
@@ -148,18 +171,44 @@ export function getCanonicalMap() {
       for (const [canonical, value] of Object.entries(user)) {
         const { aliases, enabled } = aliasRuleOf(value)
         if (!enabled) continue
-        const ck = normalizeKey(canonical)
-        if (ck) map.set(ck, canonical)
-        for (const a of aliases) {
-          const k = normalizeKey(a)
-          if (k) map.set(k, canonical)
-        }
+        put(canonical, canonical, true)
+        for (const a of aliases) put(a, canonical, true)
       }
     } catch { /* 用户表损坏则忽略 */ }
   }
 
-  _cache = { sig, map }
+  // 有的台节目单里只有带 4K 的规范名、没有不带的（央视频的「湖南卫视4K」）：高清线路统一成去掉 4K 的台名。
+  // 只拆「台名 + 4K/8K」这种写法；「广东4K超高清」不拆，免得「广东移动」被改成「广东」。
+  for (const [dk, canonical] of [...display]) {
+    const at = dk.lastIndexOf("|")
+    if (at === dk.length - 1) continue
+    const key = dk.slice(0, at)
+    if (display.has(`${key}|`)) continue
+    const base = /^(.*?)[\s\-_]*(?:4K|8K)$/i.exec(canonical)?.[1]
+    if (base && normalizeKey(base) === key) display.set(`${key}|`, base)
+  }
+
+  _cache = { sig, map, display }
   return map
+}
+
+// 统一显示名（issue #56）：返回 (显示名, tvg-name) → 统一后的显示名，认不出时返回 null。
+// 每次生成播放列表取一次、循环里复用，不逐台去 stat 节目单和别名表。
+// 比节目单配对严一档：4K / 8K 线路只认带 4K / 8K 的规范名，高清线路只认不带的。
+export function getDisplayNameLookup() {
+  getCanonicalMap()
+  const { display } = _cache
+  return (displayName, tvgName) => {
+    const tier = uhdTier(displayName)
+    // 先认 tvg-name（显示名写「综合频道」、tvg-name 是 CCTV1 的源），比不上再认显示名：
+    // 有的订阅 tvg-name 是拼音或代号（hunan、A01），只看它就一个台也统一不了。
+    for (const name of [tvgName, displayName]) {
+      const key = normalizeKey(name)
+      const hit = key && display.get(`${key}|${tier}`)
+      if (hit) return hit
+    }
+    return null
+  }
 }
 
 // 把一个频道名归一到规范名；无对应规范名时返回 null（保持原样、不误改）

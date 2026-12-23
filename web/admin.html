@@ -5139,12 +5139,15 @@
                         <div class="system-config-item">
                             <label class="sys-check-label">
                                 <input type="checkbox" id="sysEnableDisplayNameUnify" onchange="setSaveDirty('sysconfig')">
-                                统一频道显示名（合并不同源的同台命名）
+                                统一频道显示名（同一个台的不同写法改成同一个名字）
                             </label>
-                            <div class="system-config-hint">开启后，把不同订阅源里同一个台的不同写法（如 <code>CCTV1</code> / <code>CCTV-1</code> / <code>CCTV1综合</code>）<strong>按内置规则自动统一成同一个显示名</strong>（CCTV 系列、清晰度后缀等已内置）。<ol class="hint-list">
+                            <div class="system-config-hint">开启后，订阅源里同一个台的不同写法（如 <code>CCTV1</code> / <code>CCTV-1</code> / <code>CCTV1 高清</code>）<strong>都改成节目单里的标准名</strong>（如 <code>CCTV1综合</code>）。<ol class="hint-list">
                                 <li>默认关。</li>
+                                <li>只改名字，不会把几条线路合成一条；名字一样后，按名字合并线路的播放器会把它们合成一个台。</li>
+                                <li>只认节目单里有的台，主要是央视和卫视。内置频道大多本来就是标准名，只用内置源时开不开差别很小。</li>
+                                <li>4K、8K 线路只改成带 4K、8K 的标准名，高清线路不会被改成 4K。</li>
                                 <li>手动重命名优先级更高。</li>
-                                <li>规则兜不住的写法，到「频道别名」标签里加规则。</li>
+                                <li>认不出的写法，到「频道别名」标签里加规则；只是多了后缀的，用那里的「去掉名称后缀」。</li>
                             </ol></div>
                         </div>
                         <div class="system-config-item">

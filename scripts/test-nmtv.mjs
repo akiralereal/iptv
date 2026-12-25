@@ -40,7 +40,7 @@ check('模块注册为免账号的内蒙古全代理模块', () => {
   assert.equal(nmtv.outputGroupName, '内蒙古')
   assert.equal(nmtv.channelHlsMode, 'proxy')
   assert.equal(nmtv.capabilities.catchup, false)
-  assert.equal(nmtv.catalogVersion, 3)
+  assert.equal(nmtv.catalogVersion, 4)
   assert.deepEqual(nmtv.configSchema, [])
   assert.equal(resolverFor('nmtv-satellite'), nmtv)
   assert.equal(resolverFor('nmtv-satellite/extra'), null)
@@ -168,7 +168,27 @@ await checkAsync('播放时按频道 ID 取动态地址并短期复用频道列�
   assert.match(first.upstreamUrlTransform('https://livestream-bt.nmtv.cn/nmtv/2316general-1.ts'), /\.ts$/)
 })
 
-await checkAsync('拒绝频道错配，接口失败时只给两路已验证备用入口', async () => {
+await checkAsync('普通话卫视只用官网对应的动态流，改号时校验台名、编号和路径', async () => {
+  const url = id => `https://livestream-bt.nmtv.cn/nmtv/${id}general.m3u8?token=test`
+  const row = id => ({ id, title: '内蒙古卫视', data: { indexId: id, streamUrl: url(id) } })
+  const mongolian = { ...row(2315), title: '内蒙古蒙古语卫视' }
+  const resolve = (data, ref = 'nmtv-satellite') => resolveChannel(ref, {
+    fetchImpl: async () => new Response(JSON.stringify({ code: 0, data })),
+  })
+  const both = [mongolian, row(3845522)]
+  assert.equal((await resolve(both)).url, url(3845522))
+  assert.equal((await resolve(both, 'nmtv-mongolian-satellite')).url, url(2315))
+  assert.equal((await resolve([row(4000000)])).url, url(4000000))
+  for (const data of [
+    [mongolian], [row(2315)], [row(3845522), row(4000000)],
+    [{ ...row(4000000), data: { indexId: 2315, streamUrl: url(4000000) } }],
+    [{ ...row(3845522), data: { indexId: 2315, streamUrl: url(3845522) } }],
+    [{ ...row(3845522), data: { streamUrl: url(2315) } }],
+    [{ ...row(3845522), data: { streamUrl: 'http://play1-qk.nmtv.cn/live/1769652018126032.m3u8' } }],
+  ]) assert.equal((await resolve(data)).url, '')
+})
+
+await checkAsync('拒绝频道错配，接口失败时仅蒙古语文化频道使用已验证备用入口', async () => {
   clearCache()
   const mismatched = await resolveChannel('nmtv-news-general', {
     fetchImpl: async () => response({ code: 0, data: [{
@@ -181,7 +201,9 @@ await checkAsync('拒绝频道错配，接口失败时只给两路已验证备�
 
   clearCache()
   const empty = async () => response({ code: 0, data: [] })
-  const fallback = await resolveChannel('nmtv-satellite', { fetchImpl: empty })
+  assert.equal((await resolveChannel('nmtv-satellite', { fetchImpl: empty })).url, '')
+  assert.equal((await resolveChannel('nmtv-satellite', { fetchImpl: async () => response('busy', 503) })).url, '')
+  const fallback = await resolveChannel('nmtv-mongolian-culture', { fetchImpl: empty })
   assert.match(fallback.url, /^http:\/\/play1-qk\.nmtv\.cn\/live\//)
   assert.match(fallback.desc, /备用入口/)
 

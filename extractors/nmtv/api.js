@@ -19,7 +19,7 @@ function channel(ref, upstreamId, rawName, { name = rawName, fallbackUrl = '' } 
 }
 
 export const CHANNELS = Object.freeze([
-  channel('nmtv-satellite', 3621481, '内蒙古卫视', { fallbackUrl: 'http://play1-qk.nmtv.cn/live/1769652018126032.m3u8' }),
+  channel('nmtv-satellite', 3845522, '内蒙古卫视'),
   channel('nmtv-mongolian-satellite', 2315, '内蒙古蒙古语卫视'),
   channel('nmtv-news-general', 2316, '新闻综合', { name: '内蒙古新闻综合' }),
   channel('nmtv-economy-life', 2317, '经济生活', { name: '内蒙古经济生活' }),
@@ -168,9 +168,20 @@ async function cachedPortalChannels(options = {}) {
   return pending
 }
 
+// 普通话卫视改过编号，旧 play1-qk 备用流实际是蒙古语卫视。改号时只信唯一同名、
+// 频道编号与 indexId 一致且不占用其他台编号的官网条目，播放时再核对 HLS 路径。
 function entryFor(channel, entries) {
-  return entries.find(item => Number(item?.id) === channel.upstreamId
-    && String(item?.title || '').trim() === channel.rawName)
+  const matches = entries.filter(item => String(item?.title || '').trim() === channel.rawName)
+  if (channel.ref !== 'nmtv-satellite') {
+    return matches.find(item => Number(item.id) === channel.upstreamId)
+  }
+  if (matches.length !== 1) return
+  const [entry] = matches
+  const id = Number(entry.id)
+  if (entry.data?.indexId != null && Number(entry.data.indexId) !== id) return
+  if (id === channel.upstreamId) return entry
+  if (Number.isSafeInteger(id) && id > 0 && entry.data?.indexId != null
+      && !CHANNELS.some(other => other.upstreamId === id)) return entry
 }
 
 function streamFor(channel, entries) {
@@ -178,8 +189,9 @@ function streamFor(channel, entries) {
   const stream = entry && portalStream(entry)
   if (!stream) throw new Error(`官网当前没有返回${channel.name}直播地址`)
   const url = new URL(officialHlsUrl(stream))
-  if (url.hostname === 'livestream-bt.nmtv.cn'
-      && url.pathname !== `/nmtv/${channel.upstreamId}general.m3u8`) {
+  const dynamic = url.hostname === 'livestream-bt.nmtv.cn'
+  if ((!dynamic && channel.ref === 'nmtv-satellite')
+      || (dynamic && url.pathname !== `/nmtv/${Number(entry.id)}general.m3u8`)) {
     throw new Error('内蒙古广电直播频道与请求不一致')
   }
   return url.href

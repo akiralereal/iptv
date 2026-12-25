@@ -2,13 +2,19 @@
  * 辽宁「北斗融媒」省台与沈阳台目录、直播鉴权（version=6）与阿里云 HLS 短签名。
  * 官方接口按网络放行：拒绝时整页回阿里云 WAF 405，见 beidou-research.md。
  */
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import fetch from 'node-fetch'
 import { createOauthSign, decodeOauth } from './auth.js'
 
 const UA = 'okhttp/4.12.0'
 const CATALOG_TTL_MS = 10 * 60 * 1000
+const STATUS_INTERVAL_MS = 1000
+const STATUS_REUSE_MS = 60 * 1000
 const CATALOG_RETRY_MS = 60 * 1000
+const RATE_LIMIT_MS = 5 * 60 * 1000
+const RATE_LIMIT_MESSAGE = 'HTTP 429（官方请求限流，稍后重试）'
+const MAX_LIVE_AGE_MS = 30 * 60 * 1000
 const STREAM_TTL_SECONDS = 30 * 60
 const AUTH_TTL_MS = 10 * 60 * 1000
 const AUTH_RETRY_MS = 5000
@@ -46,7 +52,6 @@ const CHANNELS = new Map(Object.entries({
 }).map(([id, [tenantId, name]]) => [id, { tenantId, name }]))
 
 let catalogCache = new Map()
-const catalogPending = new Map()
 let authCache = new Map()
 let authPending = new Map()
 
@@ -54,20 +59,34 @@ function apiHeaders(tenant) {
   return { 'User-Agent': UA, backos: 'phone', Referer: `https://${tenant.host}`, Accept: 'application/json' }
 }
 
+function rateLimitError(response) {
+  const retryAfter = response.headers?.get?.('retry-after')
+  const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now()
+  const error = new Error(RATE_LIMIT_MESSAGE)
+  error.retryMs = Math.max(RATE_LIMIT_MS, delay || 0)
+  return error
+}
+
 async function requestJson(url, tenant, { timeoutMs = 10000, fetchImpl = fetch, method = 'GET' } = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetchImpl(url, { method, headers: apiHeaders(tenant), signal: controller.signal })
+    if (response.status === 429) {
+      response.body?.destroy?.()
+      response.body?.cancel?.().catch(() => {})
+      throw rateLimitError(response)
+    }
     // 405 是阿里云 WAF 按网络拦截（整页 HTML，不是接口错误），用户看提醒就该知道是网络问题
     if (response.status === 405) throw new Error('HTTP 405（官方拒绝了这台服务器所在的网络）')
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const payload = await response.json()
+    if (Number(payload?.code) === 429) throw rateLimitError(response)
     if (Number(payload?.code) !== 200) throw new Error(payload?.msg || `接口状态 ${payload?.code}`)
     return payload
   } catch (error) {
-    const reason = error?.name === 'AbortError' ? `超时 ${timeoutMs}ms` : (error?.message || String(error))
-    throw new Error(reason)
+    if (error?.name === 'AbortError') throw new Error(`超时 ${timeoutMs}ms`)
+    throw error
   } finally {
     clearTimeout(timer)
   }
@@ -93,7 +112,7 @@ async function cachedTenantAuth(tenant, channelId, options) {
       return auth
     }).catch(error => {
       // 失败重试短暂退避，过期 Referer 不再回退使用。
-      cache.set(tenant.id, { retryAt: Number(options.now ?? Date.now()) + AUTH_RETRY_MS, error: error.message })
+      cache.set(tenant.id, { retryAt: nowOf(options) + (error.retryMs || AUTH_RETRY_MS), error: error.message })
       throw error
     }).finally(() => pending.delete(tenant.id))
     pending.set(tenant.id, request)
@@ -152,88 +171,177 @@ export function playableStreamOf(payload, tenantId) {
   } catch { return { url: '', type, programName } }
 }
 
-async function mapLimit(items, limit, worker) {
-  const output = new Array(items.length)
-  let cursor = 0
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (cursor < items.length) {
-      const index = cursor++
-      output[index] = await worker(items[index], index)
-    }
-  })
-  await Promise.all(runners)
-  return output
+// 刷目录与点播共用同一个租户的请求队列。点播只查所选频道，不再把整页扫一遍。
+function stateFor(tenant) {
+  if (!catalogCache.has(tenant.id)) {
+    catalogCache.set(tenant.id, {
+      programs: [], expiresAt: 0, pagePending: null, failures: new Map(),
+      streams: new Map(), pending: new Map(), queue: Promise.resolve(), nextAt: 0, retryAt: 0,
+    })
+  }
+  return catalogCache.get(tenant.id)
+}
+
+function nowOf(options) {
+  return Number(options.now ?? Date.now())
+}
+
+function checkCooldown(state, options) {
+  if (state.retryAt > nowOf(options)) throw new Error(RATE_LIMIT_MESSAGE)
+}
+
+async function catalogRequest(path, tenant, state, options) {
+  checkCooldown(state, options)
+  const failure = state.failures.get(path)
+  if (failure?.retryAt > nowOf(options)) throw failure.error
+  state.failures.delete(path)
+  try {
+    return await requestJson(`https://${tenant.host}/cloud/apis/${path}`, tenant, options)
+  } catch (error) {
+    // 429 暂停整个租户的状态探测，其他错误只让这一条接口退避。
+    if (error.retryMs) state.retryAt = nowOf(options) + error.retryMs
+    else state.failures.set(path, { error, retryAt: nowOf(options) + CATALOG_RETRY_MS })
+    throw error
+  }
+}
+
+async function tenantPrograms(tenant, state, options, refresh) {
+  if (!refresh && state.expiresAt > nowOf(options)) return state.programs
+  if (!state.pagePending) {
+    state.pagePending = catalogRequest(`facade/app/tab/page?tabId=${tenant.tabId}`, tenant, state, options)
+      .then(page => {
+        const programs = normalizePrograms(page, tenant.id)
+        if (!programs.length) throw new Error(`${tenant.label}“看电视”页没有匹配到正式频道`)
+        for (const id of state.streams.keys()) {
+          if (!programs.some(program => program.id === id)) state.streams.delete(id)
+        }
+        state.programs = programs
+        state.expiresAt = nowOf(options) + CATALOG_TTL_MS
+        return programs
+      }).finally(() => { state.pagePending = null })
+  }
+  return state.pagePending
+}
+
+async function programStatus(tenant, state, program, options, refresh = false) {
+  const { id } = program
+  const cached = state.streams.get(id)
+  // 定时刷新重新核对状态，只合并刚查过的结果，避免十分钟的定时器与逐台查询时间错开后漏刷一轮。
+  const ttl = refresh ? STATUS_REUSE_MS : CATALOG_TTL_MS
+  if (cached && cached.checkedAt + ttl > nowOf(options)) return cached
+  if (!state.pending.has(id)) {
+    const task = state.queue.then(async () => {
+      checkCooldown(state, options)
+      const delay = state.nextAt - nowOf(options)
+      if (delay > 0) await (options.sleep || sleep)(delay)
+      const payload = await catalogRequest(`live/api/program/getPlayableUrl?domainId=${id}`, tenant, state, options)
+      const stream = playableStreamOf(payload, tenant.id)
+      if (!stream.url && !['none', 'replay'].includes(stream.type)) {
+        state.streams.delete(id)
+        throw new Error(`${program.name}未返回有效的直播状态或 HLS 地址`)
+      }
+      // 明确的 none/replay 也要覆盖旧直播状态，只有请求失败才允许短时沿用。
+      const status = { ...stream, checkedAt: nowOf(options) }
+      state.streams.set(id, status)
+      return status
+    }).finally(() => {
+      state.nextAt = nowOf(options) + STATUS_INTERVAL_MS
+      state.pending.delete(id)
+    })
+    state.pending.set(id, task)
+    state.queue = task.catch(() => {})
+  }
+  return state.pending.get(id)
+}
+
+function recentLive(state, id, options, error) {
+  if (/^HTTP (401|403|405)\b/.test(error.message)) return null
+  const last = state.streams.get(id)
+  return last?.url && last.checkedAt + MAX_LIVE_AGE_MS > nowOf(options) ? last : null
+}
+
+function liveRow(program, status) {
+  return { ...program, url: status.url, type: status.type, programName: status.programName, error: '' }
 }
 
 export async function fetchTenantRows(tenantId, options = {}) {
   const tenant = TENANT_BY_ID.get(String(tenantId || ''))
   if (!tenant) throw new Error(`未知北斗融媒租户：${tenantId}`)
-  const base = `https://${tenant.host}/cloud/apis`
-  const page = await requestJson(`${base}/facade/app/tab/page?tabId=${tenant.tabId}`, tenant, options)
-  const programs = normalizePrograms(page, tenant.id)
-  if (!programs.length) throw new Error(`${tenant.label}“看电视”页没有匹配到正式频道`)
-
-  const rows = await mapLimit(programs, 4, async program => {
-    try {
-      const playable = await requestJson(`${base}/live/api/program/getPlayableUrl?domainId=${program.id}`, tenant, options)
-      return { ...program, ...playableStreamOf(playable, tenant.id), error: '' }
-    } catch (error) {
-      // 单个停播/下线频道不应拖掉同一租户的其余频道。
-      return { ...program, url: '', type: '', programName: '', error: error?.message || String(error) }
+  const state = stateFor(tenant)
+  const rows = []
+  const skipped = []
+  const warnings = new Set()
+  let programs
+  try {
+    programs = await tenantPrograms(tenant, state, options, true)
+  } catch (error) {
+    // 目录本身失败时不再遍历请求播放接口，也不延长旧结果的有效期。
+    for (const program of state.programs) {
+      const status = recentLive(state, program.id, options, error)
+      if (status) rows.push(liveRow(program, status))
     }
-  })
-  const usable = rows.filter(row => row.url)
-  const skipped = rows.filter(row => !row.url).map(row => ({
-    name: row.name,
-    reason: row.type === 'replay'
-      ? `官方当前仅提供回看${row.programName ? `（${row.programName}）` : ''}`
-      : (row.error || '官方当前没有返回 live HLS'),
-  }))
-  return { rows: usable, skipped }
-}
-
-function cacheRows(tenantId, rows, now) {
-  catalogCache.set(tenantId, { rows, expiresAt: Number(now) + CATALOG_TTL_MS, retryAt: 0 })
-}
-
-async function cachedTenantRows(tenantId, options = {}) {
-  const now = Number(options.now ?? Date.now())
-  const cached = catalogCache.get(tenantId)
-  if (cached?.expiresAt > now || cached?.retryAt > now) return cached.rows
-  let pending = catalogPending.get(tenantId)
-  if (!pending) {
-    pending = fetchTenantRows(tenantId, options)
-      .then(result => { cacheRows(tenantId, result.rows, now); return result.rows })
-      .finally(() => catalogPending.delete(tenantId))
-    catalogPending.set(tenantId, pending)
+    if (!rows.length) throw error
+    return { rows, skipped, warnings: [error.message] }
   }
-  try { return await pending }
-  catch (error) {
-    if (!cached) throw error
-    cached.retryAt = now + CATALOG_RETRY_MS
-    return cached.rows
+  for (const program of programs) {
+    let status
+    try {
+      status = await programStatus(tenant, state, program, options, true)
+    } catch (error) {
+      warnings.add(error.message)
+      status = recentLive(state, program.id, options, error)
+      if (!status) {
+        skipped.push({ name: program.name, reason: error.message })
+        continue
+      }
+    }
+    if (status.url) {
+      rows.push(liveRow(program, status))
+    } else {
+      const reason = status.type === 'replay'
+        ? `官方当前仅提供回看${status.programName ? `（${status.programName}）` : ''}`
+        : '官方当前未开播'
+      skipped.push({ name: program.name, reason })
+    }
   }
+  return { rows, skipped, warnings: [...warnings] }
 }
 
 export async function fetchChannelRows(tenantIds, options = {}) {
   const ids = [...new Set(Array.isArray(tenantIds) ? tenantIds : [])].filter(id => TENANT_BY_ID.has(id))
   const settled = await Promise.allSettled(ids.map(id => fetchTenantRows(id, options)))
-  const now = Number(options.now ?? Date.now())
   const rows = []
   const skipped = []
   const warnings = []
   settled.forEach((result, index) => {
     const tenant = TENANT_BY_ID.get(ids[index])
     if (result.status === 'fulfilled') {
-      cacheRows(ids[index], result.value.rows, now)
       rows.push(...result.value.rows)
       skipped.push(...result.value.skipped)
+      for (const reason of result.value.warnings) warnings.push(`${tenant.label}：${reason}`)
     } else {
       warnings.push(`${tenant.label}获取失败：${result.reason?.message || String(result.reason)}`)
     }
   })
   if (!rows.length && warnings.length) throw new Error(warnings.join('；'))
   return { rows, skipped, warnings }
+}
+
+async function playbackRow(tenant, channelId, options) {
+  const state = stateFor(tenant)
+  try {
+    const programs = await tenantPrograms(tenant, state, options, false)
+    const program = programs.find(item => item.id === channelId)
+    if (!program) return null
+    const status = await programStatus(tenant, state, program, options)
+    if (!status.url) throw new Error(`${program.name}${status.type === 'replay' ? '当前仅提供回看' : '当前未开播'}`)
+    return liveRow(program, status)
+  } catch (error) {
+    const status = recentLive(state, channelId, options, error)
+    const program = state.programs.find(item => item.id === channelId)
+    if (!status || !program) throw error
+    return liveRow(program, status)
+  }
 }
 
 export function buildChannelGroups(rows) {
@@ -286,12 +394,7 @@ export async function resolveChannel(ref, ctx = {}) {
     const channelId = String(ref).slice('liaoning-'.length)
     const { tenantId } = CHANNELS.get(channelId)
     const tenant = TENANT_BY_ID.get(tenantId)
-    const rows = await cachedTenantRows(tenantId, {
-      timeoutMs: ctx.timeoutMs,
-      fetchImpl: ctx.fetchImpl,
-      now: ctx.now,
-    })
-    const row = rows.find(item => item.id === channelId)
+    const row = await playbackRow(tenant, channelId, ctx)
     if (!row) return { url: '', desc: `${tenant.label}频道当前不在官方电视列表中` }
     const auth = await cachedTenantAuth(tenant, channelId, ctx)
     return {
@@ -306,7 +409,6 @@ export async function resolveChannel(ref, ctx = {}) {
 
 export function clearCache() {
   catalogCache = new Map()
-  catalogPending.clear()
   authCache = new Map()
   authPending = new Map()
 }

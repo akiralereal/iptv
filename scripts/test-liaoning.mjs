@@ -228,5 +228,128 @@ await checkAsync('fetch：当前只给回看的频道记进 skipped，其余照�
   assert.match(meta.warnings[0], /沈阳台/)
 })
 
+const syId = 'd447fcc472f14c7f14872d4e26b12d8f'
+
+function statusApi() {
+  const state = { calls: [], waits: [], mode: 'live', sy: 'none', ids: [channelId, anotherId] }
+  const api = mockApi()
+  state.ctx = (now = t0) => ({
+    now,
+    sleep: async ms => { state.waits.push(ms) },
+    fetchImpl: async (raw, options) => {
+      const url = new URL(raw)
+      const province = url.hostname.startsWith('bdrm.')
+      if (url.pathname.endsWith('/tab/page')) {
+        if (province && state.pageError) return new Response('', { status: state.pageError })
+        const programs = (province ? state.ids : [syId]).map(id => ({ id }))
+        return Response.json({ code: 200, data: [{ type: 22, config: { programs } }] })
+      }
+      if (!url.pathname.endsWith('/getPlayableUrl')) return api.fetchImpl(raw, options)
+      const id = url.searchParams.get('domainId')
+      state.calls.push(id)
+      const type = province ? state.mode : state.sy
+      if (type === '429') return new Response('', { status: 429, headers: { 'Retry-After': '360' } })
+      if (type === 'json429') return Response.json({ code: 429, msg: '请求过于频繁' })
+      if (type === 'partial' && id === anotherId) return new Response('', { status: 503 })
+      if (type === 'live' || type === 'partial') {
+        const host = province ? 'bdrmtvzb.lnyun.com.cn' : 'sygbdsttvzb.lnyun.com.cn'
+        return Response.json({ code: 200, data: { playableType: 'live', playableUrl: { m3u8: `https://${host}/tv/${id}.m3u8` } } })
+      }
+      return Response.json({ code: 200, data: { playableType: type } })
+    },
+  })
+  return state
+}
+
+await checkAsync('冷启动点播只查所选频道；并发刷新复用同频道请求，同租户分开查询', async () => {
+  const api = statusApi()
+  const ctx = api.ctx()
+  const [a, b] = await Promise.all([resolveChannel(ref, ctx), resolveChannel(ref, ctx)])
+  assert.ok(a.url && b.url)
+  assert.deepEqual(api.calls, [channelId])
+  const results = await Promise.all([liaoning.fetch({}, ctx), liaoning.fetch({}, ctx)])
+  assert.deepEqual(api.calls.sort(), [channelId, anotherId, syId].sort())
+  assert.deepEqual(api.waits, [1000])
+  assert.ok(results.every(r => r.groups[0].dataList.length === 2))
+})
+
+await checkAsync('省台 429 立即停止剩余探测，沈阳仍更新；遵守 Retry-After 并自动恢复', async () => {
+  const api = statusApi()
+  api.mode = '429'
+  api.sy = 'live'
+  const first = await liaoning.fetch({}, api.ctx())
+  assert.deepEqual(first.groups[0].dataList.map(c => c.name), ['沈阳新闻综合'])
+  assert.equal(first.meta.warnings.length, 1)
+  assert.match(first.meta.warnings[0], /辽宁省台.*HTTP 429/)
+  assert.deepEqual(api.calls.sort(), [channelId, syId].sort())
+  api.mode = 'live'
+  const failed = await resolveChannel(ref, api.ctx(t0 + 359999))
+  assert.match(failed.desc, /HTTP 429/)
+  assert.equal(api.calls.length, 2)
+  assert.ok((await resolveChannel(ref, api.ctx(t0 + 360000))).url)
+  assert.equal(api.calls.length, 3)
+})
+
+await checkAsync('省台限流且沈阳未开播时保留真实失败原因，不能缓存成全台停播', async () => {
+  const api = statusApi()
+  api.mode = 'json429'
+  await assert.rejects(liaoning.fetch({}, api.ctx()), /辽宁省台.*HTTP 429/)
+  assert.ok(!api.calls.includes(anotherId))
+  api.mode = 'live'
+  assert.ok((await resolveChannel(ref, api.ctx(t0 + 300000))).url)
+})
+
+await checkAsync('临时失败沿用上次直播，不能用失败结果续期；明确回看、未开播后立即撤掉', async () => {
+  const api = statusApi()
+  await liaoning.fetch({}, api.ctx())
+  api.mode = 'partial'
+  const partial = await liaoning.fetch({}, api.ctx(t0 + 600000))
+  assert.equal(partial.groups[0].dataList.length, 2)
+  assert.match(partial.meta.warnings[0], /503/)
+  api.mode = '429'
+  const limited = await liaoning.fetch({}, api.ctx(t0 + 1200000))
+  assert.equal(limited.groups[0].dataList.length, 2)
+  assert.match(limited.meta.warnings[0], /429/)
+  assert.ok((await resolveChannel(ref, api.ctx(t0 + 1200001))).url)
+  assert.equal((await resolveChannel(`liaoning-${anotherId}`, api.ctx(t0 + 1800000))).url, '')
+  api.mode = 'replay'
+  const empty = await liaoning.fetch({}, api.ctx(t0 + 2400000))
+  assert.deepEqual(empty.groups, [])
+  assert.equal(empty.meta.skipped.length, 3)
+  assert.deepEqual(empty.meta.warnings, [])
+  assert.match((await resolveChannel(ref, api.ctx(t0 + 2400000))).desc, /仅提供回看/)
+  assert.match((await resolveChannel(`liaoning-${syId}`, api.ctx(t0 + 2400000))).desc, /未开播/)
+})
+
+await checkAsync('官网撤下的频道不会从旧缓存重新出现', async () => {
+  const api = statusApi()
+  await liaoning.fetch({}, api.ctx())
+  api.ids = [anotherId]
+  const result = await liaoning.fetch({}, api.ctx(t0 + 600000))
+  assert.deepEqual(result.groups[0].dataList.map(c => c.name), ['辽宁生活'])
+  assert.equal((await resolveChannel(ref, api.ctx(t0 + 600001))).url, '')
+})
+
+await checkAsync('目录暂时不可用时不扫播放接口，网络被拒时不再沿用旧流', async () => {
+  const api = statusApi()
+  await liaoning.fetch({}, api.ctx())
+  api.pageError = 503
+  const temporary = await liaoning.fetch({}, api.ctx(t0 + 600000))
+  assert.equal(temporary.groups[0].dataList.length, 2)
+  assert.match(temporary.meta.warnings[0], /503/)
+  assert.equal(api.calls.filter(id => id !== syId).length, 2)
+  api.pageError = 405
+  await assert.rejects(liaoning.fetch({}, api.ctx(t0 + 660000)), /HTTP 405/)
+  assert.equal((await resolveChannel(ref, api.ctx(t0 + 660001))).url, '')
+})
+
+await checkAsync('格式异常的成功响应不能当作正常停播，也不能从缓存继续播放', async () => {
+  const api = statusApi()
+  await liaoning.fetch({}, api.ctx())
+  api.mode = 'unknown'
+  await assert.rejects(liaoning.fetch({}, api.ctx(t0 + 600000)), /未返回有效的直播状态/)
+  assert.equal((await resolveChannel(ref, api.ctx(t0 + 600001))).url, '')
+})
+
 clearCache()
 console.log(`\n${passed} 项测试全部通过`)

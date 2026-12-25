@@ -13,7 +13,7 @@ const REGIONS = TENANTS.map(tenant => tenant.id)
 export default {
   id: 'liaoning',
   name: '辽宁',
-  description: '北斗融媒官方辽宁省台（卫视、都市、影视剧、体育休闲等）与沈阳新闻综合、经济、公共；官方当前只给回看的频道这一轮先不列。官方接口只放行部分网络（当前大陆可播，香港和海外不行）。',
+  description: '北斗融媒官方辽宁省台（卫视、都市、影视剧、体育休闲等）与沈阳新闻综合、经济、公共；未开播和仅提供回看的频道暂不列出。可用性取决于服务器所在网络。',
   // 官方门槛变过几次：10-21 上海联通被拒、10-25 报告只放行辽宁本地、11-04 大陆都能播而港美日 405。
   // 跟其他「仅大陆」模块一样默认开（作者 11-04 拍板）；官方再收紧时先按 beidou-research.md 复测再定。
   // 关掉后再打开时弹 enableNotice
@@ -24,7 +24,7 @@ export default {
   outputGroupName: '辽宁',
   defaultRefreshMinutes: 10,
   refreshConfigurable: false,
-  refreshDescription: '自动管理：每 10 分钟核对 live/replay 状态；播放时生成 30 分钟短签名，清单与分片经本机代理。',
+  refreshDescription: '每 10 分钟核对直播状态。遇到限流时暂停查询受影响的台，短时沿用最近确认的直播。播放时生成 30 分钟短签名，清单与分片经本机代理。',
 
   configSchema: [],
 
@@ -33,10 +33,10 @@ export default {
       timeoutMs: ctx.timeoutMs,
       fetchImpl: ctx.fetchImpl,
       now: ctx.now,
+      sleep: ctx.sleep,
     })
     const groups = buildChannelGroups(rows)
-    const count = groups.reduce((sum, group) => sum + group.dataList.length, 0)
-    if (!count) throw new Error('辽宁北斗融媒接口成功，但当前没有正在直播的电视频道')
+    // 两地都明确返回回看或未开播是合法空表。接口失败且没有可用频道时 fetchChannelRows 会抛出具体原因。
     return { groups, meta: { skipped, warnings } }
   },
 

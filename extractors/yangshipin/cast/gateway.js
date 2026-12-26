@@ -27,7 +27,7 @@ const HEADERS = new Set(['accept', 'range', 'if-none-match', 'if-modified-since'
 const RESPONSE_HEADERS = new Set(['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified'])
 const MIME = 'application/vnd.apple.mpegurl'
 // 原方案的普通台停止取清单多久后，才算停播、下次开按新设置走投屏（播放器重取间隔是几秒到十来秒）
-const ORIGINAL_GRACE_MS = 30000
+export const ORIGINAL_GRACE_MS = 30000
 // 某台投屏取流失败后多久内，新开这台改走原方案（worker 的频道冷却最长 120 秒）
 const CAST_FALLBACK_MS = 120000
 const reply = (status, body = '', type = MIME) => ({ status, body,

@@ -4,6 +4,7 @@ import { FILLER_PATH, LIBVLC_UA, libvlcPlaylist } from './libvlc-view.js'
 import { printYellow } from '../../utils/colorOut.js'
 import { createPlaylistHistory } from './playlist-history.js'
 import epg from './epg.js'
+import { ORIGINAL_GRACE_MS, routesRef } from './cast/gateway.js'
 
 /**
  * 只缓存官方主备入口，绝不把清单正文按取票 TTL 缓存。
@@ -258,6 +259,18 @@ export function createResolver({
   const warmups = new Map()
   // 频道 -> 最近一次播放器请求的时刻；连着两次请求隔得像在轮询才启动共享刷新
   const asks = new Map()
+  // relay 和 proxy 会原地轮询。按播放器固定时间轴，同一模式的不同播放器仍共享清单。
+  const sessions = new Map()
+  function rememberMode(ctx) {
+    if (!ctx.sessionKey) return
+    const now = Number(ctx.now ?? Date.now())
+    sessions.delete(ctx.sessionKey)
+    sessions.set(ctx.sessionKey, { at: now, timeshift: ctx.timeshift })
+    for (const [id, state] of sessions) {
+      if (now - state.at <= ORIGINAL_GRACE_MS && sessions.size <= 4096) break
+      sessions.delete(id)
+    }
+  }
   // 实例级取票预算（令牌桶）：按 ticketBudget / ticketBudgetWindowMs 的速率回填，满桶封顶
   const bucket = { tokens: ticketBudget, at: 0 }
   let budgetAnnouncedAt = -Infinity
@@ -294,10 +307,13 @@ export function createResolver({
           return manifest
         } catch (error) {
           lastError = error
-          cache.delete(ref)
+          if (epoch === generation) cache.delete(ref)
+          if (ctx.timeshift && error?.allForbidden) throw error
         }
       }
-      for (let attempt = 0; attempt < 2; attempt++) {
+      // 时移不可用时把原因交给用户，不额外探测或换到实时入口。
+      const attempts = ctx.timeshift ? 1 : 2
+      for (let attempt = 0; attempt < attempts; attempt++) {
         try {
           const { urls } = await request(channel, ctx)
           const manifest = await select(urls, ctx)
@@ -349,6 +365,7 @@ export function createResolver({
   }
 
   function answer(key, entry, ctx, desc) {
+    rememberMode(ctx)
     renew(key, ctx)
     served.set(key, entry.tail)
     entry.sent = true
@@ -473,10 +490,18 @@ export function createResolver({
   }
 
   async function resolve(ref, ctx = {}) {
-    const key = String(ref || '')
-    const channel = CHANNEL_BY_REF.get(key)
+    const id = String(ref || '')
+    const channel = CHANNEL_BY_REF.get(id)
     if (!channel) return { url: '', desc: '央视频频道引用格式错误' }
     const now = Number(ctx.now ?? Date.now())
+    const sessionKey = ctx.client?.key ? `${ctx.client.key}|${id}` : null
+    const session = sessions.get(sessionKey)
+    const timeshift = session && now - session.at <= ORIGINAL_GRACE_MS
+      ? session.timeshift
+      : ctx.config?.liveMode === 'timeshift' && !routesRef(id, ctx.config)
+    // 票据、并发任务、历史分片和后台刷新均按时间轴分开，实例取票预算仍然共享。
+    const key = timeshift ? `timeshift:${id}` : id
+    ctx = { ...ctx, timeshift, sessionKey }
     // 隔得像播放器在轮询的第二次请求才启动共享刷新；已在跑的只续活跃时间
     const asked = asks.get(key)
     asks.set(key, now)
@@ -558,6 +583,7 @@ export function createResolver({
     histories.clear()
     warmups.clear()
     asks.clear()
+    sessions.clear()
     // 取票预算不随缓存清空重置：它量的是出口 IP 最近一分钟的消耗，不是缓存
   }
 

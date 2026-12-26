@@ -32,6 +32,11 @@ export function isOfficialMediaUrl(value) {
   }
 }
 
+// 请求的是靠近直播的时移窗口。分片窗口和播放器缓冲会进一步增加实际延迟。
+const TIMESHIFT_OFFSET_SECONDS = 20
+// 固定延时直播只接受官方时移入口，避免接口忽略时间参数时混入实时清单。
+const isTimeshiftUrl = url => isOfficialMediaUrl(url) && new URL(url).hostname.endsWith('-playback-cdn.ysp.cctv.cn')
+
 function collectUrls(payload) {
   const values = [payload?.playurl]
   const backups = payload?.backurl_list ?? payload?.backurlList ?? payload?.backurl
@@ -86,7 +91,9 @@ export async function requestPlayUrls(channel, options = {}) {
     guid: ticket.guid,
     fntick: String(ticket.timestamp),
     flowid: ticket.flowId,
-    playbacktime: '0',
+    playbacktime: options.timeshift
+      ? String(Math.max(1, Math.floor((options.now ?? Date.now()) / 1000) - TIMESHIFT_OFFSET_SECONDS))
+      : '0',
   })
   const timeout = withTimeout(Number(options.timeoutMs || 12_000))
   try {
@@ -99,6 +106,11 @@ export async function requestPlayUrls(channel, options = {}) {
     const payload = await response.json()
     if (Number(payload?.iretcode) !== 0) throw new Error(payload?.errinfo || `官方接口返回 ${payload?.iretcode ?? '未知错误'}`)
     const urls = collectUrls(payload)
+    if (options.timeshift) {
+      const delayed = urls.filter(isTimeshiftUrl)
+      if (!delayed.length) throw new Error('官方未提供该频道或当前节目的时移直播')
+      return { urls: delayed, payload }
+    }
     if (!urls.length) throw new Error('官方接口没有返回可用的 HLS 地址')
     return { urls, payload }
   } finally {
@@ -161,7 +173,9 @@ export async function selectWorkingManifest(urls, options = {}) {
     try {
       let manifest = await fetchManifest(url, fetchImpl, timeout.signal)
       const variant = firstVariant(manifest.text, manifest.url)
+      if (options.timeshift && variant && !isTimeshiftUrl(variant)) throw new Error('未提供时移子清单')
       if (variant && isOfficialMediaUrl(variant)) manifest = await fetchManifest(variant, fetchImpl, timeout.signal)
+      if (options.timeshift && !isTimeshiftUrl(manifest.url)) throw new Error('时移清单地址不匹配')
       const segments = mediaSegments(manifest.text, manifest.url)
       if (!segments.length) throw new Error('媒体清单没有分片')
       return { ...manifest, sourceUrl: url }

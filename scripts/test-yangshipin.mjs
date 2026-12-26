@@ -855,6 +855,75 @@ await checkAsync('频道自带的清晰度档进入请求，且只接受官方�
   assert.deepEqual(seen, ['shd', 'fhd'])
 })
 
+await checkAsync('时移只在手动选择时取官方延时入口，刷新票据时重新算时间，超高清及投屏台保持实时', async () => {
+  const live = 'https://live.ysp.cctv.cn/index.m3u8'
+  const delayed = 'https://tlivecloud-playback-cdn.ysp.cctv.cn/index.m3u8'
+  const now = 1798217250123
+  const tickets = []
+  const fetchImpl = async url => {
+    const u = new URL(url)
+    if (u.hostname === 'bkliveinfo.ysp.cctv.cn') {
+      tickets.push(u.searchParams.get('playbacktime'))
+      return Response.json({ iretcode: 0, playurl: live, backurl_list: [delayed] })
+    }
+    return new Response('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:10\n#EXTINF:5,\n10.ts\n')
+  }
+  const r = createResolver()
+  const config = { liveMode: 'timeshift' }
+  const play = (ref, options) => r.resolve(ref, { fetchImpl, now, config, ...options })
+  assert.equal((await play('ysp-gxws', { config: {}, query: { liveMode: 'timeshift' } })).url, live)
+  assert.equal((await play('ysp-gxws')).url, delayed)
+  assert.equal((await play('ysp-gxws', { now: now + 6000 })).url, delayed)
+  await play('ysp-gxws', { now: now + CACHE_MS + 1000 })
+  assert.deepEqual(tickets, ['0', '1798217230', '1798217531'])
+  assert.equal((await play('ysp-cctv1')).url, live)
+  for (const ref of ['ysp-cctv4k', 'ysp-cctv164k', 'ysp-cctv8k']) {
+    assert.equal((await play(ref, { config: { ...config, uhdSource: 'main' } })).url, live)
+  }
+  assert.deepEqual(tickets.slice(3), ['0', '0', '0', '0'])
+  assert.equal((await play('ysp-cctv1', { config: { ...config, uhdSource: 'cast' } })).url, delayed)
+  assert.equal((await play('ysp-vip-cctvfyzq')).url, '')
+  assert.equal(tickets.length, 8)
+})
+
+await checkAsync('两个播放器的实时和时移清单隔离，连续轮询不切换，停播或清缓存后使用新设置', async () => {
+  const r = createResolver({
+    request: async (_, { timeshift }) => ({ urls: [`https://${timeshift ? 'delay' : 'live'}.ysp.cctv.cn/index.m3u8`] }),
+    select: async ([url]) => ({ url, text: '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:10\n#EXTINF:5,\n10.ts\n' }),
+  })
+  const play = async (key, now, liveMode) => {
+    const result = await r.resolve('ysp-gxws', { now, client: { key }, config: { liveMode } })
+    return new URL(result.manifestText.trim().split('\n').at(-1)).hostname.split('.')[0]
+  }
+  assert.deepEqual(await Promise.all([play('tv', 1000, 'live'), play('phone', 1000, 'timeshift')]), ['live', 'delay'])
+  assert.equal(await play('tv', 25000, 'timeshift'), 'live')
+  assert.equal(await play('phone', 25000, 'live'), 'delay')
+  assert.equal(await play('tv', 45000, 'timeshift'), 'live')
+  assert.equal(await play('phone', 55001, 'live'), 'live')
+  assert.equal(await play('tv', 75001, 'timeshift'), 'delay')
+  r.clear()
+  assert.equal(await play('tv', 75002, 'live'), 'live')
+})
+
+await checkAsync('时移不可用或被拒时不回退实时，时移也遵守冷却和实例取票预算', async () => {
+  const r = createResolver({ ticketBudget: 2, log: () => {} })
+  const times = []
+  const fetchImpl = async url => {
+    if (url.startsWith('https://bkliveinfo.')) {
+      times.push(new URL(url).searchParams.get('playbacktime'))
+      const host = times.length === 1 ? 'live' : 'tlivecloud-playback-cdn'
+      return Response.json({ iretcode: 0, playurl: `https://${host}.ysp.cctv.cn/index.m3u8` })
+    }
+    return new Response('denied', { status: 403 })
+  }
+  const ctx = { now: 1798217250123, config: { liveMode: 'timeshift' }, fetchImpl }
+  assert.match((await r.resolve('ysp-gxws', ctx)).desc, /未提供.*时移/)
+  assert.match((await r.resolve('ysp-gxws', ctx)).desc, /403/)
+  assert.match((await r.resolve('ysp-gxws', ctx)).desc, /冷却/)
+  assert.match((await r.resolve('ysp-gxws', { ...ctx, config: {} })).desc, /暂停新频道取票/)
+  assert.deepEqual(times, ['1798217230', '1798217230'])
+})
+
 await checkAsync('主 CDN 清单失败后切换备用 CDN，拍平成媒体清单，且全程不试拉分片', async () => {
   const calls = []
   const fetchImpl = async (url, options = {}) => {

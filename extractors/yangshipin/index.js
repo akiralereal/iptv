@@ -12,7 +12,7 @@ export default {
   name: '央视频',
   description: '63 个公开频道匿名取流，另含 10 个需登录/VIP 的频道；会员流由官网播放器自动解扰为 H.264。',
   category: 'account',
-  // catchup: false —— 只做直播。官方接口虽有 playbacktime 时移，但按频道/时段受版权门控
+  // catchup: false —— 实时或固定延时直播，不提供按节目回看。官方时移按频道/时段受版权门控
   //（CCTV13 全时段拒、CCTV1 部分时段拒），回看需求交给同台的咪咕源承担（issue #119）。
   capabilities: { cache: 'disk', resolve: true, epg: true, catchup: false },
   // v2：在原有 63 个公开频道之外加入 10 个官网会员频道。递增后会让存量部署
@@ -40,7 +40,7 @@ export default {
   resolveBurstGuard: true,
   defaultRefreshMinutes: 1440,
   refreshConfigurable: false,
-  refreshDescription: '自动管理：走投屏的频道（默认 CCTV、CGTN 共 26 台）按所选来源播放，其他公开台刷新短效地址并让分片直连 CDN；VIP 保持官网播放桥。',
+  refreshDescription: '自动管理：走投屏的频道（默认 CCTV、CGTN 共 26 台）按所选来源播放，其他普通公开台按所选直播模式刷新地址并让分片直连 CDN；VIP 保持官网播放桥。',
   helper: 'yangshipin-login',
   // 刷新（每天一次）不查；登录态由 6 小时保活、会员台播放、后台检查读账号时发现，经 credentialRejected 上报
   credentialCheck: { refresh: false, playback: true, degrade: '10 个会员频道照留但播不了（没有游客版），63 个公开频道不受影响' },
@@ -49,8 +49,11 @@ export default {
   configSchema: [{ key: 'uhdSource', label: '投屏方案用于哪些频道', type: 'select', default: DEFAULT_CAST_SOURCE,
     options: [{ value: 'all', label: 'CCTV、CGTN 共 26 台（默认）' }, { value: 'cast', label: '仅超高清三台' },
       { value: 'main', label: '不用投屏（全部原方案）' }],
-    hint: '投屏方案用央视频投屏到电视的来源播放。默认 CCTV1～17（CCTV6 除外）、CCTV5+、6 个 CGTN 台和 CCTV4K、CCTV16 4K、CCTV8K 共 26 台都走投屏（CCTV8K 当前实测为 4K），普通台画面 1080i、约 9～12 Mbps；CCTV6、卫视等其他台和会员频道仍用原方案。投屏流经服务器转发，会占用服务器带宽，首次启播可能稍慢；在外面远程看或多人共用、服务器上行不够的，可改选「仅超高清三台」或「不用投屏」。同时在播的投屏频道最多 6 个，再多的那台重新打开一次会改走原方案；服务器没装 Python 时这些台都走原方案。保存后停止播放，过半分钟再打开频道生效。' }],
-  configSavedNotice: '投屏设置已保存，停止播放后过半分钟再打开频道生效；当前播放不自动切源。',
+    hint: '投屏方案用央视频投屏到电视的来源播放。默认 CCTV1～17（CCTV6 除外）、CCTV5+、6 个 CGTN 台和 CCTV4K、CCTV16 4K、CCTV8K 共 26 台都走投屏（CCTV8K 当前实测为 4K），普通台画面 1080i、约 9～12 Mbps；CCTV6、卫视等其他台和会员频道仍用原方案。投屏流经服务器转发，会占用服务器带宽，首次启播可能稍慢；在外面远程看或多人共用、服务器上行不够的，可改选「仅超高清三台」或「不用投屏」。同时在播的投屏频道最多 6 个，再多的那台重新打开一次会改走原方案；服务器没装 Python 时这些台都走原方案。保存后停止播放，过半分钟再打开频道生效。' },
+  { key: 'liveMode', label: '直播模式', type: 'select', default: 'live',
+    options: [{ value: 'live', label: '实时直播（默认）' }, { value: 'timeshift', label: '时移直播（实验性）' }],
+    hint: '仅适用于卫视等未选用投屏的普通公开频道，不影响超高清和会员频道。时移预计延迟 70～90 秒，实际效果因网络而异。部分节目不支持时移，无法播放时请手动改回实时直播。保存后停播超过 30 秒再打开频道生效。' }],
+  configSavedNotice: '央视频播放设置已保存，当前播放保持不变。停播超过 30 秒再打开频道生效。',
   // 官网节目单，按频道表里的 livePid 取；与取流链路互不依赖（见 epg.js）
   epg,
 
@@ -62,8 +65,7 @@ export default {
   // 登录态失效由保活 / 会员台播放 / 后台检查读账号时发现（runtime.js 的失效记录），这里交给提醒中心
   credentialRejected,
   resolve: resolveChannel,
-  // This setting only selects the next master. Keep active original-source history,
-  // tickets and refreshers intact when saving it; manual cache clears still work.
+  // 保存播放设置不打断当前客户端的清单轮询，手动清缓存仍会清理全部播放状态。
   clearResolveCache(context) { if (context?.reason !== 'config') clearCache() },
   browserLoginFlow,
   claimsLocalPath: path => castGateway.claims(path) || claimsVipPath(path),

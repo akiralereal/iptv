@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -182,6 +182,46 @@ try {
     assert.equal(existsSync(join(DATA_DIR, 'yangshipin/cast-device')), false, '主清单、HEAD和设置不启动取票服务')
     assert.notEqual((await request('/ysp-cast/cast/ysp-cctv8k.m3u8')).status, 200, '固定来源路径也要鉴权')
     assert.equal(chromiumStarts, 0)
+  })
+
+  await check('后台直播模式可保存，旧客户端保持实时，新客户端使用时移，手动改回不打断时移', async () => {
+    const { getExtractorManager } = await import('../utils/extractorManager.js')
+    const manager = getExtractorManager()
+    const ysp = (await import('../extractors/yangshipin/index.js')).default
+    const get = ua => request(`/${PASS}/relay/ysp-gxws.m3u8`, { headers: { 'User-Agent': ua } })
+    const save = liveMode => manager.updateModuleConfig('yangshipin', { liveMode })
+    const realFetch = globalThis.fetch
+    const times = []
+    globalThis.fetch = async url => {
+      const u = new URL(url)
+      if (u.hostname === 'bkliveinfo.ysp.cctv.cn') {
+        const time = Number(u.searchParams.get('playbacktime'))
+        times.push(time)
+        const host = time ? 'tlivecloud-playback-cdn' : 'live'
+        return Response.json({ iretcode: 0, playurl: `https://${host}.ysp.cctv.cn/index.m3u8` })
+      }
+      return new Response('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:10\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\n10.ts\n')
+    }
+    try {
+      assert.equal(manager.effectiveConfig(ysp).liveMode, 'live')
+      assert.match((await get('old')).body.toString(), /live\.ysp\.cctv\.cn/)
+      save('timeshift')
+      assert.equal(JSON.parse(readFileSync(join(DATA_DIR, 'extractors.json'))).modules.yangshipin.config.liveMode, 'timeshift')
+      assert.equal(manager.effectiveConfig(ysp).uhdSource, 'cast')
+      assert.throws(() => save('auto'))
+      assert.match((await get('old')).body.toString(), /live\.ysp\.cctv\.cn/)
+      const before = Math.floor(Date.now() / 1000)
+      assert.match((await get('new')).body.toString(), /tlivecloud-playback-cdn/)
+      assert.equal(times[0], 0)
+      assert.ok(times[1] >= before - 20 && times[1] <= Math.floor(Date.now() / 1000) - 20)
+      save('live')
+      assert.match((await get('new')).body.toString(), /tlivecloud-playback-cdn/)
+      assert.match((await get('third')).body.toString(), /live\.ysp\.cctv\.cn/)
+      assert.equal(times.length, 2, '各模式只取一次票')
+    } finally {
+      globalThis.fetch = realFetch
+      ysp.clearResolveCache()
+    }
   })
 
   await check('mpass + relay/proxy master 保留密码前缀，并指向本机音视频子清单', async () => {

@@ -702,12 +702,27 @@ function restorePEFromCache(label) {
   }
 }
 
-async function updatePE(hours) {
+// 赛事行的回看声明，两种都在行内写明：
+//  - 已结束的比赛是完整点播（清单带 ENDLIST），本来就能拖进度。继承订阅头的咪咕回看模板，
+//    播放器会当成可回看的直播处理，而点播忽略回看参数、每次都从头给；
+//  - 没结束的照旧用咪咕模板往回看。不能靠继承：有的播放器会把上一行的 none 带到后面没写的行上
+//    （见 createCatchupRenderer）。
+// 按这场比赛是否结束分，不按分组：「体育-今天」里也有已经结束的比赛。
+const REPLAY_CATCHUP_ATTRS = renderCatchupAttrs({ catchup: 'none' })
+const LIVE_CATCHUP_ATTRS = renderCatchupAttrs(HEADER_CATCHUP)
+
+/**
+ * 抓体育赛事，追加到已生成的播放列表。
+ * @param {Number} hours 更新小时数
+ * @param {Object} [options]
+ * @param {Function} [options.fetchJson] 取 JSON 的函数，失败返回 undefined；测试用它换成离线数据
+ */
+export async function updatePE(hours, { fetchJson = fetchUrl } = {}) {
 
   const date = new Date()
   const start = date.getTime()
   // 获取PE数据
-  const datas = await fetchUrl("http://v0-sc.miguvideo.com/vms-match/v6/staticcache/basic/match-list/normal-match-list/0/all/default/1/miguvideo")
+  const datas = await fetchJson("http://v0-sc.miguvideo.com/vms-match/v6/staticcache/basic/match-list/normal-match-list/0/all/default/1/miguvideo")
 
   // 空值守卫：utils/net.js 的 fetchUrl 失败时返回 undefined 而不抛，所以不判的话
   // 上面那句「获取成功」照打，然后在循环里 datas.body?.days[i] 才炸——`?.` 挡不住
@@ -771,7 +786,7 @@ async function updatePE(hours) {
         // 侥幸成立——一旦 fetchUrl 的失败约定变了，异常会从这里逃出两层 for、逃出
         // updatePE，导致本轮体育频道整批丢失且 pe-cache 不更新。行为与之前逐字节相同，
         // 只是不再依赖那个巧合。
-        const peResult = await fetchUrl(`https://vms-sc.miguvideo.com/vms-match/v6/staticcache/basic/basic-data/${data.mgdbId}/miguvideo`)
+        const peResult = await fetchJson(`https://vms-sc.miguvideo.com/vms-match/v6/staticcache/basic/basic-data/${data.mgdbId}/miguvideo`)
         // fetchUrl 失败时返回 undefined 而不抛；明确报出来，别让日志里只剩一句「reading 'body'」。
         // 「接口回了 JSON 但没有 body」（下架 / 改 ID 的场次回 410）是数据侧的拒绝，不是无响应，
         // 分开说，别让人去查网络
@@ -782,7 +797,7 @@ async function updatePE(hours) {
         }
         // 比赛已结束
         if (peResult.body.endTime < Date.now()) {
-          const replayResult = await fetchUrl(`http://app-sc.miguvideo.com/vms-match/v5/staticcache/basic/all-view-list/${data.mgdbId}/2/miguvideo`)
+          const replayResult = await fetchJson(`http://app-sc.miguvideo.com/vms-match/v5/staticcache/basic/all-view-list/${data.mgdbId}/2/miguvideo`)
           // `?.` 必须加在 replayResult 上而不是 .body 之后：回放接口一抖动，
           // replayResult 就是 undefined，原写法在这里直接抛，导致下面那段
           // 「回落到 peResult.body.multiPlayList.replayList」的兜底永远走不到，
@@ -811,7 +826,7 @@ async function updatePE(hours) {
                 foreignTokenSkipped++
                 continue
               }
-              const m3uLine = `#EXTINF:-1 tvg-id="${pkInfoTitle}" tvg-name="${competitionDesc}" tvg-logo="${data.competitionLogo}" source-ids="migu" group-title="体育-${relativeDate}",${competitionDesc}\n\${replace}/${replay.pID}\n`
+              const m3uLine = `#EXTINF:-1 tvg-id="${pkInfoTitle}" tvg-name="${competitionDesc}" tvg-logo="${data.competitionLogo}" source-ids="migu"${REPLAY_CATCHUP_ATTRS} group-title="体育-${relativeDate}",${competitionDesc}\n\${replace}/${replay.pID}\n`
               const txtLine = `${competitionDesc},\${replace}/${replay.pID}\n`
               // 写入赛事
               appendFileSync(interfacePath, m3uLine)
@@ -832,7 +847,7 @@ async function updatePE(hours) {
             foreignTokenSkipped++
             continue
           }
-          const m3uLine = `#EXTINF:-1 tvg-id="${pkInfoTitle}" tvg-name="${competitionDesc}" tvg-logo="${data.competitionLogo}" source-ids="migu" group-title="体育-${relativeDate}",${competitionDesc}\n\${replace}/${live.pID}\n`
+          const m3uLine = `#EXTINF:-1 tvg-id="${pkInfoTitle}" tvg-name="${competitionDesc}" tvg-logo="${data.competitionLogo}" source-ids="migu"${LIVE_CATCHUP_ATTRS} group-title="体育-${relativeDate}",${competitionDesc}\n\${replace}/${live.pID}\n`
           const txtLine = `${competitionDesc},\${replace}/${live.pID}\n`
           // 聊天室 ID 只在 basic-data 里有；没有的场次（少数无聊天室的转播）就不带弹幕
           if (peResult.body.roomId) {

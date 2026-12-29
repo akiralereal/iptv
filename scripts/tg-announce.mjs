@@ -143,6 +143,19 @@ async function send(api, chat, file, { dryRun, force }) {
   const version = /^iPTV v(\d+\.\d+\.\d+)/.exec(firstLine(text))?.[1]
   if (!version) throw new Error('第一行要以「iPTV vX.Y.Z」开头，版本号从这里认、用来查重')
 
+  // Check the draft before touching the bot update queue, including on --dry-run.
+  const bodyLines = text.split('\n').slice(1)
+  let next = 1
+  for (const line of bodyLines) {
+    if (/^\s*(?:[•·*\-]|\d+[、.．)）])/.test(line)) {
+      if (!line.startsWith(next + '、') || !/^\d+、(?![•·*\-]|\d+、)\S/.test(line)) {
+        throw new Error('更新内容请从 1、开始逐行连续编号，顿号后直接写正文')
+      }
+      next++
+    }
+  }
+  if (next === 1) throw new Error('缺少按 1、2、3、编号的更新内容')
+
   const record = loadRecord()
   const synced = await syncChannelPosts(api, chat, record)
   saveRecord(record)

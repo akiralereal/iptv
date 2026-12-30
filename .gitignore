@@ -62,3 +62,6 @@ probe-report.md
 
 # YouTube account session in the default data directory
 /youtube-account/
+
+# 腾讯体育在线扫码会话，默认数据目录位于仓库时不入库
+/tencent-sports/

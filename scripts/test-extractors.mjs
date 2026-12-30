@@ -1091,7 +1091,7 @@ try {
 
   check('模块分类透传给后台，未声明的模块默认归入免账号分类', () => {
     const modules = newManager().getState().modules
-    for (const id of ['migu', 'beijing', 'fengshows', 'sichuan', 'yangshipin']) {
+    for (const id of ['migu', 'beijing', 'fengshows', 'sichuan', 'yangshipin', 'tencent-sports']) {
       assert.equal(modules.find(module => module.id === id)?.category, 'account', `${id} 应归入账号与授权`)
     }
     for (const id of ['bilibili-live', 'douyu-live', 'yy-live']) {
@@ -1106,6 +1106,7 @@ try {
         ...modules.filter(module => module.category === 'overseas').map(module => module.id),
         'shandong-counties',
         'bestv-fj',
+        'tencent-sports',
         'websports',
         'yy-live',
         ...modules.filter(module => module.id.startsWith('guangdianyun-')).map(module => module.id),
@@ -1407,7 +1408,7 @@ try {
     assert.ok(gdy.length >= 20, '市县台各省模块都默认关闭')
     assert.equal(listModules().filter(module => module.id.startsWith('guangdianyun-')).length, gdy.length)
     assert.deepEqual(optIn.filter(id => !id.startsWith('guangdianyun-') && getModule(id).category !== 'radio').sort(),
-      ['bestv-fj', 'overseas', 'redbull', 'shandong-counties', 'tdm', 'websports', 'xumo', 'youtube-live', 'yy-live'],
+      ['bestv-fj', 'overseas', 'redbull', 'shandong-counties', 'tdm', 'tencent-sports', 'websports', 'xumo', 'youtube-live', 'yy-live'],
       '百视通因出口可用性差异默认关闭；WebSports 来自第三方赛事网站；其余默认关闭模块保持不变')
     const manager = newManager(undefined, { modules: {}, masterSwitchRetired: true })
     for (const id of optIn) assert.equal(manager.isModuleEnabled(getModule(id)), false, id)

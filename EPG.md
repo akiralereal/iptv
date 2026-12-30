@@ -71,6 +71,7 @@
 | `redbull` | Red Bull TV | 未调研 | — | — | www.redbull.tv/en_US/epg；tv-api.redbull.com | 本次接入轮播目录和动态赛事；官方 EPG 页面已确认，逐节目时间表尚未接入 XMLTV，赛事标题显示在频道名中 |
 | `xumo` | Xumo Play | 未调研 | — | — | play.xumo.com/live-guide；valencia-app-mds.xumo.com | 本次移植直播目录、最高画质和字幕；官网当前节目标题及时间已确认，完整逐日节目表尚未接入 XMLTV，不用占位节目补齐 |
 | `gdsport-events` | 广东体育赛事 | 不适用 | — | — | gdsport-m.itouchtv.cn；api.itouchtv.cn/liveservice | 动态赛事直播间，名称含赛事标题；详情只有场次信息，不套用广东体育电视频道的节目单 |
+| `tencent-sports` | 腾讯体育 | 不适用 | — | — | matchweb.sports.qq.com | 按北京时间分昨天、今天、明天，预告和直播共用赛事入口。免费及会员回放为独立点播条目，不套用电视回看模板 |
 | `websports` | WebSports | 不适用 | — | — | — | 第三方赛事网站，每场比赛一个频道，名称含开赛时间与对阵 |
 | `gztv` | 广州 | 无官方节目单 | — | — | — | 广视网直播页没有节目单，频道数据里的节目字段为空；旧节目单域名已失效 |
 | `gzstv` | 贵州 | 无官方节目单 | — | — | — | 官网接口只给标题与流地址；动静 App（2026-09-25 拆包，官网直链 120 MB）是梆梆 DexHelper + zxprotect 加固，单个 137 MB 的假 dex，不脱壳、到此为止 |

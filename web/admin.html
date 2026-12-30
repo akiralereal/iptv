@@ -6276,6 +6276,25 @@
                     </div>
                 </div>`;
             }
+            if (key === 'tencent-sports-login') {
+                return `<div class="bookmarklet-section" id="txSportsLogin" data-rejected="${health && health.credentialRejected ? '1' : '0'}" style="margin:0 0 12px;">
+                    <div class="bookmarklet-title">腾讯体育登录 <span class="login-state-badge off" data-state>正在检查…</span></div>
+                    <div style="margin:8px 0;line-height:1.6;">免费场次不用登录。会员可用手机扫描官网二维码，登录资料仅保存在本机。请只在可信的管理后台操作。</div>
+                    <label style="display:flex;align-items:center;gap:6px;margin:10px 0;">
+                        <input type="checkbox" data-consent>
+                        <span>我已阅读并同意腾讯体育<a href="https://rule.tencent.com/rule/878a0ecb-6f4a-473c-a168-c1f0420b958f" target="_blank" rel="noopener noreferrer">用户协议</a>和<a href="https://privacy.qq.com/document/priview/adba5cb338074e70a0d54cbf777ce2b7" target="_blank" rel="noopener noreferrer">隐私保护指引</a></span>
+                    </label>
+                    <div class="bookmarklet-actions">
+                        <button type="button" class="btn btn-sm btn-primary" data-method="qq">QQ 扫码</button>
+                        <button type="button" class="btn btn-sm" data-method="wechat">微信扫码</button>
+                        <button type="button" class="btn btn-sm" data-cancel hidden>取消扫码</button>
+                        <button type="button" class="btn btn-sm" data-check-login hidden>检查登录态</button>
+                        <button type="button" class="btn btn-sm" data-logout hidden>清除本机登录</button>
+                    </div>
+                    <div data-image style="text-align:center;"></div>
+                    <div data-message role="status" style="margin-top:8px;line-height:1.6;"></div>
+                </div>`;
+            }
             if (key === 'bilibili-login') {
                 // 登录与否要**看得见**。原先唯一的线索是密码框里那句灰色占位
                 // 「已设置，留空则不修改」—— 藏在一个看起来空空如也的输入框里，
@@ -7441,6 +7460,7 @@
             initFengshowsBookmarklet();
             initSichuanBookmarklet();
             initYspLoginHelper();
+            initTencentSportsLogin();
             // 记录本次渲染的初始值，保存时只提交用户改过的字段（见函数注释）
             captureExtractorInitialValues(m);
 
@@ -7455,6 +7475,109 @@
                 showStatus(`${m.name} 有未保存的配置改动已被丢弃，请重新填写`, 'error');
             }
             applySaveDirtyMarks();
+        }
+
+        function initTencentSportsLogin() {
+            const root = document.getElementById('txSportsLogin');
+            if (!root || root.dataset.ready) return;
+            root.dataset.ready = '1';
+            const find = selector => root.querySelector(selector);
+            const state = find('[data-state]'), message = find('[data-message]'), box = find('[data-image]');
+            const cancel = find('[data-cancel]'), logout = find('[data-logout]');
+            const methods = [...root.querySelectorAll('[data-method]')];
+            const id = 'tencent-sports';
+            const post = async (action, params = {}) => {
+                const r = await extractorPost({ id, action, ...params });
+                if (!r.success) throw new Error(r.message || '登录操作失败，请稍后重试');
+                return r.data;
+            };
+            const checkLogin = find('[data-check-login]');
+            let key = '', timer, busy = false, saved = false, verified = false, attempts = 0;
+            function show(active, text) {
+                busy = active;
+                methods.forEach(button => { button.disabled = active; });
+                const rejected = saved && root.dataset.rejected === '1';
+                state.textContent = active ? '等待扫码' : rejected ? '登录已失效，请重新扫码' : verified && saved ? '已登录' : saved ? '已保存，待验证' : '未登录';
+                state.className = 'login-state-badge ' + (verified && saved && !rejected ? 'on' : 'off');
+                checkLogin.hidden = active || !saved;
+                logout.hidden = active || !saved;
+                cancel.hidden = !active || !key;
+                message.textContent = text;
+                if (!active) { clearTimeout(timer); box.replaceChildren(); key = ''; }
+            }
+            async function stop(text) {
+                const oldKey = key;
+                show(false, text);
+                if (oldKey) await post('loginCancel', { key: oldKey }).catch(() => {});
+            }
+            async function poll(activeKey) {
+                if (key !== activeKey) return;
+                if (!root.isConnected) return stop('');
+                try {
+                    const data = await post('loginPoll', { key: activeKey });
+                    if (key !== activeKey) return;
+                    if (data.status === 'ok') {
+                        saved = verified = true;
+                        root.dataset.rejected = '0';
+                        show(false, '已登录，正在刷新频道列表');
+                        post('refresh').then(() => {
+                            if (!busy && saved) message.textContent = '已登录，已请求刷新频道列表';
+                        }).catch(() => {
+                            if (!busy && saved) message.textContent = '已登录，请点立即刷新更新频道';
+                        });
+                        find('[data-consent]').checked = false;
+                        return;
+                    }
+                    if (data.status !== 'pending') return stop(data.message);
+                    if (++attempts > 80) return stop('扫码超时，请重新获取');
+                    timer = setTimeout(() => poll(activeKey), 1500);
+                } catch (err) { if (key === activeKey) await stop(err.message); }
+            }
+            for (const button of methods) button.onclick = async () => {
+                if (!find('[data-consent]').checked) return show(false, '请先阅读并勾选腾讯体育协议');
+                show(true, '正在获取官网二维码…');
+                try {
+                    const data = await post('loginStart', { provider: button.dataset.method, accepted: true });
+                    key = data.key;
+                    if (!root.isConnected) return stop('');
+                    const img = new Image();
+                    img.alt = button.textContent + '登录码';
+                    img.style.cssText = 'width:230px;max-width:100%;background:white;padding:12px;margin-top:10px;image-rendering:pixelated;';
+                    img.src = data.image;
+                    box.replaceChildren(img);
+                    show(true, '请用' + (button.dataset.method === 'qq' ? '手机 QQ' : '微信') + '扫码并在手机上确认，二维码失效后请取消重试。');
+                    attempts = 0;
+                    poll(key);
+                } catch (err) { show(false, err.message); }
+            };
+            cancel.onclick = () => stop('已取消扫码');
+            logout.onclick = async () => {
+                if (!confirm('清除本机腾讯体育登录？之后只显示免费场次。')) return;
+                try {
+                    await post('browserLoginClose');
+                    saved = false;
+                    show(false, '已清除，正在刷新频道列表');
+                    await post('refresh');
+                }
+                catch (err) { show(false, err.message); }
+            };
+            function displayLogin(data) {
+                saved = ['saved', 'verified', 'expired'].includes(data.status);
+                verified = data.status === 'verified';
+                if (data.status !== 'saved') root.dataset.rejected = data.status === 'expired' ? '1' : '0';
+                show(false, data.message);
+            }
+            checkLogin.onclick = async () => {
+                checkLogin.disabled = logout.disabled = true;
+                methods.forEach(button => { button.disabled = true; });
+                message.textContent = '正在向腾讯体育官网检查登录态…';
+                try { displayLogin(await post('browserLoginCheck')); }
+                catch { show(false, '本次检查未完成，请稍后再试'); }
+                finally { checkLogin.disabled = logout.disabled = false; }
+            };
+            post('browserLoginStatus').then(data => {
+                if (!busy) displayLogin(data);
+            }).catch(err => { if (!busy) show(false, err.message); });
         }
 
         async function extractorPost(body) {

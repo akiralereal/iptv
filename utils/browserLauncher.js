@@ -265,6 +265,7 @@ export function profileInUseMessage(userDataDir, err, lstat = lstatSync) {
  */
 export async function launchWithFallback({
   headless = true,
+  allowGpu = false,
   launchOptions = {},
   launchImpl = opts => puppeteer.launch(opts),
   env = process.env,
@@ -297,10 +298,12 @@ export async function launchWithFallback({
       // userDataDir / protocolTimeout / defaultViewport 等由确实需要持久浏览器会话的
       // 模块传入；基础安全/容器参数仍由本层统一保留，调用方不能无意覆盖掉。
       const extraArgs = Array.isArray(launchOptions.args) ? launchOptions.args : []
+      // Let selected video players use Chrome's default decoder capabilities.
+      const baseArgs = allowGpu ? BASE_ARGS.filter(arg => arg !== '--disable-gpu') : BASE_ARGS
       const browser = await launchImpl({
         ...launchOptions,
         headless,
-        args: [...BASE_ARGS, ...platformArgs(exists), ...extraArgs],
+        args: [...baseArgs, ...platformArgs(exists), ...extraArgs],
         timeout: launchOptions.timeout ?? LAUNCH_TIMEOUT_MS,
         ...candidate.opts,
       })
@@ -461,14 +464,15 @@ export function getBrowserPool() {
  * @param {string} [options.label]
  * @param {number} [options.waitMs]
  * @param {() => Promise<boolean>} [options.onIdleRequest]
+ * @param {boolean} [options.allowGpu] 保留 Chrome 默认 GPU 能力，仅用于依赖视频解码能力的播放器
  * @param {object} [options.launchOptions] 受控附加选项（如专用 userDataDir）
  * @param {(opts: object) => Promise<import('puppeteer').Browser>} [options.launchImpl] 测试注入
  */
-export async function launchBrowser({ headless = true, label = '浏览器', waitMs, onIdleRequest, launchOptions, launchImpl } = {}) {
+export async function launchBrowser({ headless = true, allowGpu = false, label = '浏览器', waitMs, onIdleRequest, launchOptions, launchImpl } = {}) {
   const slot = await pool.acquire({ label, waitMs, onIdleRequest })
   let browser
   try {
-    browser = await launchWithFallback({ headless, launchOptions, launchImpl })
+    browser = await launchWithFallback({ headless, allowGpu, launchOptions, launchImpl })
   } catch (err) {
     slot.release()
     throw err

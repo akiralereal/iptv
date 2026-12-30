@@ -210,10 +210,17 @@ export function setExtractorsEnabledAPI({ modules, contentFlags } = {}) {
 const loginSessions = new Map()
 const MAX_LOGIN_SESSIONS = 20
 
-export async function startModuleLoginAPI(id) {
+export async function startModuleLoginAPI(id, options) {
   const module = getModule(id)
   if (!module?.loginFlow?.start) return { success: false, message: `${id} 不支持扫码登录` }
   try {
+    if (module.loginFlow.browserQR) {
+      const { key, image } = await module.loginFlow.start(options)
+      if (!key || !/^data:image\/png;base64,[a-zA-Z0-9+/=]+$/.test(image) || image.length > 300000) {
+        throw new Error('登录码未加载')
+      }
+      return { success: true, data: { key, image } }
+    }
     const { url, key, cookie } = await module.loginFlow.start()
     if (cookie) {
       // 先进先出地裁剪：Map 保持插入顺序，最早的那条就是最没用的
@@ -246,6 +253,10 @@ export async function pollModuleLoginAPI(id, key) {
       // 终态就把会话丢掉，别让失败的 key 一直占着
       if (result.status === 'expired' || result.status === 'failed') loginSessions.delete(k)
       return { success: true, data: { status: result.status, message: result.message } }
+    }
+    if (module.loginFlow.browserQR) {
+      module.clearResolveCache?.()
+      return { success: true, data: { status: 'ok', message: result.message } }
     }
     loginSessions.delete(k)
     const manager = getExtractorManager()
@@ -280,6 +291,13 @@ function safeBrowserLoginState(value = {}) {
     ...(typeof value.entitled === 'boolean' ? { entitled: value.entitled } : {}),
     account,
   }
+}
+
+export async function cancelModuleLoginAPI(id, key) {
+  const flow = getModule(id)?.loginFlow
+  if (!flow?.browserQR || !flow.cancel) return { success: false, message: '不支持取消扫码' }
+  try { return { success: true, data: safeBrowserLoginState(await flow.cancel(String(key || ''))) } }
+  catch { return { success: false, message: '取消扫码失败' } }
 }
 
 function browserLoginModule(id, method) {

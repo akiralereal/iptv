@@ -24,7 +24,7 @@ import { getExtractorManager, getModuleConfig } from "./utils/extractorManager.j
 import { getExtractorsAPI, youtubeSubscriptionAPI, startModuleLoginAPI, pollModuleLoginAPI, setExtractorEnabledAPI,
   updateExtractorConfigAPI, runExtractorNowAPI, setContentFlagAPI, setExtractorsEnabledAPI, startBrowserLoginAPI,
   getBrowserLoginStatusAPI, checkBrowserLoginAPI, cancelBrowserLoginAPI,
-  closeBrowserLoginAPI, importBrowserLoginAPI } from "./utils/extractorsAPI.js";
+  closeBrowserLoginAPI, importBrowserLoginAPI, cancelModuleLoginAPI } from "./utils/extractorsAPI.js";
 import { getChannelsAPI, getExternalSourcesAPI, saveExternalSourcesAPI,
          addExternalSourceAPI, removeExternalSourceAPI, updateExternalSourceAPI,
          setExternalSourceM3u8API, importSubscriptionAPI, parseLocalContentAPI,
@@ -823,7 +823,11 @@ async function handleRequest(req, res) {
         let result
         switch (data.action) {
           case 'loginStart':
-            result = await startModuleLoginAPI(data.id)
+            res.setHeader('Cache-Control', 'no-store')
+            result = await startModuleLoginAPI(data.id, { provider: data.provider, accepted: data.accepted })
+            break
+          case 'loginCancel':
+            result = await cancelModuleLoginAPI(data.id, data.key)
             break
           case 'loginPoll':
             result = await pollModuleLoginAPI(data.id, data.key)

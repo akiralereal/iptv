@@ -258,6 +258,7 @@ export function parseInterfaceTxt({ forTxt = false, content, withStatus = true }
       // 解析频道信息
       if (line.startsWith('#EXTINF:')) {
         const channelName = extinfName(line)
+        const vodSeconds = Number(line.match(/^#EXTINF:([1-9]\d{0,8})(?=[\s,])/)?.[1])
         const isRadio = / radio="true"/i.test(line.slice(0, line.length - channelName.length))
         const tvgIdMatch = line.match(/tvg-id="([^"]*)"/)
         const tvgNameMatch = line.match(/tvg-name="([^"]*)"/)
@@ -307,6 +308,7 @@ export function parseInterfaceTxt({ forTxt = false, content, withStatus = true }
             tvgName: tvgName,
             logo,
             ...(isRadio ? { radio: true } : {}),
+            ...(vodSeconds ? { vodSeconds } : {}),
             ...(withStatus ? { logoStatus: classifyLogo(logo), ...epgStatusFor(epgId) } : {}),
             url: url,
             // 改写成本机入口前的原地址（自定义源开了「经网络代理转发」/ 最高画质起播等）。后台按原地址
@@ -867,7 +869,8 @@ export function generateM3u8(groups) {
   groups.forEach(group => {
     group.channels.forEach(channel => {
       const catchupAttr = catchupAttrsFor(channel)
-      content += `#EXTINF:-1 tvg-id="${channel.tvgId}" tvg-name="${channel.tvgName}" tvg-logo="${channel.logo}"${channel.radio ? ' radio="true"' : ''}${catchupAttr} group-title="${group.name}",${channel.name}\n`
+      const duration = Number.isSafeInteger(channel.vodSeconds) && channel.vodSeconds > 0 ? channel.vodSeconds : -1
+      content += `#EXTINF:${duration} tvg-id="${channel.tvgId}" tvg-name="${channel.tvgName}" tvg-logo="${channel.logo}"${channel.radio ? ' radio="true"' : ''}${catchupAttr} group-title="${group.name}",${channel.name}\n`
       // 防盗链频道的请求头必须夹在 EXTINF 和地址之间；无 opts 时为空串，输出不变
       content += renderOpts(channel.opts)
       content += `${channel.url}\n`

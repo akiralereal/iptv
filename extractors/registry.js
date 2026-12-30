@@ -224,6 +224,7 @@
  */
 import bilibiliLive from './bilibili-live/index.js'
 import yyLive from './yy-live/index.js'
+import tencentSports from './tencent-sports/index.js'
 import huyaLive from './huya-live/index.js'
 import douyinLive from './douyin-live/index.js'
 import youtubeLive from './youtube-live/index.js'
@@ -318,6 +319,7 @@ const MODULES = [
   // 顺序即后台展示顺序，也是 channelMerger 的合并顺序（先到的分组优先保留）
   migu,
   yangshipin,
+  tencentSports,
   fengshows,
   hkstv,
   lotustv,

@@ -50,6 +50,17 @@ await check('启动参数带 Docker 必备的 --disable-dev-shm-usage 且关闭�
   assert.ok(BASE_ARGS.includes('--autoplay-policy=no-user-gesture-required'))
 })
 
+await check('需要视频解码的会话可单独保留 GPU，不改变全局默认参数', async () => {
+  for (const allowGpu of [true, false]) {
+    let seen
+    await launchWithFallback({ allowGpu, env: {}, platform: 'unknown', exists: () => false,
+      launchImpl: async opts => { seen = opts.args; return new FakeBrowser() } })
+    assert.equal(seen.includes('--disable-gpu'), !allowGpu)
+    assert.ok(seen.includes('--mute-audio') && seen.includes('--disable-dev-shm-usage'))
+    assert.ok(BASE_ARGS.includes('--disable-gpu'))
+  }
+})
+
 await check('持久会话附加 userDataDir 时仍保留统一基础参数', async () => {
   let seen
   await launchWithFallback({

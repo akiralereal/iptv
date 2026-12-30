@@ -111,6 +111,11 @@ rtmp://f13h.mine.nu/sat/tv701
 # 2026-12-20 从 IPTV.m3u 移入：转发站 hlsz.yjjcfw.com 的固定地址，sign 校验、expire 不校验；入口只放行大陆。
 #EXTINF:-1 group-title="体育",纬来体育
 https://hlsz.yjjcfw.com/live/vl.m3u8?expire=1786948372&sign=2e4a56b89fe644db147552011f972714
+# 2026-12-31：移除实测节目不符的芒果 CDN 线路「湖南卫视4K」。以下两条均为 1920×1080，依次为 MP2、AAC 音频。
+#EXTINF:-1 group-title="卫视",湖南卫视
+http://218.13.138.139:59901/tsfile/live/0128_1.m3u8?key=txiptv&playlive=1&authid=0
+#EXTINF:-1 group-title="卫视",湖南卫视
+http://192.151.150.154/live/hnwshd.m3u8
 # === END 网络第三方转发源 ===
 
 # === BEGIN 正规平台分发源 ===
@@ -207,9 +212,6 @@ https://thriller-rakuten-tv-uk.fast.rakuten.tv/v1/manifest/0547f18649bd788bec7b6
 https://reality-rakuten-tv-uk.fast.rakuten.tv/v1/manifest/0547f18649bd788bec7b67b746e47670f558b6b2/production-LiveChannel-6233/228208ef-d17f-4825-a278-eccf505de378/4.m3u8
 #EXTINF:-1 tvg-id="GB2600017PX" tvg-name="Family - Rakuten TV" tvg-logo="https://tvpnlogopeu.samsungcloud.tv/platform/image/sourcelogo/vc/00/02/34/GB2600017PX_20251230T031130SQUARE.png" group-title="影视",Family
 https://family-rakuten-tv-uk.fast.rakuten.tv/v1/manifest/0547f18649bd788bec7b67b746e47670f558b6b2/production-LiveChannel-6203/0426b7a3-6dd5-4a24-ac4c-22227a2b2f9d/4.m3u8
-# 2026-12-20 从 IPTV.m3u 移入，芒果 CDN 地址，缺少此具体 URL 的官方取址记录；实际 2160p。2026-12-23 改回原名「湖南卫视4K」。
-#EXTINF:-1 group-title="卫视",湖南卫视4K
-http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/Y2RuZXhfaWQ9YWxfaGxzX2xkdnQmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8
 # 2026-12-20 从 IPTV.m3u 移入：原名「浙江卫视4K」，浙江广电 CDN 地址，缺少此具体 URL 的官方取址记录。
 #EXTINF:-1 group-title="卫视",浙江卫视
 http://ali-xwl.cztv.com/live/channel4k2160p.m3u8

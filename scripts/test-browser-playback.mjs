@@ -67,7 +67,7 @@ for (const file of ['admin.html', 'player.html']) {
   const fetchStub = async (url, options) => {
     calls.push({ url, options })
     if (reply.throws) throw new TypeError('Failed to fetch')
-    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => reply.body }
+    return { ...reply, ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => reply.body }
   }
   const forward = runInNewContext(`${forwardSource}\n({ webForwardUrl, pickWebPlayback })`,
     { URL, encodeURIComponent, fetch: fetchStub, window: { location: { href: `${origin}/pass/admin` } } })
@@ -97,6 +97,15 @@ for (const file of ['admin.html', 'player.html']) {
   calls.length = 0
   assert.deepEqual({ ...await forward.pickWebPlayback(`${origin}/pass/608807420`) }, { url: `${origin}/pass/608807420`, reason: '' }, `${file}: 本机地址不问`)
   assert.equal(calls.length, 0)
+  const vod = origin + '/pass/relay/txvod-100000-10022600476-i3384pcwkmr.m3u8'
+  const mp4 = 'https://omex.tc.qq.com/match.mp4'
+  reply = { status: 206, url: mp4, redirected: true, headers: { get: () => 'video/mp4' } }
+  assert.deepEqual({ ...await forward.pickWebPlayback(vod) }, { url: mp4, reason: '', directVideo: true })
+  assert.equal(calls.at(-1).options.headers.Range, 'bytes=0-0')
+  reply = { status: 200 }
+  assert.deepEqual({ ...await forward.pickWebPlayback(vod) }, { url: vod, reason: '', replay: true })
+  reply = { status: 503 }
+  await assert.rejects(forward.pickWebPlayback(vod), /HTTP 503/)
   // 转发地址结尾可能正好像 .mp4，必须按「已转发」当 HLS，不能交给浏览器原生播放
   assert.match(html, /!forwarded && \/\\\.\(\?:mp4\|/, `${file}: 转发的地址不按后缀判成短片`)
 }

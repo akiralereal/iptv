@@ -321,6 +321,75 @@ test('匿名回放只收录完整公开条目，拒绝注入、试看、加密�
   }
 })
 
+test('长回放缓存只保留一份 CDN 前缀，播放时展开超过 2 MiB 的清单', async () => {
+  const { inlineResolvedManifest } = await import('../utils/appUtils.js')
+  const base = 'https://omexts.tc.qq.com/' + 'a'.repeat(560) + '/'
+  const long = { ui: [{ url: base }], m3u8: '#EXTM3U\n' +
+    '#EXTINF:0.025,\na.ts\n'.repeat(4000) + '#EXT-X-ENDLIST\n' }
+  const provider = createReplayProvider({ now: () => midnight - 1,
+    fetchImpl: async u => String(u).includes('matchUnion') ? Response.json(days) : reply([replay]),
+    load: async () => long })
+  try {
+    const result = await provider.resolve(vodRef)
+    assert.equal(result.manifestUrl, base)
+    assert.ok(!result.manifestText.includes(base))
+    const output = inlineResolvedManifest(result)
+    assert.ok(output.length > 2 * 1024 * 1024)
+    assert.equal(output.split(base + 'a.ts').length, 4001)
+  } finally { provider.clear() }
+})
+
+test('匿名 720P 档位的 AVC 转码必须与免费 shd 的格式和大小完全匹配', () => {
+  const item = { ...recordings(mid, [replay])[0], seconds: 12027 }
+  const shd = { name: 'shd', id: 341003, fs: 5062230504, drm: 0, lmt: 0 }
+  const fhd = { ...shd, name: 'fhd', id: 10218, lmt: 1 }
+  const video = { vid: item.vid, vh: 1080, vw: 1920, td: 12019.4, totalduration: 12019400,
+    hevc: 0, enc: '0', drm: 0, isprevid: 0, fs: shd.fs, keyid: 'example.f341003', ul }
+  const info = { code: '0.0', preview: 12027, vl: { vi: [video] }, fl: { fi: [shd, fhd] } }
+  assert.equal(selectRecording(item, info).renditionSeconds, 12019.4)
+  assert.equal(selectRecording({ ...item, member: true }, info, true), null)
+  assert.equal(selectRecording(item, { ...info, preview: 60 }), null)
+  for (const patch of [{ lmt: 1 }, { drm: 1 }, { fs: 100 }, { id: 123 }, { name: 'fhd' }]) {
+    assert.equal(selectRecording(item, { ...info, fl: { fi: [{ ...shd, ...patch }, fhd] } }), null)
+  }
+  for (const patch of [{ keyid: 'example.f10218' }, { totalduration: 12027000 }, { drm: 1 },
+    { enc: '1' }, { isprevid: 1 }, { td: 12010, totalduration: 12010000 }, { ul: {} }]) {
+    assert.equal(selectRecording(item, { ...info, vl: { vi: [{ ...video, ...patch }] } }), null)
+  }
+})
+
+test('Docker 免费全场仅有单文件 MP4 时直连，拒绝片段、受限档位、会员和非官方源', async () => {
+  const [item] = recordings(mid, [replay])
+  const video = { vid: item.vid, td: item.seconds, vh: 486, drm: 0, enc: '0', isprevid: 0,
+    cl: { fc: 0 }, fs: 5000000, fn: 'match.f2.mp4', fvkey: 'test+value',
+    ul: { ui: [{ url: 'https://omex.tc.qq.com/v/' }] } }
+  const hd = { name: 'hd', lmt: 0, drm: 0 }
+  const info = { code: '0.0', preview: item.seconds, vl: { vi: [video] }, fl: { fi: [hd] } }
+  const selected = selectRecording(item, info)
+  assert.equal(selected.canSwitch, false)
+  assert.equal(selected.mp4Url, 'https://omex.tc.qq.com/v/match.f2.mp4?vkey=test%2Bvalue')
+  assert.equal(selectRecording({ ...item, member: true }, info, true), null)
+  assert.equal(selectRecording(item, { ...info, preview: 60 }), null)
+  for (const patch of [{ lmt: 1 }, { drm: 1 }, { name: 'shd' }]) {
+    assert.equal(selectRecording(item, { ...info, fl: { fi: [{ ...hd, ...patch }] } }), null)
+  }
+  for (const patch of [{ vid: 'ad' }, { td: 15 }, { drm: 1 }, { enc: '1' }, { isprevid: 1 },
+    { cl: { fc: 2 } }, { fs: 0 }, { fn: '../ad.mp4' }, { fn: 'other.ts' }, { fvkey: '' },
+    ...['http://omex.tc.qq.com/', 'https://omex.tc.qq.com.example/', 'https://x@omex.tc.qq.com/',
+      'https://omex.tc.qq.com:5678/', 'bad'].map(url => ({ ul: { ui: [{ url }] } }))]) {
+    assert.equal(selectRecording(item, { ...info, vl: { vi: [{ ...video, ...patch }] } }), null)
+  }
+  const provider = createReplayProvider({ now: () => midnight - 1,
+    fetchImpl: async u => String(u).includes('matchUnion') ? Response.json(days) : reply([replay]),
+    load: async () => ({ mp4Url: selected.mp4Url }) })
+  try {
+    const result = await provider.resolve(vodRef)
+    assert.equal(result.directRedirect, 'not-hls')
+    assert.equal(result.url, selected.mp4Url)
+    assert.equal(result.manifestText, undefined)
+  } finally { provider.clear() }
+})
+
 const paidReplay = { ...replay, isPay: '1', iconType: '10', payStatus: '6' }
 test('会员回放按视频核对官网授权，拒绝其他视频、未授权、受限档位和加密清单', () => {
   assert.deepEqual(recordings(mid, [paidReplay]), [])

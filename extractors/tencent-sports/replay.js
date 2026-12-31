@@ -103,20 +103,55 @@ export function grantedReplay(item, url, result) {
     data.isPay === '1' && data.isUserPay === '1' && data.isUserVip === '1'
 }
 
+function replayCdn(url) {
+  return url.protocol === 'https:' && /\.(tc\.qq\.com|v\.smtcdns\.com|gtimg\.com)$/.test(url.hostname) &&
+    !url.port && !url.username && !url.password
+}
+
+// Some Chromium builds get a single MP4 instead of HLS. Only use the file
+// issued for this public vid, never the first media request (often a pre-roll).
+function publicMp4(video) {
+  if (![0, '0'].includes(video.enc) || video.isprevid !== 0 || video.cl?.fc !== 0 ||
+      !Number.isSafeInteger(video.fs) || video.fs <= 0 ||
+      typeof video.fn !== 'string' || !/^[\w-][\w.-]{0,254}\.mp4$/.test(video.fn) ||
+      typeof video.fvkey !== 'string' || !video.fvkey || video.fvkey.length > 4096) return null
+  const base = video.ul?.ui?.[0]?.url
+  if (typeof base !== 'string' || !URL.canParse(base)) return null
+  const url = new URL(base)
+  if (!replayCdn(url) || !url.pathname.endsWith('/') || url.search || url.hash) return null
+  url.pathname += video.fn
+  url.searchParams.set('vkey', video.fvkey)
+  return url.href
+}
+
 export function selectRecording(item, info, granted = false) {
   const video = info?.vl?.vi?.find(v => v.vid === item.vid)
-  if (!video || ![0, '0', '0.0'].includes(info.code) || !video.ul?.m3u8 ||
-      !(Math.abs(Number(video.td) - item.seconds) <= 2) || !(video.vh > 0 && video.vh <= 720)) return null
+  if (!video || ![0, '0', '0.0'].includes(info.code)) return null
+  // Linux can receive a 1920x1080 AVC encode for the public 720P (shd) menu entry.
+  // Match that exact rendition. The separate fhd entry can still be restricted.
+  const publicShd = !item.member && video.vh === 1080 && video.vw === 1920 && video.hevc === 0 &&
+    video.ul?.m3u8 && video.isprevid === 0 && [0, '0'].includes(video.enc) &&
+    Number.isSafeInteger(video.fs) && video.fs > 0 && video.totalduration === Math.round(video.td * 1000) &&
+    info.fl?.fi?.some(f => f.name === 'shd' && f.lmt === 0 && f.drm === 0 && f.fs === video.fs &&
+      Number.isSafeInteger(f.id) && video.keyid?.endsWith('.f' + f.id))
+  const tolerance = publicShd ? Math.min(10, item.seconds / 1000) : 2
+  if (!(Math.abs(Number(video.td) - item.seconds) <= tolerance) ||
+      (!publicShd && !(video.vh > 0 && video.vh <= 720))) return null
   const clear = name => info.fl?.fi?.some(f => f.name === name && f.lmt === 0 && f.drm === 0)
   if (item.member) {
     // Authorized full replays can report preview=60 even after seeking past an hour.
     // Never infer access from that field. vodManifest also rejects all key/URI tags.
-    if (!granted || ![0, 1].includes(video.drm) || !clear(video.vh === 720 ? 'shd' : 'hd') ||
+    if (!video.ul?.m3u8 || !granted || ![0, 1].includes(video.drm) || !clear(video.vh === 720 ? 'shd' : 'hd') ||
         ![480, 486, 720].includes(video.vh)) return null
   } else if (video.drm !== 0 || !(Number(info.preview) >= item.seconds - 2)) return null
   const canSwitch = clear('shd')
   if (video.vh === 720 && !canSwitch) return null
-  return { video, canSwitch }
+  if (!video.ul?.m3u8) {
+    if (![480, 486, 720].includes(video.vh) || !clear(video.vh === 720 ? 'shd' : 'hd')) return null
+    const mp4Url = publicMp4(video)
+    return mp4Url ? { video, canSwitch: false, mp4Url } : null
+  }
+  return { video, canSwitch, renditionSeconds: publicShd ? Number(video.td) : undefined }
 }
 
 function playerUrl(item) {
@@ -126,6 +161,28 @@ function playerUrl(item) {
 export async function captureReplay(item, useBrowser = withBrowser) {
   return useBrowser(item.member, async browser => {
     const page = (await browser.pages())[0] || await browser.newPage()
+    // Some anonymous Linux players have no quality menu during pre-roll.
+    // Use the site's normal 720P preference, only inside the temporary profile.
+    if (!item.member && process.platform === 'linux') {
+      try {
+        await page.evaluateOnNewDocument(() => {
+          if (location.origin === 'https://sports.qq.com') {
+            localStorage.setItem('__thumbplayer_setting__definition_vod', 'shd')
+          }
+        })
+        const preferred = await readPlayer(item, page, true)
+        if (preferred?.mp4Url) return preferred
+        if (preferred) return replayManifest(item, preferred)
+      } catch { /* Retry the default rendition if the preferred one is unusable. */ }
+      await page.goto('about:blank', { timeout: 2000 })
+      const fallback = await browser.newPage()
+      await fallback.evaluateOnNewDocument(() => {
+        if (location.origin === 'https://sports.qq.com') {
+          localStorage.removeItem('__thumbplayer_setting__definition_vod')
+        }
+      })
+      return readPlayer(item, fallback)
+    }
     const result = await readPlayer(item, page)
     if (result) return result
     // A valid grant occasionally comes with MP4 only. Retry once in the same browser.
@@ -136,7 +193,7 @@ export async function captureReplay(item, useBrowser = withBrowser) {
   }, { allowGpu: true }) // Disabling video acceleration can yield MP4-only responses for NBA replays.
 }
 
-async function readPlayer(item, page) {
+async function readPlayer(item, page, upgrading = false) {
   await limitPlayerRequests(page, item.member)
   let selected, grant, pendingInfo, nonHls = false
   function consider(info) {
@@ -165,27 +222,41 @@ async function readPlayer(item, page) {
     } catch { /* Closed page or unrelated response. */ }
   })
   await page.goto(playerUrl(item), { referer: game(item.mid), waitUntil: 'domcontentloaded', timeout: 10000 })
-  for (let i = 0; i < 106 && !selected && grant !== false; i++) {
+  for (let i = 0; i < (upgrading ? 45 : 106) && !selected && grant !== false; i++) {
+    if (upgrading && pendingInfo) return null
     if (i >= 16 && grant && nonHls) return null
     await delay(80)
   }
+  if (upgrading && !selected) return null
   if (!selected) throw Error('没有取得完整回放授权或可用清单')
-  if (selected.video.vh < 720 && selected.canSwitch && await switchQuality(page, 'shd')) {
+  if (!upgrading && selected.video.vh < 720 && selected.canSwitch && await switchQuality(page, 'shd')) {
     for (let i = 0; i < 40 && selected && selected.video.vh < 720; i++) await delay(80)
   }
   if (!selected) throw Error('没有取得完整回放授权')
-  return selected.video.ul
+  if (selected.mp4Url) return { mp4Url: selected.mp4Url }
+  const { m3u8, ui } = selected.video.ul
+  return { m3u8, ui, renditionSeconds: selected.renditionSeconds }
 }
 
-// Expand absolute segment URLs only after Chrome has exited. Preserve VOD timing for seeking.
-export function vodManifest(item, ul) {
+function replayManifest(item, media) {
+  // A separately packaged shd encode can have slightly different cut points.
+  const recording = media.renditionSeconds ? { ...item, seconds: media.renditionSeconds } : item
+  // Keep a single copy of the long signed CDN prefix in cache. The shared
+  // relay expands relative paths when sending the playlist to the player.
+  const manifestUrl = media.ui[0].url
+  if (!replayCdn(new URL(manifestUrl))) throw Error('回放清单来源异常')
+  return { manifestUrl, manifestText: vodManifest(recording, media, true) }
+}
+
+// Preserve VOD timing for seeking.
+export function vodManifest(item, ul, relative = false) {
   const raw = ul?.m3u8
   if (typeof raw !== 'string' || raw.length > 2 * 1024 * 1024 || !raw.startsWith('#EXTM3U') ||
       !raw.trimEnd().endsWith('#EXT-X-ENDLIST')) throw Error('缺少完整回放清单')
   const lines = raw.trim().split(/\r?\n/)
   if (lines.shift() !== '#EXTM3U' || lines.pop() !== '#EXT-X-ENDLIST') throw Error('回放格式错误')
   const out = ['#EXTM3U', '#EXT-X-PLAYLIST-TYPE:VOD']
-  let seconds = 0, expecting = false
+  let seconds = 0, expecting = false, extra = 0
   for (const line of lines) {
     if (!line || line === '#EXT-X-PLAYLIST-TYPE:VOD') continue
     if (/^#EXT-X-(VERSION|MEDIA-SEQUENCE|TARGETDURATION):\d+$/.test(line)) {
@@ -199,17 +270,17 @@ export function vodManifest(item, ul) {
       expecting = true
       continue
     }
-    if (!expecting || line.startsWith('#')) throw Error('不支持的回放标签或分片')
+    if (!expecting || line.startsWith('#') || line.trim() !== line || line.includes('\r')) throw Error('不支持的回放标签或分片')
     const url = new URL(line, ul.ui[0].url)
-    if (url.protocol !== 'https:' || !/\.(tc\.qq\.com|v\.smtcdns\.com|gtimg\.com)$/.test(url.hostname) ||
-        url.port || url.username || url.password || !url.pathname.endsWith('.ts')) throw Error('回放分片来源异常')
-    out.push(url.href)
+    if (!replayCdn(url) || !url.pathname.endsWith('.ts')) throw Error('回放分片来源异常')
+    extra += url.href.length - line.length
+    out.push(relative ? line : url.href)
     expecting = false
   }
   if (expecting || !seconds || Math.abs(seconds - item.seconds) > 3) throw Error('回放时长不完整')
   out.push('#EXT-X-ENDLIST', '')
   const body = out.join('\n')
-  if (body.length > 2 * 1024 * 1024) throw Error('回放清单过大')
+  if (body.length > 2 * 1024 * 1024 || body.length + extra > 4 * 1024 * 1024) throw Error('回放清单过大')
   return body
 }
 
@@ -241,10 +312,12 @@ export function createReplayProvider({ fetchImpl = fetch, load = captureReplay, 
       const items = await fetchRecordings(mid, fetchImpl, AbortSignal.timeout(6000), member)
       const item = choose(items, config).find(v => v.vid === match[3])
       if (!item || changed()) return missing
-      const ul = await load(item)
+      const media = await load(item)
       if (changed()) return missing
       const url = playerUrl(item)
-      const result = { url, manifestUrl: url, relayHls: true, manifestText: vodManifest(item, ul), desc: item.title }
+      const result = !item.member && media.mp4Url
+        ? { url: media.mp4Url, directRedirect: 'not-hls', desc: item.title }
+        : { url, relayHls: true, ...(media.manifestText ? media : replayManifest(item, media)), desc: item.title }
       if (cache.size >= 2) {
         const oldest = cache.keys().next().value
         clearTimeout(cache.get(oldest).timer)

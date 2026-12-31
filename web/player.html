@@ -285,6 +285,18 @@
             return '';
         }
         async function pickWebPlayback(rawUrl, pageUrl = window.location.href) {
+            // 腾讯回放同一入口可能直出 HLS 或跳转到 MP4。HEAD 是本地探活，不触发解析。
+            if (/\/txvod-\d+-\d+-[a-zA-Z0-9]+(?:\.m3u8)?(?:[?#]|$)/.test(rawUrl) &&
+                new URL(rawUrl, pageUrl).origin === new URL(pageUrl).origin) {
+                // 只读一个字节，让原生播放器直接向最终 MP4 地址请求范围，避免跨域重定向卡住。
+                const probe = await fetch(rawUrl, { cache: 'no-store', headers: { Range: 'bytes=0-0' } });
+                await probe.body?.cancel();
+                if (!probe.ok) throw new Error('腾讯体育回放暂不可用 (HTTP ' + probe.status + ')');
+                if (probe.redirected && /^video\/mp4\b/i.test(probe.headers.get('content-type') || '')) {
+                    return { url: probe.url, reason: '', directVideo: true };
+                }
+                return { url: rawUrl, reason: '', replay: true };
+            }
             // A directory frequency can switch between HLS and continuous audio on fallback.
             const url = String(rawUrl).includes('/proxy/radio-rb-') ? new URL(rawUrl, pageUrl) : null;
             if (url?.origin === new URL(pageUrl).origin && /\/proxy\/radio-rb-(?:cn|hk|mo|tw)-[a-f0-9]{16}$/.test(url.pathname)) {
@@ -321,7 +333,7 @@
                 // 自定义源的第三方地址：本机能转发就换成本机地址，不能就还是原地址（见 webForwardUrl）
                 const picked = isFlv ? { url: videoUrl, reason: '' } : await pickWebPlayback(videoUrl);
                 const playUrl = picked.url;
-                const forwarded = playUrl !== videoUrl;
+                const forwarded = !picked.directVideo && playUrl !== videoUrl;
                 // 延迟解析频道的旧地址可能没有 .m3u8 后缀，但本机服务会按 HLS
                 // Content-Type 直出动态清单；网页播放器也要显式走 hls.js。
                 let sameOriginStream = false;
@@ -329,12 +341,12 @@
                 // 本机静态媒体（公告短片 /assets/announcement.mp4 等）不是直播流：走原生播放并放开进度条，
                 // 按同源规则交给 hls.js 只会 manifestParsingError（issue #119）。
                 // 转发地址的 u 参数里是原地址，结尾可能正好像 .mp4，不能按它判断：转发的一律是 HLS
-                const isDirectMedia = picked.directAudio || !forwarded && /\.(?:mp4|m4v|webm|mov|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(playUrl);
-                const videoType = isFlv ? 'flv' : (forwarded || (!isDirectMedia && (playUrl.toLowerCase().includes('.m3u8') || sameOriginStream))) ? 'hls' : 'auto';
+                const isDirectMedia = picked.directVideo || picked.directAudio || !forwarded && /\.(?:mp4|m4v|webm|mov|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(playUrl);
+                const videoType = picked.directVideo ? 'normal' : isFlv ? 'flv' : (forwarded || (!isDirectMedia && (playUrl.toLowerCase().includes('.m3u8') || sameOriginStream))) ? 'hls' : 'auto';
 
                 const dp = new DPlayer({
                     container: document.getElementById('dplayer'),
-                    live: !isDirectMedia && !/^\[回放\]/.test(channelName),
+                    live: !isDirectMedia && !picked.replay && !/^\[回放\]/.test(channelName),
                     autoplay: true,
                     screenshot: true,
                     hotkey: true,

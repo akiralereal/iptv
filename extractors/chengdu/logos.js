@@ -12,11 +12,7 @@ export const OFFICIAL_LOGOS = Object.freeze({
     "url": "https://cmsimg.cditv.cn/2023/01/13/045f2ce0-9d56-481b-8430-c91fafe17193.jpg",
     "page": "https://www.cditv.cn/wap/show/4845-561.html"
   },
-  "CDTV-4 影视文艺频道": {
-    "url": "https://cmsimg.cditv.cn/2023/01/13/88604900-387b-415b-a581-72c57bda8a36.jpg",
-    "page": "https://www.cditv.cn/wap/show/4845-560.html"
-  },
-  "CDTV-5 公共频道": {
+  "CDTV-5 文旅体育频道": {
     "url": "https://cmsimg.cditv.cn/2023/01/13/d3688164-0a80-4f60-a5cb-71f56a191ec3.jpg",
     "page": "https://www.cditv.cn/wap/show/4845-559.html"
   },

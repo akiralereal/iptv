@@ -1,4 +1,3 @@
-/** 官方接口只解析当前地址；默认交给主项目 302，媒体由播放器直连。 */
 import { proxyAwareFetch } from '../../utils/systemProxy.js'
 import { CHANNELS, CHANNEL_BY_REF } from './channels.js'
 
@@ -106,7 +105,10 @@ export function claimsRef(ref) {
  */
 export function playRoute(url, channel) {
   if (new URL(url).protocol !== 'https:') return {}
-  return channel.main ? { proxyHls: true, upstreamFamily: 4 } : { relayHls: true }
+  // 主频道调度偶发 404，子清单的 IP 绑定会话失效时回 403。后者需从调度清单重新获取子地址。
+  return channel.main
+    ? { proxyHls: true, upstreamFamily: 4, retryManifestOn: { master: 404, variant: 403 } }
+    : { relayHls: true }
 }
 
 export function createResolver({ fetchImpl = proxyAwareFetch } = {}) {

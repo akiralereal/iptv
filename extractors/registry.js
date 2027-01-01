@@ -129,6 +129,7 @@
  *
  *   async resolve(ref, ctx) → { url, desc, segmentTransform?, upstreamHeaders?,
  *                                upstreamUrlTransform?, manifestText?, manifestUrl? }
+ *       retryManifestOn 可选 { master, variant }，指定各层清单可重试的 HTTP 状态码。命中时在原超时内从总清单重取一次。
  *       upstreamFamily 可选 4/6；显式直连该地址族，清单/子清单/分片/HEAD 共用，需同时要求 proxyHls。
  *       proxyHls=true 可要求旧 relay 入口也转发媒体，供 IPv6 上游与 IPv4 播放器组合使用。
  *       可选，capabilities.resolve 为真时必需。用于「播放时才算地址」的模块：

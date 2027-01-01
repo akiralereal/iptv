@@ -98,6 +98,7 @@ async function fetchHls(url, signal, upstreamHeaders = {}, diag = {}, upstreamFa
   const type = resp.headers.get('content-type') || '未知类型'
   const text = await resp.text()
   if (!resp.ok) {
+    diag.status = resp.status
     diag.reason = `上游 ${urlForLog(resp.url || url)} 回 HTTP ${resp.status}（${type}）${text.trim() ? ` 正文: ${bodySnippet(text)}` : ''}`
     return null
   }
@@ -137,21 +138,29 @@ function firstVariantUrl(text, base) {
 // 兼容模式面向 NAS 与播放设备同一网络的家庭场景，正好不需要就近取流。
 // 返回 null 表示取清单失败或内容不是 HLS，调用方应回退 302；失败原因写进 diag.reason，
 // 由调用方拼进它自己那行限流过的「取回失败」日志，不在这里另起一行。
-async function fetchManifestDirect(playURL, upstreamHeaders = {}, diag = {}, upstreamFamily, fetchMedia) {
+async function fetchManifestDirect(playURL, upstreamHeaders = {}, diag = {}, upstreamFamily, fetchMedia, retryManifestOn) {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 10000)   // 覆盖两跳
+  const timer = setTimeout(() => ctrl.abort(), 10000)   // 两跳及可选的一次重试共用
   try {
-    const master = await fetchHls(playURL, ctrl.signal, upstreamHeaders, diag, upstreamFamily, fetchMedia)
-    if (!master) return null
-
-    const variantUrl = firstVariantUrl(master.text, master.finalUrl)
-    if (variantUrl) {
-      const media = await fetchHls(variantUrl, ctrl.signal, upstreamHeaders, {}, upstreamFamily, fetchMedia)
-      // 拍平成功：直接给播放器分片列表；失败则退回改写后的 master（跟随能力正常的播放器仍可播）
-      if (media) return rewriteManifest(media.text, media.finalUrl)
-      printDebug(`子清单取回失败，退回 master 清单: ${variantUrl}`)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failure = {}
+      const master = await fetchHls(playURL, ctrl.signal, upstreamHeaders, failure, upstreamFamily, fetchMedia)
+      const variantUrl = master && firstVariantUrl(master.text, master.finalUrl)
+      if (variantUrl) {
+        const media = await fetchHls(variantUrl, ctrl.signal, upstreamHeaders, failure, upstreamFamily, fetchMedia)
+        if (media) return rewriteManifest(media.text, media.finalUrl)
+      }
+      // 已失效的子地址不能交还播放器，需从总清单重新取。其他模块保留原有 master 回退。
+      const retryStatus = variantUrl ? retryManifestOn?.variant : retryManifestOn?.master
+      if (failure.status && failure.status === retryStatus) {
+        if (attempt === 0 && !ctrl.signal.aborted) continue
+      } else if (master) {
+        if (variantUrl) printDebug(`子清单取回失败，退回 master 清单: ${urlForLog(variantUrl)}`)
+        return rewriteManifest(master.text, master.finalUrl)
+      }
+      diag.reason = failure.reason
+      return null
     }
-    return rewriteManifest(master.text, master.finalUrl)
   } catch (error) {
     diag.reason = error?.name === 'AbortError'
       ? `上游 ${urlForLog(playURL)} 10 秒内没有回清单（超时）`
@@ -593,6 +602,7 @@ async function channel(url, urlUserId, urlToken, client, request = {}) {
   // 自定义源「经网络代理转发」交回原地址（'no-proxy' 没有生效代理 / 'not-hls' 不是 HLS）：app.js 直接 302
   result.directRedirect = resolved.directRedirect === 'no-proxy' || resolved.directRedirect === 'not-hls'
     ? resolved.directRedirect : ''
+  result.retryManifestOn = resolved.retryManifestOn
   result.upstreamFamily = resolved.upstreamFamily === 4 || resolved.upstreamFamily === 6 ? resolved.upstreamFamily : undefined
   result.streamType = resolved.streamType || module.streamType || 'hls'
   result.validateMediaUrl = resolved.validateMediaUrl

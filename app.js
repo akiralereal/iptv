@@ -1745,7 +1745,7 @@ async function handleRequest(req, res) {
       const fetchMedia = owner?.fetchProxyMedia
         ? (url, options) => owner.fetchProxyMedia(ref, getModuleConfig(owner.id), url, options)
         : undefined
-      manifest = await fetchManifestDirect(result.playURL, result.upstreamHeaders, manifestDiag, result.upstreamFamily, fetchMedia)
+      manifest = await fetchManifestDirect(result.playURL, result.upstreamHeaders, manifestDiag, result.upstreamFamily, fetchMedia, result.retryManifestOn)
       markManifestResult(failKey, manifest != null)
     }
     // 全代理：再把清单里的绝对地址换成本机同源相对地址，分片改由 /proxy/s<key>.ts 转发

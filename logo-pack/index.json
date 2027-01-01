@@ -289,7 +289,7 @@
    "updated": "2026-10-17",
    "width": 72
   },
-  "成都公共": {
+  "成都文旅体育": {
    "file": "成都公共.png",
    "hash": "5be065d64d",
    "height": 144,
@@ -5763,8 +5763,7 @@
   "chengdu/chengdu-cdtv1": "成都新闻综合",
   "chengdu/chengdu-cdtv2": "成都经济资讯",
   "chengdu/chengdu-cdtv3": "成都都市生活",
-  "chengdu/chengdu-cdtv4": "成都影视文艺",
-  "chengdu/chengdu-cdtv5": "成都公共",
+  "chengdu/chengdu-cdtv5": "成都文旅体育",
   "chengdu/chengdu-cdtv6": "成都少儿",
   "chengdu/chengdu-ch": "成华有线电视",
   "chengdu/chengdu-dy": "大邑综合",

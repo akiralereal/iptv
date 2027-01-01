@@ -6,7 +6,7 @@ import epg from '../extractors/chengdu/epg.js'
 import chengdu from '../extractors/chengdu/index.js'
 import { CHANNELS } from '../extractors/chengdu/channels.js'
 
-test('只有新闻综合、公共两路挂央视网 EPG，ref 与频道表精确对应', () => {
+test('只有新闻综合、文旅体育两路挂央视网 EPG，ref 与频道表精确对应', () => {
   assert.equal(chengdu.epg, epg)
   assert.equal(chengdu.capabilities.epg, true)
   assert.equal(epg.days, 2)

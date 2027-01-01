@@ -4,7 +4,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import chengdu from '../extractors/chengdu/index.js'
 import { getModule, resolverFor } from '../extractors/registry.js'
-import { API_BASE, CHANNELS, claimsRef, createResolver, officialPlayUrl } from '../extractors/chengdu/api.js'
+import { API_BASE, CHANNELS, claimsRef, createResolver, officialPlayUrl, playRoute } from '../extractors/chengdu/api.js'
+import { fetchManifestDirect } from '../utils/appUtils.js'
 import { packLogoUrl } from '../utils/logoPack.js'
 
 const main = CHANNELS[0]
@@ -23,20 +24,23 @@ const urlFor = (channel, token = 'fake', path = samplePaths(channel)[0], protoco
 const payload = (data, extra = {}) => ({ state: true, result: 1, code: 0, data, ...extra })
 const response = data => new Response(JSON.stringify(payload(data)))
 
-test('成都独立注册，默认开启、归入四川，24 路只持久化频道引用', async () => {
+test('成都独立注册，默认开启、归入四川，23 路只持久化频道引用', async () => {
   assert.equal(getModule('chengdu'), chengdu)
   assert.equal(chengdu.name, '成都')
   assert.notEqual(chengdu.defaultEnabled, false)
   assert.equal(chengdu.outputGroupName, '四川')
   assert.equal(chengdu.capabilities.catchup, false)
-  assert.equal(chengdu.channelHlsMode, undefined, '默认使用 302，媒体不经过 NAS')
+  assert.equal(chengdu.channelHlsMode, undefined, '播放时按频道决定转发模式')
   const result = await chengdu.fetch()
   assert.equal(result.groups[0].name, '四川')
-  assert.equal(result.groups[0].dataList.length, 24)
-  assert.equal(new Set(CHANNELS.map(channel => `${channel.cat}-${channel.code}`)).size, 24)
-  assert.equal(CHANNELS.filter(channel => channel.main).length, 7)
+  assert.equal(result.groups[0].dataList.length, 23)
+  assert.equal(new Set(CHANNELS.map(channel => `${channel.cat}-${channel.code}`)).size, 23)
+  assert.equal(CHANNELS.filter(channel => channel.main).length, 6)
   assert.ok(CHANNELS.every(channel => channel.cat === (channel.main ? 4845 : 4844)), '主频道在「电视直播」4845，区县在「区县直播」4844')
-  assert.equal(CHANNELS.find(channel => channel.id === 'cdtv4').code, 560)
+  assert.ok(!CHANNELS.some(channel => channel.code === 560))
+  const sport = CHANNELS.find(channel => channel.ref === 'chengdu-cdtv5')
+  assert.equal(sport.code, 559)
+  assert.equal(sport.name, '成都文旅体育')
   for (const row of result.groups[0].dataList) {
     assert.equal(row.catchup, 'none')
     assert.equal(row.url, undefined)
@@ -48,24 +52,26 @@ test('成都独立注册，默认开启、归入四川，24 路只持久化频�
 test('只认领确切频道引用，裸短名与其它模块不冲突', async () => {
   let calls = 0
   const resolver = createResolver({ fetchImpl: async () => { calls++; throw new Error('unexpected') } })
-  for (const ref of ['cdtv1', 'jy', 'chengdu-lq', 'chengdu-cz', 'chengdu-djy', 'chengdu-xj', 'chengdu-unknown', 'chengdu-cdtv1/extra', 'chengdu-cdtv1?x=1', '__proto__', null]) {
+  for (const ref of ['cdtv1', 'jy', 'chengdu-cdtv4', 'chengdu-lq', 'chengdu-cz', 'chengdu-djy', 'chengdu-xj', 'chengdu-unknown', 'chengdu-cdtv1/extra', 'chengdu-cdtv1?x=1', '__proto__', null]) {
     assert.equal(claimsRef(ref), false)
     assert.equal((await resolver.resolve(ref)).url, '')
   }
   assert.equal(calls, 0)
-  for (const ref of ['chengdu-lq', 'chengdu-cz', 'chengdu-djy', 'chengdu-xj']) {
-    assert.equal(resolverFor(ref), null, '官网已下架的区县台不再触发上游解析')
+  for (const ref of ['chengdu-cdtv4', 'chengdu-lq', 'chengdu-cz', 'chengdu-djy', 'chengdu-xj']) {
+    assert.equal(resolverFor(ref), null, '官网已下架的频道不再触发上游解析')
   }
 })
 
-test('新版官网频道图进入目录，24 路均有本机内置台标兜底', async () => {
-  assert.equal(chengdu.catalogVersion, 2, '12-12 换接口并移出三台，老部署要重建缓存')
+test('新版官网频道图进入目录，23 路均有本机内置台标兜底', async () => {
+  assert.equal(chengdu.catalogVersion, 3, '移除影视文艺、公共更名后老部署要重建缓存')
   const rows = (await chengdu.fetch()).groups[0].dataList
-  assert.equal(rows.filter(row => row.logo).length, 24)
+  assert.equal(rows.filter(row => row.logo).length, 23)
   for (const row of rows) {
     if (row.logo) assert.equal(new URL(row.logo).hostname, 'cmsimg.cditv.cn')
     const packed = packLogoUrl({ ...row, sourceId: 'xt:chengdu' }, '四川')
-    assert.ok(packed.includes(`/logo-pack/${encodeURIComponent(row.name)}.png?v=`), row.name)
+    // 文旅体育沿用原图和原文件名，旧订阅的台标地址继续有效。
+    const file = row.deferredRef === 'chengdu-cdtv5' ? '成都公共' : row.name
+    assert.ok(packed.includes(`/logo-pack/${encodeURIComponent(file)}.png?v=`), row.name)
   }
 })
 
@@ -128,6 +134,60 @@ test('官方只给 https 时不再 302 跳过去：主频道本机全代理走 I
   // 兼容版（?relay=1）里不跟随 302 的播放器同样由本机取清单；全代理版区县也可整条转发
   assert.equal(chengdu.compatRelay, true)
   assert.equal(chengdu.relayProxyCompatible, true)
+})
+
+// 依次返回模拟的上游响应，记录主、子清单访问顺序。所有请求共用一个超时信号。
+async function manifests(channel, replies) {
+  const url = urlFor(channel)
+  const { upstreamFamily, retryManifestOn } = playRoute(url, channel)
+  const calls = [], diag = {}
+  let signal
+  const fetchMedia = async (target, options) => {
+    signal ??= options.signal
+    assert.equal(options.signal, signal)
+    assert.equal(options.upstreamFamily, channel.main ? 4 : undefined)
+    calls.push(target)
+    const reply = replies.shift()
+    assert.ok(reply, '意外重试')
+    return typeof reply === 'number' ? new Response('', { status: reply }) : new Response(reply)
+  }
+  const text = await fetchManifestDirect(url, {}, diag, upstreamFamily, fetchMedia, retryManifestOn)
+  assert.equal(replies.length, 0)
+  assert.ok(!diag.reason || diag.reason.includes('HTTP'), diag.reason)
+  return { calls, text, diag }
+}
+
+const master = session => `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100\nhttps://node.100ycdn.com/${session}/index.m3u8`
+const media = '#EXTM3U\n#EXTINF:3,\n001.ts'
+
+test('成都主频道调度 404 或子清单 403，从总清单重新获取本轮分片地址', async () => {
+  const url = urlFor(main)
+  const recovered = await manifests(main, [404, media])
+  assert.deepEqual(recovered.calls, [url, url])
+  assert.match(recovered.text, /001\.ts/)
+  assert.deepEqual(recovered.diag, {})
+  const fresh = await manifests(main, [master('old'), 403, master('new'), media])
+  assert.deepEqual(fresh.calls, [url, 'https://node.100ycdn.com/old/index.m3u8', url, 'https://node.100ycdn.com/new/index.m3u8'])
+  assert.ok(fresh.text.includes('https://node.100ycdn.com/new/001.ts'))
+  assert.deepEqual(fresh.diag, {})
+})
+
+test('两层清单合计只重试一次。持续失败时报告原因，不把失效地址交给播放器', async () => {
+  for (const replies of [[404, 404], [404, master('old'), 403], [master('a'), 403, master('b'), 403], [403]]) {
+    const count = replies.length
+    const status = replies.at(-1)
+    const failed = await manifests(main, replies)
+    assert.equal(failed.calls.length, count)
+    assert.equal(failed.text, null)
+    assert.ok(failed.diag.reason.includes(`HTTP ${status}`))
+    assert.ok(!failed.diag.reason.includes('wsSecret'))
+  }
+})
+
+test('区县不重试，未指定的子清单错误仍退回 master', async () => {
+  assert.equal((await manifests(county, [404])).text, null)
+  assert.equal((await manifests(county, [master('a'), 403])).text, master('a'))
+  assert.equal((await manifests(main, [master('b'), 500])).text, master('b'))
 })
 
 test('官方换 CDN 子域或路径形态仍可用，只要在 cditv.cn 域内且频道标识一致', () => {

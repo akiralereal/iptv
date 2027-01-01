@@ -116,6 +116,10 @@ https://hlsz.yjjcfw.com/live/vl.m3u8?expire=1786948372&sign=2e4a56b89fe644db1475
 http://218.13.138.139:59901/tsfile/live/0128_1.m3u8?key=txiptv&playlive=1&authid=0
 #EXTINF:-1 group-title="卫视",湖南卫视
 http://192.151.150.154/live/hnwshd.m3u8
+# 2027-01-01（#306）CNN 美国版改用 iptv-org 收录的第三方转发线路，播放时需带 Referer。
+#EXTINF:-1 tvg-logo="https://gcore.jsdelivr.net/gh/akiralereal/iptv@main/logo-remote/CNN.png" group-title="国际",CNN
+#EXTVLCOPT:http-referrer=https://usnewson.com/
+https://p13.usnlive.com/stream/cnn.m3u8
 # === END 网络第三方转发源 ===
 
 # === BEGIN 正规平台分发源 ===
@@ -139,11 +143,9 @@ https://nhl-firetv.amagi.tv/playlist1080p.m3u8
 # 实验台备注：英语自然纪实频道，单档 2160p / 29.97fps HEVC；本次未重新探测播放可用性。
 #EXTINF:-1 tvg-logo="https://images.sr.roku.com/idType/roku-trc/context/trc/id/479fe0d11f3f5132a3f36b617547da3b/https%3A%2F%2Fimage.roku.com%2Fbh-uploads%2Fproduction%2FinfoHUDLogo%2F1738776545554_LoveNature_logos_HUB_Centered.png" group-title="文旅",Love Nature 4K
 https://pb-ehs1glsha1juy.akamaized.net/v1/manifest/3722c60a815c199d9c0ef36c5b73da68a62b09d1/pb-ehs1glsha1juy/f2141f37-1f48-475b-ba54-b9efb62346db/0.m3u8
-# 2026-11-09 补充：以下 35 路来自用户指定的 GNTV 列表，均有本机短时解码记录；
+# 2026-11-09 补充：以下 34 路来自用户指定的 GNTV 列表，均有本机短时解码记录；
 # 未逐条完成此具体 URL 的官方取址核验，因此保留在来源待确认区块，不以 CDN 域名认定授权。
 # 部分线路需要网络代理；原列表的会话型 HLS 地址可能失效。
-#EXTINF:-1 tvg-logo="https://gcore.jsdelivr.net/gh/akiralereal/iptv@main/logo-remote/CNN.png" group-title="国际",CNN
-https://turnerlive.warnermediacdn.com/hls/live/586495/cnngo/cnn_slate/VIDEO_0_3564000.m3u8
 #EXTINF:-1 tvg-logo="https://gcore.jsdelivr.net/gh/akiralereal/iptv@main/logo-remote/GB%20News.png" group-title="国际",GB News
 https://rakutenaa-lightning-gbnews-rakuten-ccoa9.amagi.tv/playlist/rakutenAA-lightning-gbnews-rakuten/playlist.m3u8
 #EXTINF:-1 tvg-logo="https://gcore.jsdelivr.net/gh/akiralereal/iptv@main/logo-remote/RT%20News.png" group-title="国际",RT News

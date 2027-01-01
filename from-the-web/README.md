@@ -1,6 +1,6 @@
 # 网络分享（from-the-web）
 
-[from-the-web.m3u](from-the-web.m3u) 是「网络分享」自定义订阅，当前包含 **39 条第三方转发线路、4 条正规平台分发线路、37 条具体来源待确认的 CDN 线路**，在文件中分区标注。第三方转发源大部分原本在内置精选列表 `IPTV.m3u` 里，v4.7.0 逐条复核后移出（翡翠台与三条凤凰线路 2026-10-22 移出）；2026-10-26 又按 [issue #202](https://github.com/akiralereal/iptv/issues/202) 收了网友提供的一批 `cdn3.indevs.in` 地址。2026-11-08 从 `IPTV.m3u` 移入 Pet Club TV、WildEarth、World Poker Tour、NHL FAST、Love Nature 4K，保留原播放地址、分组和台标，并删除纬来日本、纬来育乐。World Poker Tour 同日移除「亚洲与国际直播」模块入口，仅由本订阅提供。放在这里只是方便有需要的用户自己添加，**本项目不维护、不保证可用，失效条目不作为 bug 受理**。
+[from-the-web.m3u](from-the-web.m3u) 是「网络分享」自定义订阅，当前包含 **40 条第三方转发线路、4 条正规平台分发线路、36 条具体来源待确认的 CDN 线路**，在文件中分区标注。第三方转发源大部分原本在内置精选列表 `IPTV.m3u` 里，v4.7.0 逐条复核后移出（翡翠台与三条凤凰线路 2026-10-22 移出）；2026-10-26 又按 [issue #202](https://github.com/akiralereal/iptv/issues/202) 收了网友提供的一批 `cdn3.indevs.in` 地址。2026-11-08 从 `IPTV.m3u` 移入 Pet Club TV、WildEarth、World Poker Tour、NHL FAST、Love Nature 4K，保留原播放地址、分组和台标，并删除纬来日本、纬来育乐。World Poker Tour 同日移除「亚洲与国际直播」模块入口，仅由本订阅提供。放在这里只是方便有需要的用户自己添加，**本项目不维护、不保证可用，失效条目不作为 bug 受理**。
 
 ## 收录内容（80 条线路）
 
@@ -18,6 +18,8 @@
 | 宠物 | Pet Club TV（Samsung TV Plus 澳大利亚分发） |
 | 文旅 | WildEarth（Plex 分发）、Love Nature 4K（具体 CDN 地址来源待确认）、RT Documentary、Inside Outside |
 | 体育 | World Poker Tour（Samsung TV Plus 英国分发）、NHL FAST（Fire TV 分发）、Outdoor Channel、纬来体育（第三方转发） |
+
+2027-01-01 [#306](https://github.com/akiralereal/iptv/issues/306) 原 CNN 线路停在 2026-07-20，只能播放约 10 分钟的录像。已换成 [iptv-org 收录的 CNN 美国版](https://github.com/iptv-org/iptv/blob/master/streams/us.m3u)第三方转发线路，本机实测 960×540、30 fps、H.264 视频和 AAC 音频。播放需要订阅里附带的 Referer。若播放器忽略 `#EXTVLCOPT` 导致无法播放，可改用 iPTV 的[全代理版订阅](../EXTERNAL_SOURCES.md)（`?relay=2`）。
 
 2026-12-31 原「湖南卫视4K」芒果 CDN 线路实测为 1920×1080，抽查画面与同期湖南卫视节目不符，已移除。改用两条同名的「湖南卫视」线路。第一条（`218.13.138.139:59901`）约 8.8 Mbps，音频为 MP2。第二条（`192.151.150.154`）约 4 Mbps，音频为 AAC，带宽有限或第一条没有声音时可选这条。
 

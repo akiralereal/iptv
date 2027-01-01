@@ -8,6 +8,7 @@
 //   原实现直接拿 programme 的 channel 属性（= id）归一比对，遇到这类源永远 0 命中。
 //   现改为先建立 id → display-name 映射，用 display-name（并保留 id 本身）归一后比对。
 
+import { regionFromCode, regionFromId } from './epgRegions.js'
 import { normalizeKey } from './channelNormalize.js'
 import { escapeXml, parseXmltvTime } from './epgXmltv.js'
 
@@ -30,14 +31,20 @@ export { escapeXml, parseXmltvTime }
 
 // 解析 <channel> 元素，建立「EPG 频道 id → 归一 key 集合」映射。
 // key 集合 = 该频道每个 <display-name> 的归一 key + id 本身的归一 key（兼容「id 即频道名」的源）。
-export function buildChannelKeyMap(xml) {
-  const map = new Map()
+export function buildChannelKeyMap(xml, map = new Map(), regions, countryInLang = false) {
   CHANNEL_RE.lastIndex = 0
   let m
   while ((m = CHANNEL_RE.exec(xml)) !== null) {
     const idm = ID_ATTR_RE.exec(m[1])
     if (!idm) continue
-    const id = decodeXml(idm[1])
+    const id = Buffer.from(decodeXml(idm[1])).toString()
+    if (regions) {
+      // 仅明确用地区码标注 display-name 的聚合表允许从 lang 读取地区。
+      const code = /\bcountry="([a-z]{2})"/i.exec(m[1])?.[1]
+        || (countryInLang && /<display-name\b[^>]*\blang="([A-Z]{2})"/.exec(m[2])?.[1])
+      const region = regionFromCode(code) || regionFromId(id)
+      if (region) regions.set(id, region)
+    }
     const keys = new Set()
     const idKey = normalizeKey(id)
     if (idKey) keys.add(idKey)
@@ -52,32 +59,84 @@ export function buildChannelKeyMap(xml) {
   return map
 }
 
-// 从 XMLTV 文本里，按归一 key 收集 <programme> 块；只保留 wantedKeys 命中的频道，控制内存与体积。
-// 通过 <channel> 的 display-name 把 programme 的 channel id 解析为归一 key（无对应 <channel> 时退回 id 自身归一）。
-// 返回 Map<归一key, [programme 原始 XML 块, ...]>
-export function parseProgrammes(xml, wantedKeys) {
-  const idKeyMap = buildChannelKeyMap(xml)
-  const byKey = new Map()
-  PROG_RE.lastIndex = 0
-  let m
-  while ((m = PROG_RE.exec(xml)) !== null) {
+// xml 可以是整份 XMLTV，也可以是按完整元素切分的一段。回调只在本段内持有原始节目文本。
+export function visitProgrammes(xml, visit) {
+  for (const m of xml.matchAll(PROG_RE)) {
     const cm = CH_ATTR_RE.exec(m[1])
-    if (!cm) continue
-    const chId = decodeXml(cm[1])
-    let keys = idKeyMap.get(chId)
-    if (!keys) {
-      const k = normalizeKey(chId)
-      if (!k) continue
-      keys = new Set([k])
-    }
-    for (const k of keys) {
-      if (!wantedKeys.has(k)) continue
-      let arr = byKey.get(k)
-      if (!arr) { arr = []; byKey.set(k, arr) }
-      arr.push(m[0])
-      break // 一个 programme 只归到一个目标频道，避免重复
+    if (cm) visit(decodeXml(cm[1]), m[1], m[0])
+  }
+}
+
+// 只保留频道索引和有节目的 id。最后再配对，兼容 <channel> 出现在 <programme> 后面的源。
+export function createEpgIndex(now = Date.now()) {
+  const keyMap = new Map()
+  const regions = new Map()
+  let countryInLang
+  const ids = new Set()
+  const currentIds = new Set()
+  let channelCount = 0
+  return {
+    add(xml) {
+      channelCount += xml.match(/<channel\b/g)?.length || 0
+      countryInLang ??= /<tv\b[^>]*generator-info-name="epg\.pw"/i.test(xml)
+      buildChannelKeyMap(xml, keyMap, regions, countryInLang)
+      visitProgrammes(xml, (id, attrs) => {
+        // 长 id 的子串可能连带保留整段 XML，首次存入索引时单独复制。
+        if (!ids.has(id)) ids.add(Buffer.from(id).toString())
+        if (!currentIds.has(id) && parseXmltvTime(STOP_ATTR_RE.exec(attrs)?.[1]) > now) {
+          currentIds.add(Buffer.from(id).toString())
+        }
+      })
+      if (ids.size > 100000 || channelCount > 100000) throw new Error('单个 EPG 源超过 10 万个频道')
+    },
+    finish() {
+      // 优先沿用 <channel> 的声明顺序。只有节目没有频道定义时仍可按 id 匹配。
+      for (const id of ids) {
+        if (!keyMap.has(id)) {
+          keyMap.set(id, [normalizeKey(id)])
+          const region = regionFromId(id)
+          if (region) regions.set(id, region)
+        }
+      }
+      const channels = new Map()
+      const current = new Map()
+      for (const [id, names] of keyMap) {
+        if (!ids.has(id)) continue
+        const keys = [...names].filter(Boolean)
+        channels.set(id, keys)
+        if (currentIds.has(id)) current.set(id, keys)
+      }
+      return { channelCount, channels, current, regions }
     }
   }
+}
+
+// 全球表里同名频道可能对应多套地区排期。只取一个 id，优先还有节目的、再优先 id
+// 本身匹配的，同等条件按上游声明顺序。一个 id 也只归到一个目标，避免别名重复写入。
+export function matchProgrammeKeys({ channels, current, regions }, wantedKeys, allow) {
+  const selected = new Map()
+  for (const [id, keys] of channels) {
+    const key = keys.find(k => wantedKeys.has(k) && (!allow || allow(k, regions.get(id))))
+    if (!key) continue
+    const rank = (current.has(id) ? 2 : 0) + (normalizeKey(id) === key ? 1 : 0)
+    if (!selected.has(key) || selected.get(key).rank < rank) selected.set(key, { id, rank })
+  }
+  const matches = new Map()
+  for (const [key, { id }] of selected) matches.set(id, key)
+  return matches
+}
+
+export function parseProgrammes(xml, wantedKeys) {
+  const index = createEpgIndex()
+  index.add(xml)
+  const matches = matchProgrammeKeys(index.finish(), wantedKeys)
+  const byKey = new Map()
+  visitProgrammes(xml, (id, attrs, block) => {
+    const key = matches.get(id)
+    if (!key) return
+    if (!byKey.has(key)) byKey.set(key, [])
+    byKey.get(key).push(block)
+  })
   return byKey
 }
 
@@ -92,18 +151,9 @@ export function stripNoticeDesc(block) {
 // 源里「还有没播完的节目」的频道：频道 id → 它的归一 key（display-name 与 id 本身，与配对一致）。
 // 判断一个源此刻是否真能替某频道出节目单；只剩过期缓存的源不算，免得拿旧节目单占着频道。
 export function channelsWithCurrentProgrammes(xml, now = Date.now()) {
-  const idKeyMap = buildChannelKeyMap(xml)
-  const channels = new Map()
-  PROG_RE.lastIndex = 0
-  let m
-  while ((m = PROG_RE.exec(xml)) !== null) {
-    if (!(parseXmltvTime(STOP_ATTR_RE.exec(m[1])?.[1]) > now)) continue
-    const cm = CH_ATTR_RE.exec(m[1])
-    if (!cm) continue
-    const chId = decodeXml(cm[1])
-    if (!channels.has(chId)) channels.set(chId, [...(idKeyMap.get(chId) || [normalizeKey(chId)])].filter(Boolean))
-  }
-  return channels
+  const index = createEpgIndex(now)
+  index.add(xml)
+  return index.finish().current
 }
 
 export function channelKeysWithCurrentProgrammes(xml, now = Date.now()) {

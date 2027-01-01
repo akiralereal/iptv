@@ -5,7 +5,8 @@ import { getExtractorManager, getModuleConfig } from "./extractorManager.js"
 import { appendFile, appendFileSync, copyFileSync, renameFileSync, writeFile, writeFileSync } from "./fileUtil.js"
 import { pastShanghaiDays, updatePlaybackData } from "./playback.js"
 import { createEpgHistory } from "./epgHistory.js"
-import { aggregateExternalEpg, loadEpgConfig, loadOverrideKeys } from "./epgAggregator.js"
+import { aggregateExternalEpg, epgChannelId, loadEpgConfig, loadOverrideKeys } from "./epgAggregator.js"
+import { playlistEpgRegions } from "./epgPlaylistRegions.js"
 import { appendModuleEpg } from "./moduleEpg.js"
 import { normalizeKey, logoMatchName, rememberEpgSources } from "./channelNormalize.js"
 import { ensureLogoIndex, resolveLibraryLogo } from "./logoLibrary.js"
@@ -13,7 +14,7 @@ import { renderOpts, needsOpts } from "./channelOpts.js"
 import { createCatchupRenderer, HEADER_CATCHUP, renderCatchupAttrs } from "./channelCatchup.js"
 import { hasReplaceToken } from "./replaceToken.js"
 import { catchupForProxyEntry, claimsRef as claimsCustomProxyRef } from "./customSourceProxy.js"
-import { refreshToken as enableTokenRefresh, host, pass, enableMigu, externalLogoBase, enableLogoCache, cctvLogoStyle } from "../config.js"
+import { refreshToken as enableTokenRefresh, host, pass, enableMigu, enableEpgAggregation, externalLogoBase, enableLogoCache, cctvLogoStyle } from "../config.js"
 import { cachedLogoFiles, finishLogoCache, hostedLogoUrl, prefetchLogos } from "./logoCache.js"
 import { packBackedLogoUrl, packLogoUrl } from "./logoPack.js"
 import refreshToken from "./refreshToken.js"
@@ -427,9 +428,16 @@ async function updateTV(hours, options = {}) {
   const moduleEpgChannels = []
   // 用户勾了「优先于官方节目单」的外部源此刻有节目的频道：咪咕与模块节目单让出来，由外部聚合写
   let epgOverrideKeys = new Set()
-  if (!regenerateOnly) {
+  let playlistRegions
+  if (!regenerateOnly && enableEpgAggregation) {
     try {
-      epgOverrideKeys = await loadOverrideKeys({ runStartedAt: start })
+      const config = loadEpgConfig()
+      const active = config.enabled ? config.sources.filter(s => s?.url && s.enabled !== false) : []
+      const hasOverrides = active.some(s => s.overrideOfficial === true)
+      if (hasOverrides || active.some(s => s.regions !== undefined)) {
+        playlistRegions = playlistEpgRegions(datas, includeExternalInPlaylists)
+      }
+      if (hasOverrides) epgOverrideKeys = await loadOverrideKeys({ runStartedAt: start, playlistRegions })
     } catch (e) {
       printYellow(`「优先于官方节目单」的外部源读取失败，这些频道照常用官方节目单: ${e.message}`)
     }
@@ -524,7 +532,8 @@ async function updateTV(hours, options = {}) {
         || (!isExternal && !isBuiltIn && !isExtractor)
 
       // regenerateOnly模式下跳过playback更新（仅更新播放列表）
-      if (wantsPlayback && !regenerateOnly && !epgOverrideKeys.has(normalizeKey(channelItem.name))) {
+      const overridden = epgOverrideKeys.size > 0 && epgOverrideKeys.has(normalizeKey(epgChannelId(channelItem.name)))
+      if (wantsPlayback && !regenerateOnly && !overridden) {
         // 单个频道的节目单抓不到，不该让整轮更新崩掉——这条链上（getPlaybackData →
         // updatePlaybackData → 这里）原本一个 try 都没有，节目单接口一次瞬时故障就会
         // 在第一个频道处抛出，其余一百多个频道的节目单一个都抓不到，本轮所有源的
@@ -625,7 +634,7 @@ async function updateTV(hours, options = {}) {
     // EPG 聚合（issue #38）：为仍未覆盖的频道，从外部 XMLTV 源补节目单。失败不影响基础节目单。
     try {
       // 外部源每轮都重新下载；runStartedAt 让上面预取过的「优先于官方节目单」源本轮不再下第二次
-      await aggregateExternalEpg(playbackFile, playlistChannelNames, epgCoveredKeys, { overrideKeys: epgOverrideKeys, runStartedAt: start, sourceById })
+      await aggregateExternalEpg(playbackFile, playlistChannelNames, epgCoveredKeys, { overrideKeys: epgOverrideKeys, runStartedAt: start, sourceById, playlistRegions })
     } catch (e) {
       printYellow(`EPG 聚合失败（不影响基础节目单）: ${e.message}`)
     }

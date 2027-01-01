@@ -67,6 +67,9 @@ function parseM3uContent(content) {
     const name = extractExtinfName(line)
     const attributes = line.slice(0, line.length - name.length)
     const radio = radioAttribute(attributes)
+    // 仅供外部 EPG 地区筛选，不改写播放列表使用的频道 ID。
+    const tvgCountry = attributes.match(/\btvg-country=["']([a-z]{2})["']/i)?.[1]
+      || attributes.match(/\btvg-id=["'][^"']+\.([a-z]{2})(?:@[^"']+)?["']/i)?.[1]
     // 源自带的回看模板 / 天数：不收下就只能继承订阅头的咪咕模板，回看静默失效（issue #190）
     const catchup = resolveCatchup(headerCatchup, line)
 
@@ -77,6 +80,7 @@ function parseM3uContent(content) {
     if (url && name) {
       channels.push({
         name,
+        ...(tvgCountry ? { tvgCountry } : {}),
         group: groupMatch ? groupMatch[1] : '未分组',
         logo: logoMatch ? logoMatch[1] : '',
         url: url,
@@ -1345,6 +1349,7 @@ class ExternalSourceManager {
             url: ch.url,
             logo: ch.logo || "",
             groupTitle: group,
+            ...(ch.tvgCountry ? { tvgCountry: ch.tvgCountry } : {}),
             ...(ch.radio === true ? { radio: true } : {}),
             sourceId: source.id ? `ext:${source.id}` : undefined,  // 源归属（issue #29/#68）
             ...(builtInSubscription ? { builtInSubscription: true } : {}),

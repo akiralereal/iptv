@@ -6,6 +6,8 @@
       "url": "https://example.com/epg.xml.gz",
       "enabled": true,
       "format": "auto",
+      "regions": ["mainland", "hmt", "overseas"],
+      "overrideOfficial": false,
       "priority": 10
     }
   ]

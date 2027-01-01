@@ -59,6 +59,7 @@ export async function appendModuleEpg(playbackBakPath, channels, coveredKeys, {
     const rawKey = normalizeKey(name)
     const normKey = canonicalKey(rawKey)
     if (key == null || !normKey || covered.has(normKey) || skipKeys.has(normKey) || skipKeys.has(rawKey)) return
+    if (skipKeys.size && skipKeys.has(normalizeKey(epgChannelId(name)))) return
     let group = groups.get(normKey)
     if (!group) {
       group = { normKey, names: new Set(), candidates: [] }

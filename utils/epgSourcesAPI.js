@@ -4,6 +4,7 @@
 // 复用 epgAggregator 的 loadEpgConfig / saveEpgConfig 保证读写一致。
 
 import { loadEpgConfig, saveEpgConfig, BUILT_IN_EPG_SOURCES, LEGACY_EPG_SOURCE_URLS } from "./epgAggregator.js"
+import { validateEpgRegions } from './epgRegions.js'
 import { listModules } from "../extractors/registry.js"
 
 function trimStr(v) {
@@ -81,6 +82,7 @@ export function addEpgSourceAPI(source = {}) {
       enabled: source.enabled !== false,
       format: trimStr(source.format) || 'auto',
       priority: clampInt(source.priority, 10, 0, 9999),
+      regions: validateEpgRegions(source.regions),
       // 勾上后，这个源此刻有节目的频道优先用它，咪咕与各模块官方节目单让出来
       overrideOfficial: source.overrideOfficial === true,
       lastUpdated: null,
@@ -112,6 +114,7 @@ export function updateEpgSourceAPI(index, fields = {}) {
       if (!isHttpUrl(u)) return { success: false, message: '请填写合法的 http(s) 地址' }
       s.url = u
     }
+    if (fields.regions !== undefined) s.regions = validateEpgRegions(fields.regions)
     if (fields.enabled !== undefined) s.enabled = !!fields.enabled
     if (fields.format !== undefined) s.format = trimStr(fields.format) || 'auto'
     if (fields.priority !== undefined) s.priority = clampInt(fields.priority, 10, 0, 9999)

@@ -13,23 +13,18 @@
 //     咪咕与模块节目单让出来（loadOverrideKeys），由它来写。
 //   - 坏源/超时自动跳过并沿用上次缓存，绝不拖垮基础节目单。
 
-import fetch from 'node-fetch'
-import { gunzipSync, gzipSync } from 'node:zlib'
-import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs'
-import { appendFileSync, writeJsonFileSync } from './fileUtil.js'
+import { refreshEpgCache, indexCachedEpg, appendSelectedEpg } from './epgStream.js'
+import { existsSync, readFileSync, mkdirSync, unlinkSync } from 'node:fs'
+import { writeJsonFileSync } from './fileUtil.js'
 import { dataPath } from './paths.js'
 import { normalizeKey, normalizeTvgName } from './channelNormalize.js'
-import { channelsWithCurrentProgrammes, parseProgrammes, rewriteChannel, stripNoticeDesc, escapeXml } from './epgParse.js'
+import { epgRegionFilter } from './epgRegions.js'
+import { matchProgrammeKeys } from './epgParse.js'
 import { enableEpgAggregation, enableTvgNormalize } from '../config.js'
 import { printGreen, printRed, printYellow, printBlue } from './colorOut.js'
 
 const EPG_SOURCES_PATH = dataPath('epg-sources.json')
 const EPG_CACHE_DIR = dataPath('epg-cache')
-
-// 下载超时（毫秒）。EPG 文件通常几 MB，给足时间避免误判失败。
-const DOWNLOAD_TIMEOUT = 60000
-// 解压后体积上限，超过则跳过该源，避免超大 XMLTV 撑爆内存。
-const MAX_XML_BYTES = 150 * 1024 * 1024
 
 /**
  * 内置默认外部 EPG 源：现在一个都没有。
@@ -114,19 +109,6 @@ function cacheFileFor(source, index) {
   return dataPath(`epg-cache/${safe}_${index}.xml`)
 }
 
-// 缓存按 gzip 落盘：一份覆盖全国地方台的 XMLTV 解压后有十几 MB，原样堆在数据目录里
-// 对 NAS 用户是白占的空间（压缩后约 1/13），而每轮只在真正解析时才解压一次，代价可忽略。
-// 老部署里已有的明文缓存不作废：读取时按 gzip magic 判定，明文照样能用。issue #124
-function writeCachedXml(cachePath, xml) {
-  writeFileSync(cachePath, gzipSync(Buffer.from(xml, 'utf-8')))
-}
-
-function readCachedXml(cachePath) {
-  const buf = readFileSync(cachePath)
-  const isGz = buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b
-  return (isGz ? gunzipSync(buf) : buf).toString('utf-8')
-}
-
 // 外部源的处理顺序：勾了「优先于官方节目单」的在前，其余按 priority（数字小的先）。
 // 缓存文件名带这个顺序里的序号，覆盖预取（loadOverrideKeys）与正式聚合必须共用这一个顺序。
 function orderedSources(config) {
@@ -148,46 +130,30 @@ function isDue(source, runStartedAt) {
   return last < runStartedAt
 }
 
-// 下载并按需 gunzip，返回 XML 文本
-async function downloadXml(source) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT)
-  try {
-    const res = await fetch(source.url, { signal: controller.signal })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const buf = Buffer.from(await res.arrayBuffer())
-    // 以 gzip magic(1f 8b) 为准判断是否需解压：URL 后缀 / format 仅作提示。
-    // 不少服务器会对 .gz 做传输层解压，此时 body 已是明文、无 magic，按 magic 判断可避免误解压。
-    const isGz = buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b
-    const xmlBuf = isGz ? gunzipSync(buf) : buf
-    if (xmlBuf.length > MAX_XML_BYTES) {
-      throw new Error(`解压后体积过大(${Math.round(xmlBuf.length / 1048576)}MB)，已跳过`)
-    }
-    return xmlBuf.toString('utf-8')
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-// 保证本地有可用的原始 XML 缓存：本轮还没下过就下载刷新，失败则沿用上次缓存。返回是否有缓存可用。
-async function ensureRawXml(source, cachePath, runStartedAt) {
+// 刷新时顺带建立索引，失败才回读旧文件。
+async function sourceIndex(source, cachePath, runStartedAt, now) {
   const haveCache = existsSync(cachePath)
-  if (haveCache && !isDue(source, runStartedAt)) return true
-  try {
-    const xml = await downloadXml(source)
-    writeCachedXml(cachePath, xml)
-    source.lastUpdated = new Date().toISOString()
-    source.lastStatus = 'ok'
-    printGreen(`EPG 源「${source.name}」下载成功`)
-    return true
-  } catch (e) {
-    source.lastStatus = `失败: ${e.message}`
-    if (haveCache) {
+  if (!haveCache || isDue(source, runStartedAt)) {
+    try {
+      const index = await refreshEpgCache(source.url, cachePath, now)
+      source.lastUpdated = new Date().toISOString()
+      source.lastStatus = 'ok'
+      printGreen(`EPG 源「${source.name}」下载成功`)
+      return index
+    } catch (e) {
+      source.lastStatus = `失败: ${e.message}`
+      if (!haveCache) {
+        printRed(`EPG 源「${source.name}」下载失败且无缓存，跳过: ${e.message}`)
+        return null
+      }
       printYellow(`EPG 源「${source.name}」刷新失败，沿用上次缓存: ${e.message}`)
-      return true
     }
-    printRed(`EPG 源「${source.name}」下载失败且无缓存，跳过: ${e.message}`)
-    return false
+  }
+  try {
+    return await indexCachedEpg(cachePath, now)
+  } catch (e) {
+    source.lastStatus = `缓存读取失败: ${e.message}`
+    return null
   }
 }
 
@@ -198,11 +164,11 @@ async function ensureRawXml(source, cachePath, runStartedAt) {
  * @param {string} playbackBakPath  - 正在写入的 playback.xml.bak 路径
  * @param {string[]} playlistChannelNames - 播放列表中实际写入的频道原始名（含咪咕/外部/内置）
  * @param {Set<string>} coveredKeys - 已由咪咕给到 EPG 的频道归一 key（这些频道不再被外部覆盖）
- * @param {{now?: number, overrideKeys?: Set<string>, runStartedAt?: number, sourceById?: Map<string,string>}} [opts] overrideKeys：loadOverrideKeys 让官方节目单让出来的频道；
+ * @param {{now?: number, overrideKeys?: Set<string>, runStartedAt?: number, sourceById?: Map<string,string>, playlistRegions?: Map<string,string>}} [opts] overrideKeys：loadOverrideKeys 让官方节目单让出来的频道；
  *   runStartedAt：本轮完整更新开始的时间，在它之前下载的源本轮重新下载（不传按此刻算，即全部重下）
  * @returns {Promise<{appended:number, unmatched?:number, skipped?:string}>}
  */
-async function aggregateExternalEpg(playbackBakPath, playlistChannelNames, coveredKeys, { now = Date.now(), overrideKeys = null, runStartedAt = Date.now(), sourceById } = {}) {
+async function aggregateExternalEpg(playbackBakPath, playlistChannelNames, coveredKeys, { now = Date.now(), overrideKeys = null, runStartedAt = Date.now(), sourceById, playlistRegions } = {}) {
   if (!enableEpgAggregation) return { appended: 0, skipped: 'disabled-config' }
 
   const config = loadEpgConfig()
@@ -219,7 +185,7 @@ async function aggregateExternalEpg(playbackBakPath, playlistChannelNames, cover
   for (const name of playlistChannelNames) {
     const outputId = epgChannelId(name)
     const k = normalizeKey(outputId)
-    if (!k || coveredKeys.has(k) || coveredKeys.has(normalizeKey(name)) || pending.has(k)) continue
+    if (!k || sourceById?.has(outputId) || coveredKeys.has(k) || coveredKeys.has(normalizeKey(name)) || pending.has(k)) continue
     pending.set(k, outputId)
   }
   if (pending.size === 0) {
@@ -235,44 +201,37 @@ async function aggregateExternalEpg(playbackBakPath, playlistChannelNames, cover
     const source = sources[i]
     const cachePath = cacheFileFor(source, i)
 
-    const ok = await ensureRawXml(source, cachePath, runStartedAt)
-    if (!ok) { source.matchedCount = 0; continue }
-
-    let xml
-    try {
-      xml = readCachedXml(cachePath)
-    } catch (e) {
-      source.lastStatus = `缓存读取失败: ${e.message}`
-      continue
-    }
-
-    const byKey = parseProgrammes(xml, new Set(pending.keys()))
-    source.channelCount = (xml.match(/<channel\b/g) || []).length
+    const index = await sourceIndex(source, cachePath, runStartedAt, now)
+    source.matchedCount = 0
+    if (!index) continue
+    source.channelCount = index.channelCount
     // 官方为勾了「优先于官方节目单」的源让出来的频道，只让此刻还有没播完节目的那个源写——和
     // loadOverrideKeys 让出频道的依据一致；某个勾了的源对它停更了，留给后面的源补，不拿过期节目单占着。
     // 官方本来就没有的频道不受影响，勾不勾都照常补（节目没写 stop 的源也一样）
-    const currentKeys = source.overrideOfficial === true
-      ? new Set([...channelsWithCurrentProgrammes(xml, now).values()].flat())
-      : null
-
-    let matched = 0
-    for (const [k, outputId] of pending) {
-      const blocks = byKey.get(k)
-      if (!blocks || blocks.length === 0) continue
-      if (currentKeys && overrideKeys?.has(k) && !currentKeys.has(k)) continue
-      let out = `    <channel id="${escapeXml(outputId)}">\n` +
-        `        <display-name lang="zh">${escapeXml(outputId)}</display-name>\n` +
-        `    </channel>\n`
-      for (const b of blocks) out += rewriteChannel(stripNoticeDesc(b), outputId) + '\n'
-      appendFileSync(playbackBakPath, out)
+    const outputs = new Map()
+    const matchedKeys = new Set()
+    for (const [id, key] of matchProgrammeKeys(index, pending, epgRegionFilter(source, playlistRegions))) {
+      if (source.overrideOfficial === true && overrideKeys?.has(key) && !index.current.has(id)) continue
+      outputs.set(id, pending.get(key))
+      matchedKeys.add(key)
+    }
+    if (outputs.size === 0) continue
+    try {
+      await appendSelectedEpg(cachePath, playbackBakPath, outputs)
+    } catch (e) {
+      source.lastStatus = `节目单写入失败: ${e.message}`
+      printRed(`EPG 源「${source.name}」${source.lastStatus}`)
+      continue
+    }
+    for (const k of matchedKeys) {
+      const outputId = pending.get(k)
       const name = String(source.name || '').trim()
       sourceById?.set(outputId, name && !name.includes('://') ? `外部 EPG · ${name}` : '外部 EPG')
       pending.delete(k) // 该频道已补齐，后续低优先级源不再覆盖
-      matched++
       appended++
     }
-    source.matchedCount = matched
-    if (matched > 0) printGreen(`EPG 源「${source.name}」补充 ${matched} 个频道节目单`)
+    source.matchedCount = matchedKeys.size
+    printGreen(`EPG 源「${source.name}」补充 ${matchedKeys.size} 个频道节目单`)
   }
 
   saveRunStates(config)
@@ -288,10 +247,10 @@ async function aggregateExternalEpg(playbackBakPath, playlistChannelNames, cover
  * 自动让回内置节目单，不会像当年的 erw 那样拿过期缓存占着频道。
  * 顺带完成这些源的下载与缓存，正式聚合时不再重复下载。
  *
- * @param {{now?: number, runStartedAt?: number}} [opts] runStartedAt 同 aggregateExternalEpg，两处要传同一个值
+ * @param {{now?: number, runStartedAt?: number, playlistRegions?: Map<string,string>}} [opts] runStartedAt 同 aggregateExternalEpg，两处要传同一个值
  * @returns {Promise<Set<string>>}
  */
-async function loadOverrideKeys({ now = Date.now(), runStartedAt = Date.now() } = {}) {
+async function loadOverrideKeys({ now = Date.now(), runStartedAt = Date.now(), playlistRegions } = {}) {
   const keys = new Set()
   if (!enableEpgAggregation) return keys
   const config = loadEpgConfig()
@@ -300,26 +259,31 @@ async function loadOverrideKeys({ now = Date.now(), runStartedAt = Date.now() } 
   if (!sources.some(s => s.overrideOfficial === true)) return keys
 
   ensureCacheDir()
-  let channelCount = 0
   for (let i = 0; i < sources.length; i++) {
     const source = sources[i]
     if (source.overrideOfficial !== true) continue
     const cachePath = cacheFileFor(source, i)
-    if (!(await ensureRawXml(source, cachePath, runStartedAt))) continue
-    try {
-      const channels = channelsWithCurrentProgrammes(readCachedXml(cachePath), now)
-      channelCount += channels.size
-      for (const channelKeys of channels.values()) for (const k of channelKeys) keys.add(k)
-    } catch (e) {
-      source.lastStatus = `缓存读取失败: ${e.message}`
+    const index = await sourceIndex(source, cachePath, runStartedAt, now)
+    if (!index) continue
+    source.channelCount = index.channelCount
+    // 预取和写出必须用同一套地区、别名和同名台选择规则，避免官方让出后外部源又被过滤。
+    const allow = epgRegionFilter(source, playlistRegions)
+    if (playlistRegions) {
+      for (const [id, key] of matchProgrammeKeys(index, playlistRegions, allow)) {
+        if (index.current.has(id)) keys.add(key)
+      }
+    } else {
+      for (const [id, names] of index.current) {
+        for (const key of names) if (allow(key, index.regions.get(id))) keys.add(key)
+      }
     }
   }
   saveRunStates(config)
-  if (channelCount) printBlue(`EPG：「优先于官方节目单」的外部源当前有 ${channelCount} 个频道的节目，播放列表里的这些频道改用它们`)
+  if (keys.size) printBlue(`EPG：「优先于官方节目单」的外部源匹配到 ${keys.size} 个有节目的频道`)
   return keys
 }
 
-// 聚合收尾保存：不整份写回进入时的旧配置——聚合窗口长达分钟级（逐源下载，单源超时 60s），
+// 聚合收尾保存：不整份写回进入时的旧配置——聚合窗口长达分钟级（逐源下载），
 // 期间配置可能已被后台「EPG 源管理」编辑或配置导入（issue #99）改写，整份写回会把新配置
 // 静默还原。改为重读磁盘最新配置，按源 url 对齐、只合并本轮产生的运行状态字段再保存；
 // url 已不在新配置里的源（本轮跑动期间被删除）直接丢弃其状态。

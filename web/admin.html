@@ -3639,6 +3639,11 @@
         #epgSourceList [style*="#ff4d4f"] { color: var(--ui-danger) !important; }
         #epgSourceList [style*="#d46b08"] { color: var(--ui-warning) !important; }
         #epgSourceList input[type="number"], #userList select { min-height: 32px; padding-block: 5px; font-size: 12px; background-color: var(--ui-surface); }
+        .epg-regions { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; color:var(--ui-text-secondary); font-size:13px; }
+        .epg-regions > span { color:var(--ui-subtle); font-size:12px; }
+        .epg-regions label { display:inline-flex; align-items:center; gap:5px; cursor:pointer; min-height:28px; white-space:nowrap; }
+        .epg-regions input[type="checkbox"] { margin:0; }
+        #epgSourceList .epg-regions { margin:8px 0; }
         #epgSourceList input[type="checkbox"], #userList input[type="checkbox"] { flex-shrink: 0; }
 
         .content-switches {
@@ -4722,9 +4727,13 @@
                     <label style="display:block; font-size:12px; color:var(--ui-subtle); margin-bottom:6px;">优先级（数字小的优先）</label>
                     <input type="number" id="epgNewPriority" value="10" style="width:100%;">
                 </div>
+                <div>
+                    <div id="epgNewRegions" class="epg-regions" role="group" aria-label="适用地区"></div>
+                    <div class="system-config-hint" style="margin:4px 0 0;">可多选。只选部分地区时，无法判断地区的频道会跳过。</div>
+                </div>
                 <label style="display:flex; align-items:flex-start; gap:8px; font-size:13px; color:var(--ui-text-secondary); cursor:pointer;">
                     <input type="checkbox" id="epgNewOverride" style="margin-top:3px;">
-                    <span>优先于官方节目单<br><span style="font-size:12px; color:var(--ui-subtle);">勾上后，这个源当前有节目的频道优先用它，咪咕和各模块的官方节目单让出来；不勾只补官方没有的频道。</span></span>
+                    <span>优先于官方节目单<br><span style="font-size:12px; color:var(--ui-subtle);">默认优先使用咪咕和各模块的官方节目单。勾选后，仅在所选地区内优先使用这个源当前有效的节目单。</span></span>
                 </label>
             </div>
             <div class="modal-actions form-modal-actions">
@@ -5246,7 +5255,8 @@
                             <div style="font-size:16px; font-weight:600; color:var(--ui-text);">EPG 节目单源（聚合）</div>
                             <div class="system-config-hint">把外部 XMLTV 源的节目单归一后合并进 <code>/playback.xml</code>，给咪咕和各模块官方节目单都没覆盖的频道补节目单。<ol class="hint-list">
                         <li>默认已开启，但不带内置外部源；需要更广覆盖时点「＋ 添加 EPG 源」自己加。</li>
-                        <li>勾了「优先于官方节目单」的源，对它当前有节目的频道会覆盖咪咕和各模块的官方节目单；源停更只剩旧数据时自动让回官方。</li>
+                        <li>默认优先用咪咕和各模块的官方节目单，外部源只补缺失的频道。勾选「优先于官方节目单」后，仅在所选地区内覆盖，源停更只剩旧数据时自动让回官方。</li>
+                        <li>每个源可单独选择适用地区。全选时包含地区不明的频道，只选部分地区时会跳过这些频道。</li>
                         <li>每轮节目单更新都会重新下载各源（间隔见「系统配置 → 节目单更新间隔」，另外每天 0:10 补一次）。</li>
                         <li>改动即时保存、无需重启，下次更新生效（或点「立即刷新并应用」）。</li>
                     </ol></div>
@@ -8067,6 +8077,38 @@
                 epgLegacyHint(s);
         }
 
+        const epgRegionOptions = [['mainland', '中国大陆'], ['hmt', '港澳台'], ['overseas', '海外']];
+
+        function epgRegionInputs(regions, index) {
+            const change = index == null ? '' : ` onchange="changeEpgRegions(${index}, this)"`;
+            return '<span>适用地区</span>' + epgRegionOptions.map(([code, label]) =>
+                `<label><input type="checkbox" value="${code}" ${regions === undefined || (Array.isArray(regions) && regions.includes(code)) ? 'checked' : ''}${change}>${label}</label>`
+            ).join('');
+        }
+
+        function checkedEpgRegions(box) {
+            return Array.from(box.querySelectorAll('input:checked'), cb => cb.value);
+        }
+
+        async function changeEpgRegions(index, input) {
+            const box = input.closest('.epg-regions');
+            const regions = checkedEpgRegions(box);
+            if (!regions.length) {
+                input.checked = true;
+                showStatus('请至少选择一个适用地区。如需停用，请取消勾选源名称。', 'error');
+                return;
+            }
+            box.querySelectorAll('input').forEach(cb => cb.disabled = true);
+            try {
+                await updateEpgSource(index, { regions });
+            } catch (e) {
+                showStatus('地区保存失败，请重试', 'error');
+                renderEpgSources();
+            } finally {
+                box.querySelectorAll('input').forEach(cb => cb.disabled = false);
+            }
+        }
+
         function renderEpgSources() {
             renderAlerts();   // EPG 源的失败 / 停用老源提醒
             renderOfficialEpgModules();
@@ -8091,6 +8133,7 @@
                     </div>
                     <div style="font-size:12px; color:var(--ui-subtle); word-break:break-all; margin:4px 0;">${escapeHtml(s.url || '')}</div>
                     <div style="font-size:12px; margin-bottom:6px;">${epgStatusHtml(s)}</div>
+                    <div class="epg-regions" role="group" aria-label="${escapeHtml(s.name || '未命名')} 适用地区">${epgRegionInputs(s.regions, i)}</div>
                     <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center; font-size:12px; color:var(--ui-subtle);">
                         <span>优先级 <input type="number" value="${s.priority != null ? s.priority : 10}" style="width:64px;" onchange="updateEpgSource(${i}, { priority: this.value })"></span>
                         <label title="勾上后，这个源当前有节目的频道优先用它，咪咕和各模块的官方节目单让出来；源停更只剩旧数据时自动让回官方" style="display:flex; align-items:center; gap:4px;">
@@ -8119,12 +8162,19 @@
             document.getElementById('epgNewName').value = '';
             document.getElementById('epgNewUrl').value = '';
             document.getElementById('epgNewPriority').value = '10';
+            document.getElementById('epgNewRegions').innerHTML = epgRegionInputs();
             document.getElementById('epgNewOverride').checked = false;
             openFormModal('epgModal', 'epgNewName');
         }
 
         async function addEpgSource() {
+            const regions = checkedEpgRegions(document.getElementById('epgNewRegions'));
+            if (!regions.length) {
+                showStatus('请至少选择一个适用地区', 'error');
+                return;
+            }
             const source = {
+                regions,
                 name: document.getElementById('epgNewName').value,
                 url: document.getElementById('epgNewUrl').value,
                 priority: document.getElementById('epgNewPriority').value,

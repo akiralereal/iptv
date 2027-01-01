@@ -21,6 +21,7 @@ import { acceptsGzip, createGzipFileCache } from "./utils/gzipResponse.js";
 import { cachedLogoFile } from "./utils/logoCache.js";
 import { packLogoFile } from "./utils/logoPack.js";
 import { getExtractorManager, getModuleConfig } from "./utils/extractorManager.js";
+import { getStartupProgress } from "./utils/startupProgress.js";
 import { getExtractorsAPI, youtubeSubscriptionAPI, startModuleLoginAPI, pollModuleLoginAPI, setExtractorEnabledAPI,
   updateExtractorConfigAPI, runExtractorNowAPI, setContentFlagAPI, setExtractorsEnabledAPI, startBrowserLoginAPI,
   getBrowserLoginStatusAPI, checkBrowserLoginAPI, cancelBrowserLoginAPI,
@@ -274,6 +275,8 @@ const pendingSubscriptions = new Set(
   ['interface.txt', 'interfaceTXT.txt', 'playback.xml'].map(dataPath).filter(file => !existsSync(file))
 )
 let initializationLogged = false
+// 订阅文件还没生成 = 新部署的首次更新：记进度给后台空白页显示（utils/startupProgress.js）
+if (pendingSubscriptions.size) getStartupProgress().start()
 
 // 未带访问密码时给浏览器看的 403 提示页（utils/accessDeniedPage.js）
 function sendAccessDenied(res, formats) {
@@ -653,6 +656,13 @@ async function handleRequest(req, res) {
       const result = await getAlertsAPI()
       res.writeHead(result.success ? 200 : 500, { 'Content-Type': 'application/json;charset=UTF-8' });
       res.end(JSON.stringify(result));
+      return
+    }
+
+    // 首次更新进度：新部署第一轮没跑完时后台「我的频道」是空的，靠它显示一行进度（utils/startupProgress.js）
+    if (routePath === '/api/startup-progress' && method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json;charset=UTF-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ success: true, data: getStartupProgress().snapshot() }));
       return
     }
 
@@ -2060,6 +2070,7 @@ server.listen(port, async () => {
   } finally {
     // 更新失败或跳过也要结束初始化，避免一直掩盖缺文件的问题。
     pendingSubscriptions.clear()
+    getStartupProgress().finish()
   }
 
   void refreshBuiltInSourcesAfterStartup()

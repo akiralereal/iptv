@@ -13369,6 +13369,53 @@ if(success){
             renderGroupLists();
             renderGroupDetail();
             updateMyChannelTotal();
+            checkStartupProgress();
+        }
+
+        // ========== 首次更新进度（服务端 utils/startupProgress.js） ==========
+        // 新部署第一轮更新没跑完时这页是空的，用户分不清是在跑还是卡死。页面一个频道都没有时
+        // 拉 /api/startup-progress，在右侧空白处显示一行进度；多数模块都失败时再提示检查容器网络。
+        // 首次更新结束就重新加载一次频道并停止轮询；已经有频道的页面不会发这个请求。
+        let startupProgress = null;
+        let startupProgressTimer = null;
+        let startupProgressBusy = false;
+        let startupProgressSettled = false;
+
+        function startupProgressMarkup() {
+            if (!startupProgress || !startupProgress.text) return '';
+            return `<div style="text-align: center; padding: 40px 24px; color: var(--ui-text); font-size: 14px; line-height: 1.8;">
+                <div>${escapeHtml(startupProgress.text)}</div>
+                ${startupProgress.hint ? `<div style="color: var(--ui-warning); font-size: 13px;">${escapeHtml(startupProgress.hint)}</div>` : ''}
+            </div>`;
+        }
+
+        async function checkStartupProgress() {
+            if (startupProgressSettled || startupProgressBusy || startupProgressTimer) return;
+            if (myPlaylistData.length > 0) return;
+            startupProgressBusy = true;
+            let next = null;
+            try {
+                const res = await fetch(API_PREFIX + '/api/startup-progress');
+                const payload = await res.json();
+                if (payload && payload.success && payload.data) next = payload.data;
+            } catch (e) {
+                console.error('加载首次更新进度失败', e);   // 拉不到就保持上一次的显示
+            }
+            startupProgressBusy = false;
+            if (!next) return;
+            const wasInitializing = !!(startupProgress && startupProgress.initializing);
+            startupProgress = next;
+            if (next.initializing) {
+                startupProgressTimer = setTimeout(() => {
+                    startupProgressTimer = null;
+                    checkStartupProgress();
+                }, 3000);
+            } else {
+                startupProgressSettled = true;
+            }
+            if (myPlaylistData.length === 0 && !isViewingDeleted) renderGroupDetail();
+            // 首次更新刚结束：频道已经生成，重新加载一次
+            if (wasInitializing && !next.initializing) loadMyPlaylist(false);
         }
 
         // 更新"我的频道"标题后的总频道数
@@ -14224,7 +14271,9 @@ if(success){
             } else {
                 // 显示活跃分组
                 if (myPlaylistData.length === 0 || selectedGroupIndex >= myPlaylistData.length) {
-                    container.innerHTML = '<div style="text-align: center; padding: 40px; color: var(--ui-subtle);">请选择左侧分组</div>';
+                    // 一个频道都没有时，新部署的首次更新进度显示在这里（见 checkStartupProgress）
+                    container.innerHTML = (myPlaylistData.length === 0 && startupProgressMarkup())
+                        || '<div style="text-align: center; padding: 40px; color: var(--ui-subtle);">请选择左侧分组</div>';
                     header.style.display = 'none';
                     return;
                 }

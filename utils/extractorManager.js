@@ -23,6 +23,7 @@
  */
 import { existsSync, readFileSync, copyFileSync } from "node:fs"
 import { createHash } from "node:crypto"
+import { getStartupProgress } from "./startupProgress.js"
 import { writeJsonFileSync } from "./fileUtil.js"
 import { dataPath } from "./paths.js"
 import { sanitizeOpts } from "./channelOpts.js"
@@ -1275,6 +1276,11 @@ class ExtractorManager {
     const results = []
     let updated = false
 
+    // 新部署的首次更新：把进度报给后台空白页上那一行（utils/startupProgress.js）。
+    // 只有首次更新期间的第一轮整体抓取才记，单模块刷新和之后的各轮都不碰。
+    const startup = onlyId ? null : getStartupProgress()
+    const reportStartup = !!startup?.beginRound(targets.length)
+
     let cursor = 0
     const runners = Array.from({ length: Math.min(MODULE_CONCURRENCY, targets.length) }, async () => {
       while (cursor < targets.length) {
@@ -1282,6 +1288,9 @@ class ExtractorManager {
         const outcome = await this.#runOne(module)
         if (outcome.success) updated = true
         results.push(outcome)
+        if (reportStartup) {
+          startup.record(outcome.success, outcome.success ? this.#cacheEntry(module.id).health.channelCount : 0, outcome.message)
+        }
       }
     })
     await Promise.all(runners)

@@ -16,7 +16,9 @@ import { join } from 'node:path'
 
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'iptv-ysp-login-alert-'))
 process.env.mdataDir = DATA_DIR
-const { runtime, credentialRejected, LOGIN_LOST_NOTICE, VIP_LOST_NOTICE } = await import('../extractors/yangshipin/runtime.js')
+const {
+  runtime, browserLoginFlow, runLoginKeepalive, shutdown, credentialRejected, LOGIN_LOST_NOTICE, VIP_LOST_NOTICE,
+} = await import('../extractors/yangshipin/runtime.js')
 const { getModule } = await import('../extractors/registry.js')
 
 // 假时钟：每次调用往后走 1 分钟，默认就是「隔开够久的又一次读」
@@ -136,5 +138,96 @@ test('模块把失效记录交给后台提醒中心', () => {
   assert.equal(ysp.credentialRejected({}), '')
 })
 
+// 保留真实的生命周期队列、账号回调和空闲判断，只替换浏览器及官网页面。
+const { browserSession: session, vipBridge: bridge } = runtime
+let closes = 0
+let readInfo = () => vip.account
+session.ensureBrowserNow = async () => {
+  if (!session.running) {
+    session.browser = { connected: true }
+    session.page = {
+      isClosed: () => false,
+      cookies: async () => [{ name: 'vusession', value: 'test' }],
+      evaluate: async () => readInfo(),
+    }
+  }
+  return session.page
+}
+session.closeImpl = async () => { closes++ }
+
+try {
+  reset()
+  remember(vip)
+  const linkedAt = runtime.loginLink.read().linkedAt
+  const [first, second] = await Promise.all([runLoginKeepalive(), runLoginKeepalive()])
+  test('并发保活合并，返回前已关闭空闲浏览器，账号缓存和关联标记保留', () => {
+    assert.equal(first.authenticated, true)
+    assert.equal(first.running, false)
+    assert.deepEqual(first, second)
+    assert.equal(closes, 1)
+    assert.equal(session.running, false)
+    assert.equal(browserLoginFlow.status().authenticated, true)
+    assert.equal(runtime.loginLink.read().linkedAt, linkedAt)
+  })
+
+  readInfo = () => {
+    bridge.starts.set('test', Promise.resolve())
+    return vip.account
+  }
+  await runLoginKeepalive()
+  const browser = session.browser
+  test('保活期间有频道开始起播，保留浏览器', () => {
+    assert.equal(session.running, true)
+    assert.equal(closes, 1)
+  })
+  readInfo = () => vip.account
+  bridge.starts.clear()
+  bridge.streams.set('test', { touched: Date.now() })
+  const playing = await runLoginKeepalive()
+  test('播放中继续保活，不关闭或替换频道使用的浏览器', () => {
+    assert.equal(playing.authenticated, true)
+    assert.equal(session.browser, browser)
+    assert.equal(closes, 1)
+  })
+  bridge.streams.clear()
+
+  await bridge.suspend()
+  assert.deepEqual(await runLoginKeepalive(), { skipped: 'busy' })
+  assert.equal(session.browser, browser)
+  await bridge.resume()
+  readInfo = () => null
+  await runLoginKeepalive()
+  test('登录导入期间跳过，单次读空仍释放浏览器并保留复查机会', () => {
+    assert.equal(closes, 2)
+    assert.equal(runtime.loginLink.read().linkedAt, linkedAt)
+    assert.equal(credentialRejected(), '')
+  })
+  readInfo = () => vip.account
+  const recovered = await runLoginKeepalive()
+  test('下一轮能重新启动并确认账号，完成后再次释放', () => {
+    assert.equal(recovered.authenticated, true)
+    assert.equal(runtime.loginLink.read().linkedAt, linkedAt)
+    assert.equal(closes, 3)
+  })
+
+  // 关闭已开始才收到播放请求：新会话必须排到旧会话退出之后，避免争用同一份登录目录。
+  let warming
+  let oldBrowser
+  session.closeImpl = async browser => {
+    oldBrowser = browser
+    warming = bridge.warm()
+  }
+  await runLoginKeepalive()
+  session.closeImpl = async () => {}
+  const reopened = await warming
+  test('关闭过程中到达的起播请求可以重新打开后台会话', () => {
+    assert.equal(session.running, true)
+    assert.notEqual(reopened, oldBrowser)
+    assert.equal(reopened, session.browser)
+  })
+} finally {
+  await shutdown()
+  rmSync(DATA_DIR, { recursive: true, force: true })
+}
+
 console.log(`\n全部通过：${passed} ✓`)
-process.exit(0)   // runtime.js 的保活定时器已 unref，这里显式退出免得等后台会话

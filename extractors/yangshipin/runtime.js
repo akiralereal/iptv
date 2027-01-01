@@ -23,8 +23,8 @@ const ACCOUNT_STATUS_TTL = 5 * 60_000
 /**
  * 登录态保活。官网 SDK 只在浏览器页面开着时才续期：刷新令牌 48 小时一到就作废，而后台
  * Chromium 会员频道停播 3 分钟后就关掉、不会自己再开——家里两天没人看会员频道，登录就没了。
- * 所以只要「关联过账号」（标记文件在），就每隔一段时间静默拉起后台会话、让 SDK 续一次
- * 再由空闲回收关掉。标记里只有昵称和时间，不含任何凭据；没关联过的部署永远不会为此启动浏览器。
+ * 关联过账号（标记文件在）才定期拉起后台会话，让 SDK 按需续期。
+ * 检查后若没有播放或登录任务就立即关闭。标记不含任何凭据。
  */
 const LOGIN_LINK_MARKER = dataPath('yangshipin/login-linked.json')
 const LOGIN_KEEPALIVE_INTERVAL_MS = 6 * 60 * 60_000
@@ -116,14 +116,9 @@ async function confirmLoginLost() {
   lostConfirmTimer = null
   if (!lostSuspicion) return
   // 用户正在登录 / 导入，结果由那边定
-  if (browserLogin.active() || browserSession.visible) return
+  if (loginBusy()) return
   try {
-    vipBridge.lastActivity = Date.now()
-    await browserSession.ensureBrowser({ visible: false })
-    // readAccount 会经 onAccount 回到 rememberLoginLink，由那里落定或作罢
-    const status = await browserSession.readAccount()
-    vipBridge.lastActivity = Date.now()
-    browserLogin.noteAccount(status)
+    await checkBackgroundAccount()
   } catch (error) {
     printYellow(`[央视频] 登录态复查没完成：${firstLine(error)}，先不下结论`)
   }
@@ -170,7 +165,28 @@ const browserLogin = new YspBrowserLogin(browserSession, {
   },
 })
 
-browserSession.canYield = () => vipBridge.isIdle() && !browserLogin.active()
+function loginBusy() {
+  return browserLogin.active() || browserSession.visible || vipBridge.suspended
+}
+
+browserSession.canYield = () => !loginBusy() && vipBridge.isIdle()
+
+// 保活和失效复查共用。等 SDK 续期、onAccount 更新关联标记后，按当下的播放和登录状态
+// 决定能否关闭。requestIdleYield 走正常关闭流程，写回 Cookie 后才允许下一次启动。
+async function checkBackgroundAccount() {
+  vipBridge.lastActivity = Date.now()
+  try {
+    await browserSession.ensureBrowser({ visible: false })
+    const status = await browserSession.readAccount()
+    browserLogin.noteAccount(status)
+    return status
+  } finally {
+    vipBridge.lastActivity = Date.now()
+    await browserSession.requestIdleYield().catch(error => {
+      printYellow(`[央视频] 后台检查后关闭浏览器失败：${firstLine(error)}`)
+    })
+  }
+}
 
 function statusSnapshot() {
   const state = browserLogin.status()
@@ -292,24 +308,20 @@ function explainImportFailure(diagnostic) {
 let keepaliveTimer = null
 let keepaliveRunning = null
 
-/** 拉起后台会话读一次账号：SDK 会在 endtime 临近时自动续期；之后交给空闲回收关掉浏览器。 */
+/** 拉起后台会话读一次账号，SDK 会在 endtime 临近时自动续期。 */
 export async function runLoginKeepalive({ force = false } = {}) {
   if (keepaliveRunning) return keepaliveRunning
   keepaliveRunning = (async () => {
     if (!force && !existsSync(LOGIN_LINK_MARKER)) return { skipped: 'unlinked' }
-    if (browserLogin.active() || browserSession.visible) return { skipped: 'busy' }
+    if (loginBusy()) return { skipped: 'busy' }
     try {
-      vipBridge.lastActivity = Date.now()
-      await browserSession.ensureBrowser({ visible: false })
-      const status = await browserSession.readAccount()
-      vipBridge.lastActivity = Date.now()
-      browserLogin.noteAccount(status)
+      const status = await checkBackgroundAccount()
       if (status.authenticated) {
         log(`登录态保活完成：${status.account?.nickname || '已登录'}${status.account?.vip ? ' · VIP 有效' : ''}`)
       } else {
         printYellow('[央视频] 登录态保活：官网未识别到账号，会员频道需要重新登录或导入登录态')
       }
-      return status
+      return { ...status, running: browserSession.running }
     } catch (error) {
       printYellow(`[央视频] 登录态保活失败：${firstLine(error)}`)
       return { error: firstLine(error) }

@@ -93,7 +93,7 @@ function applyConfig(systemConfig) {
       : (externalLogoBase === "https://gcore.jsdelivr.net/gh/taksssss/tv@main/icon/"
         ? "https://gcore.jsdelivr.net/gh/taksssss/tv@main/iconList_default.json"
         : ""))
-  // EPG 名称规整（issue #39）：把异构源频道的 tvg-id/tvg-name 归一到规范名（EPG 频道名），默认开。
+  // EPG 名称规整（issue #39）：把异构源频道的 tvg-id/tvg-name 归一到规范名（EPG 频道名），默认开。tvg-name 区分 4K / 8K，tvg-id 不区分。
   enableTvgNormalize = systemConfig.enableTvgNormalize !== undefined ? systemConfig.enableTvgNormalize : parseBool(process.env.menableTvgNormalize, true)
   // EPG 聚合（issue #38）：把外部 XMLTV 源的节目单归一后合并进 playback.xml，给咪咕没覆盖的频道补节目单。默认开，
   // 源列表见 data/epg-sources.json（内置默认源、开箱即用）。此处为部署级总开关（环境变量可关）。

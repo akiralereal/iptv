@@ -21,7 +21,7 @@ import { join } from 'node:path'
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'iptv-normalize-'))
 process.env.mdataDir = DATA_DIR
 process.env.menableDisplayNameUnify = 'true'   // 第 9、10 组测「统一频道显示名」；前面几组不受它影响
-const { normalizeKey, normalizeTvgName, logoMatchName, getDisplayNameLookup } = await import('../utils/channelNormalize.js')
+const { normalizeKey, normalizeTvgName, logoMatchName, getDisplayNameLookup, getTvgNameLookup } = await import('../utils/channelNormalize.js')
 
 let passed = 0
 function check(name, fn) { fn(); passed++; console.log(`  ✅ ${name}`) }
@@ -214,6 +214,20 @@ check('统一显示名：别名规则照旧生效，明写的 4K 别名也认', 
   assert.equal(unify('湖南卫视HD', ''), '湖南卫视')            // 别的台不受影响
 })
 
+check('tvg-name：分 4K / 8K 档，同档没有规范名时保留源里的名字', () => {
+  const tvg = getTvgNameLookup()
+  assert.equal(tvg('CCTV-1', 'CCTV-1'), 'CCTV1综合')
+  assert.equal(tvg('湖南卫视HD', '湖南卫视HD'), '湖南卫视')
+  assert.equal(tvg('湖南卫视 4K', '湖南卫视 4K'), '湖南卫视4K')
+  assert.equal(tvg('江苏卫视 4K', '江苏卫视 4K'), '江苏卫视 4K')
+  assert.equal(tvg('广东移动', '广东移动'), '广东移动')
+  // 源里 tvg-name 的档写错了，以显示名为准
+  assert.equal(tvg('湖南卫视', '湖南卫视4K'), '湖南卫视')
+  assert.equal(tvg('江苏卫视 4K', '江苏卫视'), '江苏卫视 4K')
+  // 显示名认不出、tvg-name 认得出的照旧
+  assert.equal(tvg('综合频道', 'CCTV1'), 'CCTV1综合')
+})
+
 // 10) applyConfig：开关打开时只改显示名；tvg-id / tvg-name 规整照旧
 {
   for (const k of ['log', 'info', 'warn']) {
@@ -235,12 +249,16 @@ check('统一显示名：别名规则照旧生效，明写的 4K 别名也认', 
   check('applyConfig：显示名按严一档的规则改，节目单属性照旧规整', () => {
     assert.equal(of('http://a.example/1.m3u8').name, 'CCTV1综合')
     assert.equal(of('http://a.example/2.m3u8').name, '湖南卫视')
-    assert.equal(of('http://a.example/2.m3u8').tvgName, '湖南卫视4K')
+    assert.equal(of('http://a.example/2.m3u8').tvgId, '湖南卫视4K')     // 节目单照旧配到 4K 那份
+    assert.equal(of('http://a.example/2.m3u8').tvgName, '湖南卫视')     // tvg-name 不叫 4K（索映列表显示它）
     assert.equal(of('http://a.example/3.m3u8').name, '湖南卫视')
     assert.equal(of('http://a.example/3.m3u8').tvgName, 'hunan')   // tvg-name 认不出的不动，只统一显示名
     assert.equal(of('http://a.example/4.m3u8').name, 'CCTV16 4K')
-    assert.equal(of('http://a.example/4.m3u8').tvgName, 'CCTV16奥林匹克')
+    assert.equal(of('http://a.example/4.m3u8').tvgId, 'CCTV16奥林匹克')
+    assert.equal(of('http://a.example/4.m3u8').tvgName, 'CCTV16 4K')
     assert.equal(of('http://a.example/5.m3u8').name, '湖南卫视4K')
+    assert.equal(of('http://a.example/5.m3u8').tvgId, '湖南卫视4K')
+    assert.equal(of('http://a.example/5.m3u8').tvgName, '湖南卫视4K')
   })
 
   check('applyConfig：手动重命名优先', () => {

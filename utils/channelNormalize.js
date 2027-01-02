@@ -11,7 +11,8 @@
 //   4) data/channel-aliases.json：用户自定义别名表，最高优先级
 //
 // 只改 tvg-id / tvg-name，不动频道显示名（与「单频道重命名只改显示名」正好互补）。
-// 「统一频道显示名」（issue #56）开关另走 getDisplayNameLookup：规范名来源相同，比对多分 4K / 8K 档。
+// 写进订阅的 tvg-name（getTvgNameLookup）和「统一频道显示名」（issue #56，getDisplayNameLookup）
+//   规范名来源相同，比对多分 4K / 8K 档；tvg-id 不分档，4K 和高清线路共用一份节目单。
 
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { dataPath } from "./paths.js"
@@ -209,6 +210,16 @@ export function getDisplayNameLookup() {
     }
     return null
   }
+}
+
+// 规整 tvg-name：返回 (源里的显示名, 源里的 tvg-name) → 写进订阅的 tvg-name。
+// 和显示名一样分 4K / 8K 档：有的播放器（Ceau / 索映）列表里显示的是 tvg-name，不分档的话
+// 节目单里只有「广东卫视4K」时，高清线路也会显示成「广东卫视4K」。节目单配对靠 tvg-id，不受影响。
+// 同档没有规范名时保留源里的名字；源里 tvg-name 的档和显示名不一致时以显示名为准。
+export function getTvgNameLookup() {
+  const unify = getDisplayNameLookup()
+  return (name, tvgName) => unify(name, tvgName)
+    || (tvgName && uhdTier(tvgName) === uhdTier(name) ? tvgName : name)
 }
 
 // 把一个频道名归一到规范名；无对应规范名时返回 null（保持原样、不误改）

@@ -4,7 +4,7 @@ import { writeJsonFileSync } from "./fileUtil.js"
 import { dataPath } from "./paths.js"
 import { printBlue, printGreen, printYellow, printRed } from "./colorOut.js"
 import { enableTvgNormalize, enableDisplayNameUnify, externalLogoBase } from "../config.js"
-import { getCanonicalMap, getDisplayNameLookup, normalizeKey, getPlaybackStatusLookup } from "./channelNormalize.js"
+import { getCanonicalMap, getDisplayNameLookup, getTvgNameLookup, normalizeKey, getPlaybackStatusLookup } from "./channelNormalize.js"
 import { getKeywordGroupRules, getKeywordSortGroups, matchGroupByRules, matchSourceGroupByRules, sortChannelsByKeywords } from "./groupRulesAPI.js"
 import { getNameSuffixRules, stripNameSuffixes } from "./nameSuffixAPI.js"
 import { normalizeHiddenRules, matchHiddenRule, createKeepFilter } from "./hiddenRules.js"
@@ -513,6 +513,7 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
     // EPG 名称规整（#39）/ 统一显示名（#56）共用「归一 key → 规范名」映射；构建一次循环内复用，getCanonicalMap 内部按文件 mtime 缓存
     const canonicalMap = (enableTvgNormalize || enableDisplayNameUnify) ? getCanonicalMap() : null
     const unifyDisplayName = enableDisplayNameUnify ? getDisplayNameLookup() : null
+    const tvgNameOf = enableTvgNormalize ? getTvgNameLookup() : null
 
     // 遍历所有频道
     channelMap.forEach((channel, key) => {
@@ -606,7 +607,7 @@ export function applyConfig(groups, config, { hiddenCustomGroups = null } = {}) 
           const canonical = canonicalMap.get(normalizeKey(channel.tvgName || channel.name))
           if (canonical) {
             channel.tvgId = canonical
-            channel.tvgName = canonical
+            channel.tvgName = tvgNameOf(originalName, sourceTvgName)   // 分 4K / 8K 档，tvg-id 不分
           }
         }
         if (unifyDisplayName && !renamedName) {

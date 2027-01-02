@@ -1630,7 +1630,8 @@ async function handleRequest(req, res) {
     // /proxy/<pid> 全代理路径（分片也经服务器转发）。其他取值按不开启处理。
     const relayParam = routeUrl.match(/[?&]relay=([12])(?:&|$)/)?.[1] || ''
     // 回看兼容版（issue #265）：?catchup=shift 把咪咕回看模板换成 Kodi、IPTVnator 认的 shift 写法。其他取值按不开启处理
-    const catchupParam = /[?&]catchup=shift(?:&|$)/i.test(routeUrl) ? 'shift' : ''
+    // ?catchup=inline（issue #307）文件头不写回看声明、每个频道行内写全，给不认行内 none 的播放器（酷9）
+    const catchupParam = routeUrl.match(/[?&]catchup=(shift|inline)(?:&|$)/i)?.[1].toLowerCase() || ''
     // 订阅拉取留痕（issue #98）：核心排查判据是「播放器拉订阅时带没带 ?relay=、是谁在拉」，
     // 此前这里零日志，App 二次拉订阅丢参数的场景完全无痕
     printGrey(`订阅拉取: ${method} ${routeUrlPath}${relayParam ? `?relay=${relayParam}` : '（无 relay 参数）'}${catchupParam ? `（catchup=${catchupParam}）` : ''}｜${clientOf(req).tag}`)

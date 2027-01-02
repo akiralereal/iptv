@@ -2,6 +2,10 @@
 
 本文件记录 iPTV 各版本的更新内容，最新版本在最上方。自 v4.4.0 起每个版本也同步发布在 [GitHub Releases](https://github.com/akiralereal/iptv/releases)。
 
+### 未发布
+
+- **新增回看只写在频道行的订阅 `/interface.m3u?catchup=inline`，给酷9 用**（issue #307）：标准订阅在第一行写了咪咕回看模板，不支持回看的频道（央视频等）在自己那一行标 `catchup="none"`。酷9 不认 `none`，这些频道照第一行的模板显示回看入口。加了 `?catchup=inline` 后，第一行不写回看模板，能回看的频道各自在行内写明，回看效果与标准订阅相同。默认订阅和后台不变。
+
 ### v5.35.0 (2027-01-02)
 
 本次为「**首次更新进度与成都频道修复**」版本，新部署时后台不再只有一片空白，成都频道表跟上官方调整。跳过上一版的用户也会用上 [v5.34.0](https://github.com/akiralereal/iptv/releases/tag/v5.34.0) 的 EPG 分区和大型节目单支持。

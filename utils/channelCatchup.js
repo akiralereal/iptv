@@ -228,6 +228,28 @@ export function toShiftCatchupPlaylist(content) {
   }).join('\n')
 }
 
+/**
+ * 把一份 M3U 改成「回看只写在频道行」的版本（`?catchup=inline`，issue #307）。
+ *
+ * 有的播放器（报告的是酷9）不认行内的 catchup="none"，不支持回看的频道照样套文件头的模板、
+ * 显示回看入口。这一版文件头不写回看声明，原先靠继承文件头的字段在每个频道行内写明：
+ * 没写模式的补 append，拼模板的模式没写模板的补咪咕模板（同 createCatchupRenderer 的补写规则）。
+ * 行内已经写全的、shift 等不读模板的模式、none 都不动，所以各频道的回看效果与标准订阅相同。
+ */
+export function toInlineCatchupPlaylist(content) {
+  const miguAttrs = renderCatchupAttrs(HEADER_CATCHUP)
+  return String(content).split('\n').map(line => {
+    if (/^\uFEFF?#EXTM3U/i.test(line)) return line.replace(miguAttrs, '')
+    if (!line.startsWith('#EXTINF:')) return line
+    const own = parseCatchupAttrs(line)
+    const filled = { ...own, catchup: own.catchup || HEADER_CATCHUP.catchup }
+    if (TEMPLATE_MODES.has(filled.catchup) && !filled.catchupSource) filled.catchupSource = HEADER_CATCHUP.catchupSource
+    const attrs = renderCatchupAttrs(filled)
+    if (attrs === renderCatchupAttrs(own)) return line
+    return line.replace(OWN_CATCHUP_ATTRS, '').replace(/^(#EXTINF:[^\s,]+)/, `$1${attrs}`)
+  }).join('\n')
+}
+
 // 咪咕回看参数是北京时间（UTC+8，无夏令时）的 yyyyMMddHHmmss
 const BEIJING_OFFSET_MS = 8 * 3600 * 1000
 // 播放器没展开的模板占位符：`${(b)…}`、`{utc}`、`${start}` 之类。时间参数正常只有数字

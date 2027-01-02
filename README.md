@@ -316,6 +316,7 @@ iPanda 直播模块 ─────────────────┤
 | DIYP / 百川影音 | TXT 订阅：`/txt` |
 | TiviMate / APTV / OK 影视 | 标准 M3U：`/interface.m3u` |
 | Kodi（IPTV Simple）/ IPTVnator | 回看兼容版：`/interface.m3u?catchup=shift`，只改回看写法，直播与标准 M3U 相同 |
+| 酷9 | 回看只写在频道行：`/interface.m3u?catchup=inline`，不支持回看的频道不再显示回看入口 |
 | 飞牛影视 | 标准 M3U：`/interface.m3u`，必须保留 `.m3u` 后缀 |
 | Emby / Jellyfin | 「电视直播」添加 M3U 调谐器：`/interface.m3u`；节目单添加 XMLTV：`/playback.xml` |
 | 极空间极影视、部分老电视盒 | 兼容版：`/interface.m3u?relay=1` |
@@ -549,6 +550,19 @@ YouTube 自选频道和固定直播场次没有统一节目单，正在直播及
 知道这个源的回看参数时（例如运营商源常用的 `&playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}`），在「🌐 源管理」打开这个订阅源，填进「回看模板」，可选填「回看天数」，点「导入并保存」。订阅里没写回看的频道就按这个模板回看，订阅里自己写了模板的频道不受影响；TXT 格式的源没地方写回看，也用这个办法。频道地址里已经有 `?` 的模板用 `&` 开头，没有的用 `?` 开头，也可以填完整网址。这个源根本不能回看的，勾「本源不支持回看」，播放器里就不再显示点不开的回看入口。
 
 订阅更新后才会带上新声明。默认每次重启都会刷新所有订阅源；关掉了「重启时更新」的源，到「🌐 源管理」里点一次「导入并保存」即可。
+
+</details>
+
+<details>
+<summary><b>酷9 里不支持回看的频道（央视频等）也显示回看入口？</b></summary>
+
+<br>
+
+订阅地址后面加上 `?catchup=inline`，即 `/interface.m3u?catchup=inline`；已经带了别的参数的（如 `?relay=1`）用 `&catchup=inline` 接在后面。
+
+标准订阅在第一行写了咪咕的回看模板，不支持回看的频道在自己那一行标 `catchup="none"`。酷9 不认 `none`，这些频道就照第一行的模板显示回看入口，点了也只是直播。加了 `catchup=inline` 后，第一行不再写回看模板，能回看的频道各自在行内写明，回看效果与标准订阅相同。
+
+这个参数和 `catchup=shift` 二选一，不能同时用。
 
 </details>
 

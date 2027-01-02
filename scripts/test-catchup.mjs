@@ -21,6 +21,8 @@
  *  - 回看兼容（issue #265）：播放请求里没展开的模板参数丢掉、不再转给上游；Unix 时间戳
  *    utc / utcend / lutc 换成北京时间 playbackbegin / playbackend；?catchup=shift 订阅把咪咕模板
  *    换成行内 catchup="shift" catchup-days="7"，第三方模板和 none 不动，默认订阅不变。
+ *  - 回看只写在频道行（issue #307）：?catchup=inline 订阅的文件头不写回看声明，继承来的字段
+ *    在每个频道行内写明，第三方模板和 none 不动。
  *
  * 运行： node scripts/test-catchup.mjs   （或 npm test）
  */
@@ -40,7 +42,7 @@ const { parseCatchupAttrs, resolveCatchup, sanitizeCatchup, renderCatchupAttrs, 
 const { dedupeAllChannels } = await import('../utils/channelMerger.js')
 const { interfaceStr, channel } = await import('../utils/appUtils.js')
 const { registerRefResolver } = await import('../extractors/registry.js')
-const { normalizeCatchupParams, toShiftCatchupPlaylist, SHIFT_CATCHUP } = await import('../utils/channelCatchup.js')
+const { normalizeCatchupParams, toInlineCatchupPlaylist, toShiftCatchupPlaylist, SHIFT_CATCHUP } = await import('../utils/channelCatchup.js')
 const { storedProgrammeStop } = await import('../utils/epgHistory.js')
 
 let passed = 0
@@ -582,6 +584,46 @@ try {
       })
     }
   }
+
+  // ---- ?catchup=inline 回看只写在频道行（issue #307）：同一份 interface.txt ----
+  const MIGU_INLINE = ' catchup="append" catchup-source="?playbackbegin=${(b)yyyyMMddHHmmss}&playbackend=${(e)yyyyMMddHHmmss}"'
+  for (const profile of ['default', 'renamed']) {
+    await check(`?catchup=inline（${profile} 档）：文件头不写回看，每个频道行内写全，第三方模板和 none 不动`, () => {
+      const out = String(interfaceStr('/m3u', { host: 'localhost:1905' }, '', '', profile, '/u/test-token', '', 'inline').content)
+      const lines = out.split('\n')
+      const extinf = name => lines.find(l => l.startsWith('#EXTINF:') && l.endsWith(`,${name}`))
+      assert.equal(lines[0], '#EXTM3U x-tvg-url="http://localhost:1905/u/test-token/playback.xml"')
+      for (const line of lines.filter(l => l.startsWith('#EXTINF:'))) {
+        assert.equal((line.match(/ catchup="/g) || []).length, 1, `每行恰好一个回看模式：${line}`)
+      }
+      for (const name of ['普通台', 'CCTV2', 'Day2,小组赛']) {
+        assert.ok(extinf(name).includes(`${MIGU_INLINE} `), extinf(name))
+      }
+      assert.ok(extinf('回看台').includes(` catchup="append" catchup-days="7" catchup-source="${PLAYSEEK}" `), extinf('回看台'))
+      assert.ok(extinf('广东卫视').includes(` catchup="default" catchup-days="7" catchup-source="${RRSIP}" `), extinf('广东卫视'))
+      assert.ok(extinf('CCTV1').includes(' catchup="none" ') && !extinf('CCTV1').includes('playbackbegin'), extinf('CCTV1'))
+      assert.ok(!out.includes('source-ids='), '内部属性照旧剥离')
+    })
+  }
+
+  await check('toInlineCatchupPlaylist：只写天数的保留天数并补模板；shift 等不读模板的模式不动', () => {
+    const out = toInlineCatchupPlaylist([
+      MIGU_HEADER,
+      '#EXTINF:-1 tvg-id="a" catchup-days="3" group-title="x",A',
+      'http://h/a',
+      '#EXTINF:-1 tvg-id="b" catchup="append" group-title="x",B',
+      'http://h/b',
+      '#EXTINF:-1 tvg-id="c" catchup="shift" catchup-days="2" group-title="x",C',
+      'http://h/c',
+      '#EXTINF:-1 tvg-id="d" catchup-source="?playseek=${(b)yyyyMMddHHmmss}" group-title="x",D',
+      'http://h/d',
+    ].join('\n')).split('\n')
+    assert.equal(out[0], '#EXTM3U x-tvg-url="${replace}/playback.xml"')
+    assert.equal(out[1], '#EXTINF:-1 catchup="append" catchup-days="3" catchup-source="?playbackbegin=${(b)yyyyMMddHHmmss}&playbackend=${(e)yyyyMMddHHmmss}" tvg-id="a" group-title="x",A')
+    assert.equal(out[3], `#EXTINF:-1${MIGU_INLINE} tvg-id="b" group-title="x",B`)
+    assert.equal(out[5], '#EXTINF:-1 tvg-id="c" catchup="shift" catchup-days="2" group-title="x",C')
+    assert.equal(out[7], '#EXTINF:-1 catchup="append" catchup-source="?playseek=${(b)yyyyMMddHHmmss}" tvg-id="d" group-title="x",D', '自带模板没写模式：补上继承来的 append')
+  })
 
   await check('?catchup=shift：TXT 不处理；不带参数的默认订阅逐字节不变', () => {
     writeFileSync(join(TMP, 'interfaceTXT.txt'), '央视,#genre#\nCCTV2,${replace}/608807420\n')

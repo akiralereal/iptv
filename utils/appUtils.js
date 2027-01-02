@@ -11,7 +11,7 @@ import { hasSourceFallbackGroups } from "./sourceGroupFallback.js";
 import { resolverFor, listModules, hasModule } from "../extractors/registry.js";
 import { getExtractorManager, getModuleConfig } from "./extractorManager.js";
 import { collectOptsUntilUrl, omitPlayerOnlyOpts } from "./channelOpts.js";
-import { HEADER_CATCHUP, normalizeCatchupParams, renderCatchupAttrs, toShiftCatchupPlaylist } from "./channelCatchup.js";
+import { HEADER_CATCHUP, normalizeCatchupParams, renderCatchupAttrs, toInlineCatchupPlaylist, toShiftCatchupPlaylist } from "./channelCatchup.js";
 import { fetchUpstreamResponse } from "./hlsProxy.js";
 import { checkModuleBurst } from "./clientScanGuard.js";
 import { isLanHostHeader, proxiedPublicBase } from "./publicOrigin.js";
@@ -453,6 +453,8 @@ function interfaceStr(url, headers, urlUserId, urlToken, profile, accessPrefix, 
   // 咪咕模板换成 SIPTV 式 shift + 天数，播放器拼回来的 Unix 时间戳由 channel() 换成北京时间。
   // 第三方订阅自带的模板、none 不动；默认订阅不受影响。
   if (url !== '/txt' && catchupMode === 'shift') result.content = toShiftCatchupPlaylist(result.content)
+  // 回看只写在频道行的订阅（?catchup=inline，issue #307）：文件头不写回看声明，给不认行内 none 的播放器（酷9）
+  if (url !== '/txt' && catchupMode === 'inline') result.content = toInlineCatchupPlaylist(result.content)
 
   if (url !== '/txt') result.content = phoenixCatchup(result.content, catchupMode === 'shift')
 
